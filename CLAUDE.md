@@ -161,5 +161,8 @@ data/               the owner's transcripts (gitignored)
 - Meetings mix English and Malayalam and the owner wants the transcript fully
   in English: Whisper's translate task with per-segment language detection
   (see "English transcript from mixed speech" in the plan).
-- Two open questions in the plan (headphones or loudspeakers, audio
-  retention) are not answered yet. Ask again before Phase 2.
+- The owner uses loudspeakers, so the microphone track also holds the other
+  people: echo removal is part of Phase 3, not Phase 6.
+- Audio retention is a setting with four choices, default "Keep all
+  compressed" (see the plan). Audio stays lossless until a meeting is
+  labelled. Never delete audio outside what that setting says.

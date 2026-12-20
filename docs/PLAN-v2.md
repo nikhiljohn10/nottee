@@ -226,9 +226,16 @@ for v2). GPU failure falls back to `float32`, then to whisper.cpp, then to CPU.
 - Segments merged from both tracks in time order; exports, search, MCP and
   Drive follow the v1 / v2 switch (D9) and keep working on captions.
 - "Transcribe again" for a meeting (after changing language or model).
+- **Loudspeaker echo** (moved here from Phase 6, because the owner uses
+  loudspeakers): the microphone also records the others. Detect it by
+  comparing the two tracks and drop the echoed parts from the microphone
+  track before it is transcribed, so nobody's speech appears twice and the
+  microphone track holds only the owner. The pre-flight report's offset
+  between the tracks is the first measurement for this.
 
-**Pass:** a one-hour meeting is transcribed unattended; the transcript reads
-better than the captions for the same meeting.
+**Pass:** a one-hour meeting on loudspeakers is transcribed unattended; no
+speech appears twice; the transcript reads better than the captions for the
+same meeting.
 
 ### Phase 4: speakers on the waveform
 
@@ -253,11 +260,8 @@ their speech is labelled correctly without input. Measure it; do not guess.
 
 ### Phase 6: hardening
 
-- **Loudspeaker echo:** when you are not on headphones, your microphone also
-  records the others. Detect by comparing the two tracks and drop the echoed
-  parts from your track.
-- **Disk:** keep lossless audio until a meeting is labelled, then compress or
-  delete after a retention period set in Settings.
+- **Disk:** the retention setting with its four choices (see the answer to
+  question 3), default "Keep all compressed". Show the space used.
 - **Installer:** one script that sets up Python, packages and models.
 - Per-application capture (only the browser's audio, not notification sounds).
 - Tests: engine unit tests with recorded fixtures; an end-to-end run with fake
@@ -286,24 +290,31 @@ their speech is labelled correctly without input. Measure it; do not guess.
 
 ## Open questions
 
-Asked on 20 December 2026. Question 2 is answered; questions 1 and 3 were
-left blank and say what is assumed until they are answered.
+All three were answered by the owner on 20 December 2026. None is open.
 
-1. **Headphones or loudspeakers in most meetings?** Not answered yet.
-   Decides how early the echo work in Phase 6 has to happen. Until answered:
-   the echo work stays in Phase 6. The pre-flight report gives a first hint,
-   because it measures whether the microphone track contains the system
-   track.
+1. **Headphones or loudspeakers in most meetings?** **Loudspeakers.** The
+   microphone track therefore also contains the other people. Echo removal
+   moves from Phase 6 into Phase 3, because without it their speech would be
+   transcribed twice and the "your track is you" rule (D2) would not hold.
 2. **Which languages are spoken in your meetings, and are they mixed within
-   one meeting?** Answered on 20 December 2026: **English and Malayalam,
-   mixed within one conversation.** The owner wants one transcript that is
-   entirely in English. See "English transcript from mixed speech" below.
-3. **How long should audio be kept after a meeting is labelled?** Not
-   answered yet. Until answered: nothing deletes audio. Retention is a
-   Phase 6 setting and will not get a default without the owner's answer.
+   one meeting?** **English and Malayalam, mixed within one conversation.**
+   The owner wants one transcript that is entirely in English. See "English
+   transcript from mixed speech" below.
+3. **How long should audio be kept after a meeting is labelled?** A setting
+   with four choices, default **"Keep all compressed"**:
+   - Keep all compressed (default): after labelling, convert both tracks to a
+     small lossy file and keep it.
+   - Keep all lossless: nothing is converted or deleted.
+   - Delete after 30 days.
+   - Delete after 7 days.
 
-Decided on 20 December 2026 (not one of the three questions above): v1 and v2
-are switchable from one GUI without either losing function. See D9.
+   Audio is always lossless until the meeting is labelled. Rough sizes, to be
+   measured in Phase 2: about 115 MB per hour of meeting lossless, about
+   15 MB per hour compressed. The compressed format (Opus is the candidate)
+   is chosen in Phase 6 and must stay playable in the GUI's waveform view.
+
+Also decided on 20 December 2026: v1 and v2 are switchable from one GUI
+without either losing function. See D9.
 
 ## English transcript from mixed speech
 
