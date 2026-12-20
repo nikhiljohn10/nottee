@@ -104,6 +104,49 @@ If the hub is not running during a meeting you lose nothing: the extension
 keeps the meeting in the browser and hands it over the next time the hub is up.
 The extension popup can also download any recent transcript directly.
 
+## Run the pre-flight (v2, optional)
+
+nottee v2 will record your microphone and the computer's sound itself,
+transcribe with Whisper on the graphics card, and recognise speakers. It is
+not built yet. The pre-flight is a one-time test that shows whether this PC
+can do it. It changes nothing in the nottee described above, which keeps
+working whether or not you run it.
+
+You need Windows 10 or 11, an NVIDIA graphics card with a current driver, and
+[Python 3.11 (64-bit)](https://www.python.org/downloads/release/python-3119/).
+Other Python versions are not used.
+
+1. **Set up.** Double-click `engine\setup.cmd`. It creates a Python
+   environment in `engine\.venv` and downloads the pinned packages into it:
+   about 1.5 GB of downloads, about 3 GB on disk. It stops with a message if
+   Python 3.11 or the NVIDIA driver is missing. Nothing is installed outside
+   the `engine` folder.
+2. **Prepare.** Have something ready that plays speech on this PC (a video or
+   a podcast in a language you use in meetings), and your usual microphone
+   and headphones or loudspeakers connected.
+3. **Run.** Double-click `engine\preflight.cmd` and follow the prompts. It
+   - lists your microphones and output devices,
+   - records 30 seconds from the default microphone and the default output
+     at the same time, plays both recordings back and asks whether you could
+     hear each one,
+   - tells you the size of the models (1.53 GB for Whisper medium, 33 MB for
+     the speaker models) and asks before downloading them to `data\models`,
+   - runs Whisper on the graphics card in two modes and the speaker models
+     on the processor, and measures how fast they are.
+4. **Read the result.** Everything is in `engine\preflight-report.md`. The
+   summary at the top marks each check OK, PROBLEM or NOT RUN. Read the
+   transcripts in it: whether the text is good enough is your call.
+
+The whole run takes about ten minutes plus the download time. The test
+recordings stay in `engine\preflight-out` and are never uploaded; delete the
+folder when you are done. To force a language instead of automatic detection,
+run `engine\preflight.cmd --language en` (or `hi`, `ml`, ...) from a terminal.
+`engine\preflight.cmd --help` lists the other options, for example
+`--skip-audio` to reuse the last recording.
+
+To remove everything the pre-flight installed, delete `engine\.venv`,
+`engine\preflight-out` and `data\models`.
+
 ## What to know before relying on it
 
 - **It needs captions.** nottee captures exactly what Meet's captions show. It
@@ -150,7 +193,9 @@ server/      hub: index.js (HTTP + API), store.js (files), format.js, drive.js, 
 extension/   src/ (shared code), manifest.*.json, chromium/ and firefox/ (built, ready to load)
 mcp/         MCP server for Claude
 test/        hub tests and the end-to-end harness
+engine/      v2 pre-flight (Python): setup.cmd, preflight.cmd, preflight.py, pinned requirements
 docs/        RESEARCH.md: how Carly does it, the options, and why nottee is built this way
+             PLAN-v2.md: the plan for local recording, Whisper and speaker recognition
 ```
 
 Edit files in `extension/src`, run `npm run build:ext`, then reload the

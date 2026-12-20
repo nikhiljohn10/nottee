@@ -1,0 +1,43 @@
+# nottee engine: Python packages for Python 3.11 on 64-bit Windows.
+#
+# Every package is pinned to an exact version, including the ones that are
+# only pulled in by other packages. Resolved against PyPI on 20 December 2026.
+# The NVIDIA runtime libraries are in requirements-gpu.txt.
+#
+# Do not add PyTorch: from 2.15 it has no build for the GTX 10 series.
+# Install with engine\setup.cmd, which uses:
+#   pip install --only-binary=:all: -r requirements.txt
+
+# --- used directly by the engine ---------------------------------------
+faster-whisper==1.2.1        # Whisper on CTranslate2
+ctranslate2==4.9.4           # needs CUDA 12 and cuDNN 9 on the GPU
+sherpa-onnx==2.0.4           # speaker embedding and speaker splitting, CPU
+PyAudioWPatch==0.2.12.9      # WASAPI capture, including loopback of the output
+soundfile==0.14.0            # WAV and FLAC files
+numpy==2.4.6
+huggingface_hub==2.8.0       # downloads the Whisper model into data/models
+truststore==0.10.5           # checks download servers against the Windows certificate store
+
+# --- required by the packages above ------------------------------------
+anyio==4.16.0
+av==18.1.1
+cffi==2.1.1
+click==8.5.1
+colorama==0.4.6
+filelock==4.7.0
+flatbuffers==26.12.11
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.8.2
+httpcore2==2.18.1
+httpx2==2.18.1
+idna==3.22
+onnxruntime==1.32.0          # voice-activity detection inside faster-whisper, CPU
+packaging==26.4
+protobuf==7.37.1
+pycparser==3.12
+PyYAML==6.0.5
+sherpa-onnx-core==2.0.4
+tokenizers==0.23.3           # faster-whisper 1.2.1 requires a version below 1
+tqdm==4.70.2
+typing_extensions==4.16.0

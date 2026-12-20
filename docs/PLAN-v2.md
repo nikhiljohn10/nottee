@@ -1,6 +1,7 @@
 # nottee v2 plan: local recording, Whisper, and speaker recognition
 
-Written 20 December 2026. Status: **not started**. Phase 1 (pre-flight) is next.
+Written 20 December 2026. Status: **Phase 1 (pre-flight) is built and waiting
+to be run on the target PC.** Nothing after Phase 1 has been started.
 
 v1 reads Google Meet's live captions. v2 adds a local audio pipeline so nottee
 no longer depends on captions for the text or on Meet for knowing who spoke.
@@ -35,6 +36,8 @@ Target machine: Windows 10, GeForce GTX 1080 Ti (11 GB), 64 GB RAM.
 | D6 | The extension stays and gains one job: tell the hub when a meeting starts and ends | It already detects join and leave reliably; the recorder follows that signal |
 | D7 | Meet caption names become **suggestions** for speaker labels | The extension already knows who Meet says is talking at each moment |
 | D8 | Never record silently with a dead source | The Anarlog failure mode: the microphone stream failed and the app carried on with silence |
+| D9 | v1 (captions) and v2 (recording) stay **separate and switchable in one GUI** | The owner must be able to go back to captions at any time without losing anything. See "v1 and v2 side by side" |
+| D10 | cuDNN is pinned to **9.10.2**, not the newest 9.x | NVIDIA removed support for GPUs older than the RTX 20 series in cuDNN 9.11.0. 9.10.2 is the last release that runs on a GTX 1080 Ti |
 
 ## Architecture
 
@@ -57,6 +60,26 @@ Target machine: Windows 10, GeForce GTX 1080 Ti (11 GB), 64 GB RAM.
   and is stateless apart from its model cache: every result is written into
   the data folder through the hub's formats.
 - If the engine is missing or broken, v1 behaviour (captions) keeps working.
+
+### v1 and v2 side by side
+
+Decided by the owner on 20 December 2026: both versions live under the same
+GUI with a switch, and neither loses any function.
+
+- All v2 code lives in `engine/` (Python) and in clearly separate hub and GUI
+  modules. No v1 file changes its behaviour because v2 exists.
+- A meeting keeps **both** transcripts when both exist: the caption `entries`
+  (v1) are never rewritten or removed, and the Whisper `segments` (v2) are
+  stored next to them.
+- The GUI has one switch between "Captions (v1)" and "Recording (v2)". It
+  decides what is shown, searched, exported, uploaded to Drive and returned by
+  the MCP server. Switching is instant and changes no stored data.
+- With the switch on v1, the engine is not started and nothing is recorded.
+- This replaces the earlier wording in Phase 3 that exports "switch to" the
+  Whisper transcript: they follow the switch instead.
+
+No GUI work happens in Phase 1. The switch is built with the first phase that
+has something to show (Phase 2).
 
 ### Engine modules
 
@@ -103,7 +126,8 @@ the caption `entries` array do not change.
 ```
 
 The Markdown export, search, the MCP server and the Drive upload read
-`segments` when `transcriptSource` is `whisper`, otherwise `entries`.
+`segments` when the v1 / v2 switch (D9) is on v2 and the meeting has them,
+otherwise `entries`.
 
 ### How speaker recognition works
 
@@ -132,15 +156,51 @@ continue.
 
 ### Phase 1: pre-flight on the target PC
 
-A single script, run by you on Windows, before anything else is built.
+Built on 20 December 2026. Files: `engine/setup.cmd`, `engine/preflight.cmd`,
+`engine/preflight.py`, `engine/requirements.txt`,
+`engine/requirements-gpu.txt`. How to run it: "Run the pre-flight" in
+`README.md`.
 
-- Creates the Python 3.11 environment and installs the pinned packages.
-- Lists input and output devices; records 30 seconds from the default
-  microphone and the default output at once; plays both tracks back.
-- Loads Whisper medium on the GPU, prints the compute types the GPU supports,
-  transcribes a sample in your language, and reports speed against real time
-  and GPU memory used.
-- Runs the speaker models once on the CPU and reports speed.
+- `setup.cmd` creates the Python 3.11 environment in `engine/.venv` and
+  installs the pinned packages. It stops if Python 3.11 or the NVIDIA driver
+  is missing.
+- `preflight.cmd` lists input and loopback devices; records 30 seconds from
+  the default microphone and the default output at once; plays both tracks
+  back and asks whether each was audible; warns about a silent track.
+- It prints the compute types the GPU supports, loads Whisper medium with
+  `int8` and then `float32`, transcribes the test recording, and reports speed
+  against real time and GPU memory used.
+- It runs the speaker embedding and speaker splitting models once on the CPU
+  and reports their speed.
+- Models go to `data/models/` and are downloaded only after the script has
+  shown their size and the owner has agreed.
+- Everything is written to `engine/preflight-report.md`.
+
+Pinned versions (checked against PyPI and the vendors' documentation on
+20 December 2026):
+
+| Package | Version | Note |
+| --- | --- | --- |
+| faster-whisper | 1.2.1 | |
+| ctranslate2 | 4.9.4 | Needs CUDA 12 and cuDNN 9 |
+| nvidia-cublas-cu12 | 12.9.2.10 | Newest CUDA 12 cuBLAS that has a Windows wheel |
+| nvidia-cudnn-cu12 | 9.10.2.21 | Last cuDNN that supports this GPU (D10) |
+| sherpa-onnx | 2.0.4 | Speaker models on the CPU |
+| PyAudioWPatch | 0.2.12.9 | WASAPI loopback capture |
+| soundfile | 0.14.0 | WAV and FLAC |
+| numpy | 2.4.6 | |
+
+Models: Whisper medium (`Systran/faster-whisper-medium`, 1.53 GB), speaker
+splitting (`sherpa-onnx-pyannote-segmentation-3-0`, 7 MB download), voice
+embedding (`wespeaker_en_voxceleb_resnet34_LM`, 27 MB). The embedding model
+was chosen because it is trained on VoxCeleb, which covers many accents and
+languages; the alternative in the sherpa-onnx examples is trained on Mandarin.
+Phase 5 should compare the two on real meetings.
+
+Not known until the pre-flight runs: whether the ctranslate2 4.9.4 Windows
+build still contains code for this GPU generation. Its documentation does not
+say. If Whisper fails to load on the GPU with both compute types, try
+`ctranslate2==4.8.5` before the fallbacks below.
 
 **Pass:** both tracks audible and in sync; Whisper runs on the GPU faster than
 real time; the text in your language is acceptable to you.
@@ -164,7 +224,7 @@ for v2). GPU failure falls back to `float32`, then to whisper.cpp, then to CPU.
 - Language: automatic per meeting, with an override in the GUI and a default
   in Settings.
 - Segments merged from both tracks in time order; exports, search, MCP and
-  Drive switched to the Whisper transcript.
+  Drive follow the v1 / v2 switch (D9) and keep working on captions.
 - "Transcribe again" for a meeting (after changing language or model).
 
 **Pass:** a one-hour meeting is transcribed unattended; the transcript reads
@@ -226,11 +286,50 @@ their speech is labelled correctly without input. Measure it; do not guess.
 
 ## Open questions
 
-1. Headphones or loudspeakers in most meetings? (Decides how early the echo
-   work in Phase 6 has to happen.)
-2. Which languages are spoken in your meetings, and are they mixed within one
-   meeting?
-3. How long should audio be kept after a meeting is labelled?
+Asked on 20 December 2026. Question 2 is answered; questions 1 and 3 were
+left blank and say what is assumed until they are answered.
+
+1. **Headphones or loudspeakers in most meetings?** Not answered yet.
+   Decides how early the echo work in Phase 6 has to happen. Until answered:
+   the echo work stays in Phase 6. The pre-flight report gives a first hint,
+   because it measures whether the microphone track contains the system
+   track.
+2. **Which languages are spoken in your meetings, and are they mixed within
+   one meeting?** Answered on 20 December 2026: **English and Malayalam,
+   mixed within one conversation.** The owner wants one transcript that is
+   entirely in English. See "English transcript from mixed speech" below.
+3. **How long should audio be kept after a meeting is labelled?** Not
+   answered yet. Until answered: nothing deletes audio. Retention is a
+   Phase 6 setting and will not get a default without the owner's answer.
+
+Decided on 20 December 2026 (not one of the three questions above): v1 and v2
+are switchable from one GUI without either losing function. See D9.
+
+## English transcript from mixed speech
+
+The owner's meetings mix English and Malayalam, and the transcript should be
+entirely in English.
+
+- Whisper has two tasks. "transcribe" writes each language as it was spoken.
+  "translate" writes English whatever was spoken; English speech passes
+  through as English. faster-whisper 1.2.1 offers both (`task`), and with
+  `multilingual=True` it detects the language again for every segment instead
+  of once per recording, which is what mixed speech needs.
+- The English transcript therefore comes from Whisper's translate task, in
+  one pass over the audio. No second model and no online service.
+- Known limits, to be measured and not assumed: Malayalam is one of Whisper's
+  weaker languages, and medium is weaker at it than large-v3. Switching
+  language inside one sentence is the hardest case. The translate task
+  paraphrases, so it is less literal than a transcript. `large-v3-turbo` is
+  not an option: it was not trained for translation.
+- The pre-flight writes every test track twice, as spoken and in English, so
+  the owner can judge both on real speech before anything else is built.
+- If medium is not good enough: try `large-v3` (same code, about 3 GB of
+  model, GPU memory to be measured on the 11 GB card).
+- Phase 3 stores both when asked for: the English text is the transcript, and
+  the as-spoken text is kept beside it so a doubtful translation can be
+  checked against what was said. Whether to keep the as-spoken text is the
+  owner's choice; it doubles the transcription time.
 
 ## Sources checked for this plan
 
@@ -242,6 +341,13 @@ their speech is labelled correctly without input. Measure it; do not guess.
 - PyAudioWPatch (WASAPI loopback): https://pypi.org/project/PyAudioWPatch
 - pyannote community-1 (considered, not chosen because it needs PyTorch): https://huggingface.co/pyannote/speaker-diarization-community-1
 - Anarlog source, for how its capture fails: https://github.com/fastrepl/anarlog
+- cuDNN release notes (older GPUs deprecated in 9.9.0, removed in 9.11.0): https://docs.nvidia.com/deeplearning/cudnn/backend/latest/release-notes.html
+- cuDNN support matrix: https://docs.nvidia.com/deeplearning/cudnn/backend/latest/reference/support-matrix.html
+- CUDA release notes (driver 576.02 or newer for CUDA 12.9; older GPUs removed in CUDA 13.0): https://docs.nvidia.com/cuda/cuda-toolkit-release-notes/index.html
+- CTranslate2 installation and releases: https://opennmt.net/CTranslate2/installation.html , https://github.com/OpenNMT/CTranslate2/releases
+- sherpa-onnx speaker models: https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/models.html
 
 Nothing in this plan has been run on the target PC yet. Library choices marked
-"to confirm" are decided by the Phase 1 results.
+"to confirm" are decided by the Phase 1 results. The CTranslate2 installation
+page still names cuDNN 8 while the faster-whisper page and the ctranslate2
+releases name cuDNN 9; the pre-flight settles which one loads.

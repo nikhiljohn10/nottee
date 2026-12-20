@@ -5,3 +5,10 @@ nottee.config.json
 node_modules/
 *.tmp
 *.log
+
+# v2 engine: the Python environment, test recordings and the pre-flight report
+engine/.venv/
+engine/preflight-out/
+engine/preflight-report.md
+__pycache__/
+*.pyc
