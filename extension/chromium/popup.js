@@ -1,0 +1,140 @@
+// nottee popup: shows whether the hub is reachable, what is being captured,
+// and lets you download recent transcripts even when the hub is not running.
+
+const ORIGINS = ['https://meet.google.com/*', 'http://127.0.0.1/*', 'http://localhost/*'];
+const $ = (id) => document.getElementById(id);
+const pad = (n) => String(n).padStart(2, '0');
+const clock = (iso, seconds) => {
+  const d = new Date(iso);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}${seconds ? `:${pad(d.getSeconds())}` : ''}`;
+};
+const displayTitle = (m) => (m.title || '').trim() || (m.code ? `Meeting ${m.code}` : 'Untitled meeting');
+
+let hubUrl = 'http://127.0.0.1:4317';
+
+function toMarkdown(meeting) {
+  const lines = [`# ${displayTitle(meeting)}`, ''];
+  const started = new Date(meeting.startedAt);
+  lines.push(`- **Date:** ${started.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${clock(meeting.startedAt)}${meeting.endedAt ? `–${clock(meeting.endedAt)}` : ''}`);
+  if (meeting.url) lines.push(`- **Meeting:** ${meeting.url}`);
+  lines.push('- **Source:** Google Meet live captions, captured by nottee', '', '## Transcript', '');
+  for (const entry of meeting.entries || []) {
+    const text = String(entry.text || '').trim();
+    if (!text) continue;
+    const speaker = entry.speaker === 'You' && meeting.selfName ? meeting.selfName : entry.speaker;
+    lines.push(`**${speaker}** (${clock(entry.at, true)})  `, text, '');
+  }
+  return lines.join('\n');
+}
+
+async function download(id) {
+  const { meeting } = await chrome.runtime.sendMessage({ type: 'nottee:get-meeting', id });
+  if (!meeting) return;
+  const d = new Date(meeting.startedAt);
+  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}${pad(d.getMinutes())}`;
+  const name = `${stamp} ${displayTitle(meeting)}`.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const url = URL.createObjectURL(new Blob([toMarkdown(meeting)], { type: 'text/markdown' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${name}.md`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+function render({ hub, index, settings }) {
+  hubUrl = settings.hubUrl;
+  const hubEl = $('hub');
+  const connected = Boolean(hub && hub.ok);
+  hubEl.classList.toggle('bad', !connected);
+  hubEl.textContent = connected
+    ? 'Connected to the nottee hub. Transcripts are saved on this computer.'
+    : 'The nottee hub is not running. Meetings are kept in this browser and handed over as soon as you start it (start-nottee.cmd).';
+  $('open-hub').hidden = !connected;
+
+  const live = index.filter((m) => m.status === 'live');
+  $('now').textContent = live.length
+    ? `Capturing “${displayTitle(live[0])}”, ${live[0].entryCount} ${live[0].entryCount === 1 ? 'line' : 'lines'} so far.`
+    : settings.capture ? 'Not in a meeting. Join a Google Meet and capture starts by itself.' : 'Capture is switched off.';
+
+  const list = $('recent');
+  list.replaceChildren();
+  const recent = index.slice(0, 6);
+  if (!recent.length) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = 'Nothing captured in this browser yet.';
+    list.append(li);
+  }
+  for (const m of recent) {
+    const li = document.createElement('li');
+    const text = document.createElement('div');
+    text.className = 'm-text';
+    const title = document.createElement('div');
+    title.className = 'm-title';
+    title.textContent = displayTitle(m);
+    const meta = document.createElement('div');
+    const waiting = m.dirty && !connected;
+    meta.className = `m-meta${waiting ? ' waiting' : ''}`;
+    const day = new Date(m.startedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    meta.textContent = `${day}, ${clock(m.startedAt)}. ${m.status === 'live' ? 'In progress' : waiting ? 'Waiting for the hub' : m.dirty ? 'Saving' : 'Saved to the hub'}.`;
+    text.append(title, meta);
+    const button = document.createElement('button');
+    button.className = 'btn';
+    button.type = 'button';
+    button.textContent = 'Download';
+    button.setAttribute('aria-label', `Download ${displayTitle(m)} as Markdown`);
+    button.addEventListener('click', () => { download(m.id); });
+    li.append(text, button);
+    list.append(li);
+  }
+
+  $('capture').checked = settings.capture;
+  $('autoCaptions').checked = settings.autoCaptions;
+  if (document.activeElement !== $('hubUrl')) $('hubUrl').value = settings.hubUrl;
+}
+
+async function refresh(check) {
+  try {
+    const status = await chrome.runtime.sendMessage({ type: 'nottee:status', check });
+    if (status && status.settings) render(status);
+  } catch (err) {
+    $('hub').textContent = `nottee could not start: ${err.message}`;
+    $('hub').classList.add('bad');
+  }
+}
+
+async function saveSettings(settings) {
+  const reply = await chrome.runtime.sendMessage({ type: 'nottee:set-settings', settings });
+  if (reply && reply.settings) await refresh(false);
+}
+
+async function checkAccess() {
+  // Firefox can install an extension without granting its site access.
+  try {
+    const granted = await chrome.permissions.contains({ origins: ORIGINS });
+    $('grant').hidden = granted;
+  } catch {
+    $('grant').hidden = true;
+  }
+}
+
+$('grant').addEventListener('click', async () => {
+  try {
+    await chrome.permissions.request({ origins: ORIGINS });
+  } catch (err) {
+    $('hub').textContent = `Access was not granted: ${err.message}`;
+  }
+  await checkAccess();
+  await refresh(true);
+});
+$('open-hub').addEventListener('click', () => { chrome.tabs.create({ url: hubUrl }); });
+$('capture').addEventListener('change', (event) => { saveSettings({ capture: event.target.checked }); });
+$('autoCaptions').addEventListener('change', (event) => { saveSettings({ autoCaptions: event.target.checked }); });
+$('save-hub').addEventListener('click', () => { saveSettings({ hubUrl: $('hubUrl').value }); });
+
+checkAccess();
+refresh(false);
+refresh(true);
+setInterval(() => { refresh(false); }, 2000);

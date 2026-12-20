@@ -1,0 +1,489 @@
+// nottee web GUI. Plain modules, no build step.
+// Everything that came out of a meeting is inserted with textContent, never as HTML.
+
+const VOICE_COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];
+
+const state = { meetings: [], query: '', settings: null, status: null, paths: null, currentId: '', editing: false };
+const main = document.getElementById('main');
+const listEl = document.getElementById('list');
+const searchEl = document.getElementById('search');
+const hubLine = document.getElementById('hub-line');
+const toastEl = document.getElementById('toast');
+
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value === false || value == null) continue;
+    if (key === 'class') el.className = value;
+    else if (key === 'text') el.textContent = value;
+    else if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
+    else if (key === 'style') Object.entries(value).forEach(([k, v]) => el.style.setProperty(k, v));
+    else el.setAttribute(key, value === true ? '' : value);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
+  return el;
+}
+
+async function api(path, options = {}) {
+  const init = { ...options, headers: { ...(options.headers || {}) } };
+  if (options.body !== undefined) {
+    init.body = JSON.stringify(options.body);
+    init.headers['Content-Type'] = 'application/json';
+  }
+  const res = await fetch(path, init);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+let toastTimer;
+function toast(message) {
+  toastEl.textContent = message;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3200);
+}
+
+const pad = (n) => String(n).padStart(2, '0');
+const clock = (iso, seconds = true) => {
+  const d = new Date(iso);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}${seconds ? `:${pad(d.getSeconds())}` : ''}`;
+};
+const dayLabel = (iso) => {
+  const d = new Date(iso);
+  const today = new Date();
+  const days = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 86400000);
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+};
+const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+const ago = (iso) => {
+  const mins = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${plural(mins, 'minute')} ago`;
+  if (mins < 1440) return `${plural(Math.round(mins / 60), 'hour')} ago`;
+  return `${plural(Math.round(mins / 1440), 'day')} ago`;
+};
+
+function highlight(text, query) {
+  const q = (query || '').trim();
+  if (!q) return [document.createTextNode(text)];
+  const out = [];
+  const lower = text.toLowerCase();
+  const needle = q.toLowerCase();
+  let from = 0;
+  for (let at = lower.indexOf(needle); at !== -1; at = lower.indexOf(needle, from)) {
+    if (at > from) out.push(document.createTextNode(text.slice(from, at)));
+    out.push(h('mark', { text: text.slice(at, at + q.length) }));
+    from = at + q.length;
+  }
+  out.push(document.createTextNode(text.slice(from)));
+  return out;
+}
+
+/* ---------- meeting list ---------- */
+
+async function loadList() {
+  const q = state.query.trim();
+  const data = await api(`/api/meetings${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+  state.meetings = data.meetings;
+  renderList();
+}
+
+function renderList() {
+  listEl.replaceChildren();
+  if (!state.meetings.length) {
+    listEl.append(h('p', { class: 'empty-list', text: state.query ? `Nothing said in any meeting matches “${state.query}”.` : 'No transcripts yet. Join a Google Meet with the extension installed and it shows up here.' }));
+    return;
+  }
+  let lastDay = '';
+  for (const m of state.meetings) {
+    const day = dayLabel(m.startedAt);
+    if (day !== lastDay) {
+      listEl.append(h('h2', { class: 'day', text: day }));
+      lastDay = day;
+    }
+    const firstHit = m.hits && m.hits[0];
+    const href = `#/m/${m.id}${firstHit ? `/${firstHit.seq}` : ''}`;
+    const meta = m.status === 'live'
+      ? `Live since ${clock(m.startedAt, false)}, ${plural(m.entryCount, 'line')} so far`
+      : `${clock(m.startedAt, false)}, ${plural(m.minutes, 'minute')}, ${plural(m.speakers.length, 'speaker')}`;
+    listEl.append(h('a', { class: 'item', href, 'aria-current': m.id === state.currentId ? 'true' : null },
+      h('div', { class: 'item-title' }, h('span', {}, highlight(m.title, state.query)), m.status === 'live' && h('span', { class: 'livedot', title: 'In progress' })),
+      h('div', { class: 'item-meta', text: meta }),
+      (m.hits || []).slice(0, 2).map((hit) => h('div', { class: 'item-hit' }, h('b', { text: `${hit.speaker}: ` }), highlight(hit.snippet, state.query))),
+    ));
+  }
+}
+
+function renderHubLine() {
+  const s = state.status;
+  if (!s) return;
+  const seen = Object.entries(s.extensions || {});
+  hubLine.classList.toggle('warn', Boolean(s.mirrorError));
+  if (s.mirrorError) hubLine.textContent = s.mirrorError;
+  else if (s.live) hubLine.textContent = `Capturing ${plural(s.live, 'meeting')} right now.`;
+  else if (seen.length) hubLine.textContent = `Extension connected (${seen.map(([name]) => name).join(', ')}). Waiting for your next meeting.`;
+  else hubLine.textContent = 'No browser extension has checked in yet.';
+}
+
+/* ---------- reader ---------- */
+
+async function renderReader(id, focusSeq) {
+  let data;
+  try {
+    data = await api(`/api/meetings/${id}`);
+  } catch (err) {
+    main.replaceChildren(h('div', { class: 'page doc' }, h('a', { class: 'back', href: '#/', text: 'All meetings' }), h('h1', { text: 'This transcript is gone' }), h('p', { class: 'lede', text: err.message })));
+    return;
+  }
+  const { meeting, speakerNames } = data;
+  const drive = state.settings && state.settings.drive;
+  const entries = meeting.entries.filter((e) => e.text.trim());
+  const nameOf = (e) => speakerNames[e.speaker] || e.speaker;
+  const voices = new Map();
+  for (const e of entries) {
+    const name = nameOf(e);
+    if (!voices.has(name)) voices.set(name, { name, raw: e.speaker, words: 0, color: VOICE_COLORS[voices.size % VOICE_COLORS.length] });
+    voices.get(name).words += e.text.split(/\s+/).filter(Boolean).length;
+  }
+  const totalWords = [...voices.values()].reduce((sum, v) => sum + v.words, 0);
+
+  const title = h('h1', { class: 'title', title: 'Click to rename', text: data.title, tabindex: '0' });
+  const startEdit = () => {
+    if (title.isContentEditable) return;
+    state.editing = true;
+    title.contentEditable = 'true';
+    title.focus();
+    document.getSelection().selectAllChildren(title);
+  };
+  title.addEventListener('click', startEdit);
+  title.addEventListener('keydown', (event) => {
+    if (!title.isContentEditable && event.key === 'Enter') { event.preventDefault(); startEdit(); return; }
+    if (event.key === 'Enter') { event.preventDefault(); title.blur(); }
+    if (event.key === 'Escape') { title.textContent = data.title; title.blur(); }
+  });
+  title.addEventListener('blur', async () => {
+    if (!title.isContentEditable) return;
+    title.contentEditable = 'false';
+    state.editing = false;
+    const next = title.textContent.replace(/\s+/g, ' ').trim();
+    title.textContent = next || data.title;
+    if (!next || next === data.title) return;
+    try {
+      await api(`/api/meetings/${id}`, { method: 'PATCH', body: { title: next } });
+      toast('Renamed');
+    } catch (err) { toast(err.message); }
+  });
+
+  const live = meeting.status === 'live';
+  const end = meeting.endedAt || meeting.updatedAt || meeting.startedAt;
+  const minutes = Math.max(0, Math.round((Date.parse(end) - Date.parse(meeting.startedAt)) / 60000));
+  const facts = h('p', { class: 'facts' },
+    live && h('span', { class: 'is-live', text: 'In progress. ' }),
+    `${new Date(meeting.startedAt).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${clock(meeting.startedAt, false)}${live ? '' : ` to ${clock(end, false)}`}. `,
+    `${plural(minutes, 'minute')}, ${plural(voices.size, 'speaker')}, ${plural(totalWords, 'word')}.`,
+  );
+
+  const exportSelect = h('select', { class: 'btn', 'aria-label': 'Download transcript', onchange: (event) => {
+    const kind = event.target.value;
+    event.target.selectedIndex = 0;
+    if (kind) window.location.href = `/api/meetings/${id}/export?format=${kind}`;
+  } },
+    h('option', { value: '', text: 'Download' }),
+    h('option', { value: 'md', text: 'Markdown (.md)' }),
+    h('option', { value: 'txt', text: 'Plain text (.txt)' }),
+    h('option', { value: 'srt', text: 'Subtitles (.srt)' }),
+    h('option', { value: 'json', text: 'Raw data (.json)' }),
+  );
+
+  const actions = h('div', { class: 'actions' },
+    h('button', { class: 'btn primary', text: 'Copy transcript', onclick: async () => {
+      const text = entries.map((e) => `${nameOf(e)}: ${e.text.trim()}`).join('\n\n');
+      try { await navigator.clipboard.writeText(text); toast('Copied transcript'); } catch { toast('Copying is blocked in this browser. Use Download instead.'); }
+    } }),
+    exportSelect,
+    h('button', { class: 'btn', text: 'Show in folder', onclick: async () => { try { await api('/api/open-folder', { method: 'POST', body: {} }); } catch (err) { toast(err.message); } } }),
+    drive && drive.connected && h('button', { class: 'btn', text: meeting.drive && meeting.drive.fileId ? 'Update in Google Drive' : 'Send to Google Drive', onclick: async (event) => {
+      event.target.disabled = true;
+      try { await api(`/api/meetings/${id}/drive`, { method: 'POST', body: {} }); toast('Sent to Google Drive'); renderReader(id); } catch (err) { toast(err.message); event.target.disabled = false; }
+    } }),
+    meeting.drive && meeting.drive.link && h('a', { class: 'btn', href: meeting.drive.link, target: '_blank', rel: 'noopener', text: 'Open in Google Drive' }),
+    meeting.url && h('a', { class: 'btn', href: meeting.url, target: '_blank', rel: 'noopener', text: 'Open meeting link' }),
+    h('button', { class: 'btn danger', text: 'Delete', onclick: async () => {
+      if (!window.confirm(`Delete “${data.title}”? It moves to the trash folder inside your nottee data folder.`)) return;
+      try { await api(`/api/meetings/${id}`, { method: 'DELETE' }); toast('Deleted'); window.location.hash = '#/'; } catch (err) { toast(err.message); }
+    } }),
+  );
+
+  const page = h('div', { class: 'page' }, h('a', { class: 'back', href: '#/', text: 'All meetings' }), h('div', { class: 'title-row' }, title), facts, actions);
+  if (meeting.drive && meeting.drive.error) page.append(h('p', { class: 'facts is-live', text: `Google Drive upload failed: ${meeting.drive.error}` }));
+
+  if (entries.length) {
+    const t0 = Date.parse(meeting.startedAt);
+    const span = Math.max(1000, Date.parse(end) - t0, ...entries.map((e) => Date.parse(e.end || e.at) - t0));
+    const bar = h('div', { class: 'airtime-bar' });
+    for (const e of entries) {
+      const voice = voices.get(nameOf(e));
+      const from = Math.max(0, Date.parse(e.at) - t0);
+      const length = Math.max(1500, Date.parse(e.end || e.at) - Date.parse(e.at));
+      bar.append(h('button', {
+        type: 'button',
+        style: { '--c': voice.color, left: `${(from / span) * 100}%`, width: `${Math.min(100, (length / span) * 100)}%` },
+        'aria-label': `${voice.name} at ${clock(e.at)}`,
+        title: `${voice.name}, ${clock(e.at)}`,
+        onclick: () => jumpTo(e.seq),
+      }));
+    }
+    const legend = h('ul', { class: 'voices', 'aria-label': 'Speakers. Select one to rename.' });
+    for (const voice of voices.values()) {
+      legend.append(h('li', {}, h('button', { type: 'button', title: 'Rename this speaker', onclick: () => renameSpeaker(id, meeting, voice) },
+        h('span', { class: 'swatch', style: { '--c': voice.color } }),
+        h('span', { class: 'voice-name', text: voice.name }),
+        h('span', { class: 'voice-share', text: `${Math.round((voice.words / Math.max(1, totalWords)) * 100)}%` }),
+      )));
+    }
+    page.append(h('section', { class: 'airtime', 'aria-label': 'Who spoke when' }, bar,
+      h('div', { class: 'airtime-ends' }, h('span', { text: clock(meeting.startedAt, false) }), h('span', { text: live ? 'now' : clock(end, false) })), legend));
+
+    const script = h('section', { class: 'script', 'aria-label': 'Transcript' });
+    for (const e of entries) {
+      const voice = voices.get(nameOf(e));
+      const offset = Math.max(0, Math.round((Date.parse(e.at) - t0) / 1000));
+      script.append(h('div', { class: 'line', id: `l${e.seq}`, style: { '--c': voice.color } },
+        h('time', { datetime: e.at, title: `${Math.floor(offset / 60)} min ${offset % 60} s into the meeting`, text: clock(e.at) }),
+        h('div', {}, h('div', { class: 'who', text: voice.name }), h('p', {}, highlight(e.text.trim(), state.query))),
+      ));
+    }
+    page.append(script);
+  } else {
+    page.append(h('p', { class: 'no-captions', style: { 'margin-top': '2rem' }, text: live
+      ? 'Waiting for the first words. Captions must be on in the Meet tab; nottee switches them on for you when it can.'
+      : 'No captions were captured for this meeting. Captions have to be switched on in Meet for nottee to hear anything.' }));
+  }
+
+  const stick = main.scrollHeight - main.scrollTop - main.clientHeight < 140 && state.currentId === id && live;
+  const keep = state.currentId === id ? main.scrollTop : 0;
+  state.currentId = id;
+  main.replaceChildren(page);
+  if (focusSeq != null) jumpTo(focusSeq);
+  else main.scrollTop = stick ? main.scrollHeight : keep;
+}
+
+function jumpTo(seq) {
+  const line = document.getElementById(`l${seq}`);
+  if (!line) return;
+  line.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  line.classList.add('flash');
+  setTimeout(() => line.classList.remove('flash'), 1800);
+}
+
+async function renameSpeaker(id, meeting, voice) {
+  const next = window.prompt(`Show “${voice.raw}” as:`, voice.name);
+  if (next == null) return;
+  const aliases = { ...(meeting.speakerAliases || {}) };
+  if (next.trim() && next.trim() !== voice.raw) aliases[voice.raw] = next.trim();
+  else delete aliases[voice.raw];
+  try {
+    await api(`/api/meetings/${id}`, { method: 'PATCH', body: { speakerAliases: aliases } });
+    renderReader(id);
+  } catch (err) { toast(err.message); }
+}
+
+/* ---------- setup ---------- */
+
+function renderSetup() {
+  const p = state.paths || {};
+  const seen = (state.status && state.status.extensions) || {};
+  const seenLine = (keys, label) => {
+    const hit = keys.map((k) => seen[k]).find(Boolean);
+    return h('p', { class: `seen${hit ? ' ok' : ''}`, text: hit ? `${label} extension checked in ${ago(hit.lastSeen)} (version ${hit.version}).` : `${label} extension has not checked in yet.` });
+  };
+  main.replaceChildren(h('div', { class: 'page doc' },
+    h('a', { class: 'back', href: '#/', text: 'All meetings' }),
+    h('h1', { text: 'Setup' }),
+    h('p', { class: 'lede', text: 'nottee has two parts. This hub keeps your transcripts. A small browser extension reads the live captions in your Google Meet tab and hands them over. Nothing leaves your computer unless you connect Google Drive.' }),
+
+    h('h2', { text: 'Chrome and Brave' }),
+    h('ol', {},
+      h('li', {}, 'Open ', h('code', { text: 'chrome://extensions' }), ' (in Brave: ', h('code', { text: 'brave://extensions' }), ').'),
+      h('li', { text: 'Switch on Developer mode, top right.' }),
+      h('li', {}, 'Choose Load unpacked and pick this folder: ', h('span', { class: 'path', text: p.chromium || 'extension/chromium' })),
+      h('li', { text: 'Pin nottee to the toolbar so you can see its status.' }),
+    ),
+    seenLine(['chrome', 'brave', 'edge', 'chromium'], 'Chrome or Brave'),
+
+    h('h2', { text: 'Firefox' }),
+    h('ol', {},
+      h('li', {}, 'Open ', h('code', { text: 'about:debugging#/runtime/this-firefox' }), '.'),
+      h('li', {}, 'Choose Load Temporary Add-on and pick ', h('span', { class: 'path', text: p.firefoxManifest || 'extension/firefox/manifest.json' })),
+      h('li', { text: 'Click the nottee toolbar button once and grant access if it asks.' }),
+    ),
+    h('p', { text: 'Firefox forgets temporary add-ons when it restarts. The README explains how to make the install permanent.' }),
+    seenLine(['firefox'], 'Firefox'),
+
+    h('h2', { text: 'Then just join a meeting' }),
+    h('p', { text: 'When you join a Google Meet, nottee switches captions on, shows a small “nottee is capturing” note in the tab, and the transcript appears in this window while people talk. When you leave, it is saved as a Markdown file.' }),
+    h('p', {}, 'Transcripts are stored in ', h('span', { class: 'path', text: (state.status && state.status.transcriptsDir) || '' })),
+  ));
+}
+
+/* ---------- settings ---------- */
+
+function renderSettings() {
+  const s = state.settings;
+  const p = state.paths || {};
+  if (!s) return;
+  const field = (id, label, hint, input) => h('div', { class: 'field' }, h('label', { for: id, text: label }), input, hint && h('small', { text: hint }));
+  const text = (id, value, extra = {}) => h('input', { id, type: 'text', value: value || '', spellcheck: 'false', ...extra });
+
+  const save = async (body, message = 'Saved') => {
+    try {
+      await api('/api/settings', { method: 'PUT', body });
+      await loadSettings();
+      toast(message);
+      renderSettings();
+    } catch (err) { toast(err.message); }
+  };
+
+  const general = h('form', { onsubmit: (event) => {
+    event.preventDefault();
+    save({
+      myName: event.target.querySelector('#myName').value,
+      mirrorDir: event.target.querySelector('#mirrorDir').value,
+      dataDir: event.target.querySelector('#dataDir').value,
+      staleMinutes: Number(event.target.querySelector('#stale').value),
+    });
+  } },
+    field('myName', 'Your name', 'Meet labels your own captions “You”. nottee writes this name instead.', text('myName', s.myName)),
+    field('mirrorDir', 'Also copy finished transcripts to', 'Optional. Point this at a Google Drive for desktop, OneDrive or Dropbox folder and every transcript syncs to the cloud with no further setup.', text('mirrorDir', s.mirrorDir, { placeholder: 'G:\\My Drive\\nottee' })),
+    field('dataDir', 'Data folder', 'Where nottee keeps its records and Markdown transcripts.', text('dataDir', s.dataDir)),
+    field('stale', 'Close a meeting after this many silent minutes', 'A safety net for when the browser crashes mid-meeting.', h('input', { id: 'stale', type: 'number', min: '1', max: '240', value: String(s.staleMinutes) })),
+    h('div', { class: 'formrow' }, h('button', { class: 'btn primary', type: 'submit', text: 'Save settings' })),
+  );
+
+  const d = s.drive;
+  const driveForm = h('form', { onsubmit: (event) => {
+    event.preventDefault();
+    const f = event.target;
+    save({ drive: {
+      clientId: f.querySelector('#clientId').value,
+      clientSecret: f.querySelector('#clientSecret').value,
+      folderName: f.querySelector('#folderName').value,
+      format: f.querySelector('#driveFormat').value,
+      autoUpload: f.querySelector('#autoUpload').checked,
+    } }, 'Saved Google Drive settings');
+  } },
+    h('p', { text: d.connected ? 'Connected. Finished transcripts are uploaded to your Drive.' : 'Not connected. This is optional: the mirror folder above is the easier route if you already run Google Drive for desktop.' }),
+    h('ol', {},
+      h('li', {}, 'In ', h('a', { href: 'https://console.cloud.google.com/apis/library/drive.googleapis.com', target: '_blank', rel: 'noopener', text: 'Google Cloud Console' }), ', create a project and enable the Google Drive API.'),
+      h('li', { text: 'Under Credentials, create an OAuth client ID of type “Desktop app”. Add yourself as a test user on the consent screen.' }),
+      h('li', { text: 'Paste the client ID and secret here, save, then connect.' }),
+    ),
+    field('clientId', 'OAuth client ID', '', text('clientId', d.clientId)),
+    field('clientSecret', 'OAuth client secret', d.hasClientSecret ? 'A secret is saved. Leave empty to keep it.' : '', h('input', { id: 'clientSecret', type: 'password', autocomplete: 'off', value: '' })),
+    field('folderName', 'Drive folder name', '', text('folderName', d.folderName)),
+    field('driveFormat', 'Upload as', '', h('select', { id: 'driveFormat' },
+      h('option', { value: 'md', text: 'Markdown file', selected: d.format === 'md' }),
+      h('option', { value: 'gdoc', text: 'Google Doc', selected: d.format === 'gdoc' }))),
+    h('label', { class: 'check' }, h('input', { id: 'autoUpload', type: 'checkbox', checked: d.autoUpload }), 'Upload every meeting when it ends'),
+    h('div', { class: 'formrow' },
+      h('button', { class: 'btn primary', type: 'submit', text: 'Save Google Drive settings' }),
+      !d.connected && h('button', { class: 'btn', type: 'button', disabled: !d.clientId, text: 'Connect Google Drive', onclick: async () => {
+        try { const { url } = await api('/api/drive/connect', { method: 'POST', body: {} }); window.location.href = url; } catch (err) { toast(err.message); }
+      } }),
+      d.connected && h('button', { class: 'btn danger', type: 'button', text: 'Disconnect Google Drive', onclick: async () => {
+        try { await api('/api/drive/disconnect', { method: 'POST', body: {} }); await loadSettings(); toast('Disconnected Google Drive'); renderSettings(); } catch (err) { toast(err.message); }
+      } }),
+    ),
+  );
+
+  const snippet = JSON.stringify({ mcpServers: { nottee: { command: p.node || 'node', args: [p.mcp || 'mcp/server.js'] } } }, null, 2);
+  main.replaceChildren(h('div', { class: 'page doc' },
+    h('a', { class: 'back', href: '#/', text: 'All meetings' }),
+    h('h1', { text: 'Settings' }),
+    general,
+    h('h2', { text: 'Google Drive' }),
+    driveForm,
+    h('h2', { text: 'Claude' }),
+    h('p', { text: 'Let Claude list, search and read your transcripts. In the Claude desktop app open Settings, Developer, Edit Config, and add this block to claude_desktop_config.json, then restart Claude:' }),
+    h('pre', { text: snippet }),
+    h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'button', text: 'Copy config', onclick: async () => { try { await navigator.clipboard.writeText(snippet); toast('Copied config'); } catch { toast('Select the text and copy it by hand.'); } } })),
+  ));
+}
+
+async function loadSettings() {
+  const data = await api('/api/settings');
+  state.settings = data.settings;
+  state.status = data.status;
+  state.paths = data.paths;
+  renderHubLine();
+}
+
+/* ---------- routing ---------- */
+
+async function route() {
+  const hash = window.location.hash.replace(/^#\/?/, '');
+  const [section, id, seq] = hash.split('/');
+  document.body.classList.toggle('reading', Boolean(section));
+  for (const link of document.querySelectorAll('[data-nav]')) {
+    if (link.dataset.nav === section) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  if (section === 'setup') { state.currentId = ''; renderSetup(); }
+  else if (section === 'settings') { state.currentId = ''; renderSettings(); }
+  else if (section === 'm' && id) await renderReader(id, seq != null && seq !== '' ? Number(seq) : null);
+  else if (state.meetings.length && !state.query) { await renderReader(state.meetings[0].id); }
+  else { state.currentId = ''; renderSetup(); }
+  renderList();
+}
+
+let searchTimer;
+searchEl.addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(async () => {
+    state.query = searchEl.value;
+    try { await loadList(); } catch (err) { toast(err.message); }
+  }, 180);
+});
+
+window.addEventListener('hashchange', () => { route().catch((err) => toast(err.message)); });
+
+let refreshTimer;
+function scheduleRefresh(event) {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(async () => {
+    try {
+      await Promise.all([loadList(), loadSettings()]);
+      const section = window.location.hash.replace(/^#\/?/, '').split('/')[0];
+      if (event.type === 'deleted' && event.id === state.currentId) { window.location.hash = '#/'; return; }
+      if (state.editing) return;
+      if (state.currentId && (event.id === state.currentId || event.type === 'reloaded')) await renderReader(state.currentId);
+      else if (!section && !state.currentId) await route();
+      else if (section === 'setup') renderSetup();
+    } catch { /* hub is restarting; the next event catches up */ }
+  }, 350);
+}
+
+function listen() {
+  const source = new EventSource('/api/events');
+  source.onmessage = (message) => {
+    try { scheduleRefresh(JSON.parse(message.data)); } catch { /* ignore malformed frame */ }
+  };
+  source.onerror = () => {
+    hubLine.classList.add('warn');
+    hubLine.textContent = 'Lost contact with the nottee hub. Is it still running?';
+  };
+  source.onopen = () => { if (state.status) renderHubLine(); };
+}
+
+(async function start() {
+  try {
+    await Promise.all([loadList(), loadSettings()]);
+    await route();
+    listen();
+  } catch (err) {
+    main.replaceChildren(h('div', { class: 'page doc' }, h('h1', { text: 'nottee cannot reach its hub' }), h('p', { class: 'lede', text: err.message })));
+  }
+})();

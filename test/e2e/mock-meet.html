@@ -1,0 +1,98 @@
+<!doctype html>
+<!-- A stand-in for a Google Meet call, used by the end-to-end test. It mirrors
+     the parts of Meet's page that nottee reads: icon-font toolbar buttons, the
+     "c" captions shortcut, and the live-caption region with one block per
+     speaker turn (avatar + name, then the text) followed by two non-caption
+     elements. Update this file when Meet's real markup changes. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Meet - Weekly product sync</title>
+  <style>
+    body { font: 15px system-ui; background: #202124; color: #e8eaed; margin: 0; padding: 24px; }
+    .bar { position: fixed; bottom: 0; left: 0; right: 0; padding: 12px; display: flex; gap: 8px; justify-content: center; background: #111; }
+    .bar button { padding: 8px 12px; }
+    [role="region"] { position: fixed; bottom: 70px; left: 10%; right: 10%; max-height: 180px; overflow: auto; background: rgba(0,0,0,.6); padding: 8px; }
+    .blk { margin: 6px 0; }
+    .blk img { width: 20px; height: 20px; vertical-align: middle; border-radius: 50%; margin-right: 6px; }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <div id="prejoin"><span class="awLEm">Sam Rivera</span> is about to join</div>
+    <div class="bar" id="bar">
+      <button aria-label="Leave call"><i class="google-symbols" aria-hidden="true">call_end</i></button>
+    </div>
+  </div>
+  <script>
+    const PIXEL = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+    const mock = {
+      region: null,
+      current: null,
+      join() {
+        document.getElementById('prejoin').remove();
+        const title = document.createElement('div');
+        title.className = 'u6vdEc';
+        title.textContent = 'Weekly product sync';
+        document.getElementById('stage').prepend(title);
+        const cc = document.createElement('button');
+        cc.id = 'cc';
+        cc.setAttribute('aria-label', 'Turn on captions');
+        cc.setAttribute('aria-pressed', 'false');
+        cc.innerHTML = '<i class="google-symbols" aria-hidden="true">closed_caption_off</i>';
+        document.getElementById('bar').prepend(cc);
+        const region = document.createElement('div');
+        region.setAttribute('role', 'region');
+        region.setAttribute('tabindex', '0');
+        region.setAttribute('aria-label', 'Captions');
+        region.style.display = 'none';
+        region.innerHTML = '<div class="tail"></div><div class="tail"><button>Jump to bottom</button></div>';
+        document.body.append(region);
+        this.region = region;
+      },
+      toggleCaptions() {
+        const cc = document.getElementById('cc');
+        if (!cc) return;
+        const on = cc.getAttribute('aria-pressed') !== 'true';
+        cc.setAttribute('aria-pressed', String(on));
+        this.region.style.display = on ? 'block' : 'none';
+        window.captionToggles = (window.captionToggles || 0) + 1;
+      },
+      // Start a new caption block (a new speaker turn).
+      turn(speaker, text) {
+        const block = document.createElement('div');
+        block.className = 'blk';
+        const head = document.createElement('div');
+        const img = document.createElement('img');
+        img.src = PIXEL;
+        const name = document.createElement('span');
+        name.textContent = speaker;
+        head.append(img, name);
+        const body = document.createElement('div');
+        body.textContent = text;
+        block.append(head, body);
+        this.region.insertBefore(block, this.region.querySelector('.tail'));
+        this.current = body;
+        // Like Meet, keep only the last few blocks on screen.
+        const blocks = this.region.querySelectorAll('.blk');
+        if (blocks.length > 3) blocks[0].remove();
+        return body;
+      },
+      // Meet rewrites the text node of the active block as words arrive.
+      update(text, body = this.current) {
+        if (body.firstChild) body.firstChild.data = text;
+        else body.textContent = text;
+      },
+      leave() {
+        document.getElementById('bar').remove();
+        if (this.region) this.region.remove();
+        document.getElementById('stage').textContent = 'You left the meeting';
+      },
+    };
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'c' && !event.ctrlKey && !event.metaKey) mock.toggleCaptions();
+    });
+    window.mock = mock;
+  </script>
+</body>
+</html>

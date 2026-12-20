@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>nottee</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <span class="wordmark">nottee</span>
+    <button id="open-hub" class="link" type="button" hidden>Open transcripts</button>
+  </header>
+
+  <p id="hub" class="status" role="status">Checking the hub…</p>
+  <button id="grant" class="btn" type="button" hidden>Allow nottee to read Meet captions</button>
+
+  <section aria-labelledby="now-h">
+    <h2 id="now-h">Right now</h2>
+    <p id="now">Not in a meeting.</p>
+  </section>
+
+  <section aria-labelledby="recent-h">
+    <h2 id="recent-h">Recent meetings</h2>
+    <ul id="recent"></ul>
+  </section>
+
+  <section aria-labelledby="opt-h">
+    <h2 id="opt-h">Options</h2>
+    <label class="check"><input id="capture" type="checkbox"> Capture every Google Meet I join</label>
+    <label class="check"><input id="autoCaptions" type="checkbox"> Switch captions on for me</label>
+    <label class="field" for="hubUrl">Hub address</label>
+    <div class="row">
+      <input id="hubUrl" type="text" spellcheck="false">
+      <button id="save-hub" class="btn" type="button">Save</button>
+    </div>
+  </section>
+
+  <script src="popup.js"></script>
+</body>
+</html>

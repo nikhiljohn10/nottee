@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>nottee</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail" aria-label="Meetings">
+      <header class="rail-head">
+        <a class="wordmark" href="#/">nottee</a>
+        <nav class="rail-nav" aria-label="Sections">
+          <a href="#/setup" data-nav="setup">Setup</a>
+          <a href="#/settings" data-nav="settings">Settings</a>
+        </nav>
+      </header>
+      <label class="search">
+        <span class="visually-hidden">Search transcripts</span>
+        <input id="search" type="search" placeholder="Search everything that was said" autocomplete="off">
+      </label>
+      <p id="hub-line" class="hub-line" role="status"></p>
+      <div id="list" class="list"></div>
+    </aside>
+    <main id="main" class="main" tabindex="-1"></main>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

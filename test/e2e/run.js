@@ -1,0 +1,223 @@
+#!/usr/bin/env node
+'use strict';
+// End-to-end test: real Chromium + the real extension + a real hub, against a
+// stand-in Meet page (mock-meet.html) served at https://meet.google.com/...
+//
+//   npm i -D playwright && npx playwright install chromium
+//   node test/e2e/run.js
+//
+// Set CHROME_PATH to use a specific Chromium / Chrome for Testing binary.
+// (Regular Google Chrome no longer accepts --load-extension; use Chromium.)
+
+const { chromium } = require('playwright');
+const { spawn } = require('node:child_process');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const EXT = path.join(ROOT, 'extension', 'chromium');
+const PORT = 4398;
+const HUB = `http://127.0.0.1:${PORT}`;
+const SHOTS = process.env.NOTTEE_SHOTS || '';
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function until(label, check, timeout = 20000) {
+  const started = Date.now();
+  let last;
+  while (Date.now() - started < timeout) {
+    try {
+      last = await check();
+      if (last) return last;
+    } catch (err) {
+      last = err;
+    }
+    await sleep(250);
+  }
+  throw new Error(`Timed out waiting for: ${label} (last: ${last instanceof Error ? last.message : JSON.stringify(last)})`);
+}
+
+async function hubJson(pathname) {
+  const res = await fetch(`${HUB}${pathname}`);
+  if (!res.ok) throw new Error(`hub ${res.status}`);
+  return res.json();
+}
+
+function startHub(tmp) {
+  const child = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js')], {
+    env: { ...process.env, NOTTEE_PORT: String(PORT), NOTTEE_DATA_DIR: path.join(tmp, 'data'), NOTTEE_CONFIG: path.join(tmp, 'config.json') },
+    stdio: 'ignore',
+  });
+  return child;
+}
+
+(async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nottee-e2e-'));
+  let hub = startHub(tmp);
+  let context;
+  const step = (text) => console.log(`  ok  ${text}`);
+  try {
+    await until('hub to start', () => hubJson('/api/health'));
+
+    context = await chromium.launchPersistentContext(path.join(tmp, 'profile'), {
+      executablePath: process.env.CHROME_PATH || undefined,
+      headless: false,
+      args: ['--headless=new', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--no-proxy-server'],
+    });
+    await context.route('https://meet.google.com/**', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: fs.readFileSync(path.join(__dirname, 'mock-meet.html'), 'utf8'),
+    }));
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
+    const extensionId = new URL(worker.url()).host;
+    await worker.evaluate((hubUrl) => chrome.storage.local.set({ settings: { hubUrl, capture: true, autoCaptions: true } }), HUB);
+    step(`extension loaded (${extensionId})`);
+
+    /* --- 1. lobby: nothing is captured before you are in the call --- */
+    const page = await context.newPage();
+    await page.goto('https://meet.google.com/abc-defg-hij');
+    await sleep(2500);
+    assert.equal((await hubJson('/api/meetings')).meetings.length, 0, 'no meeting while in the lobby');
+    step('lobby is ignored');
+
+    /* --- 2. join: captions get switched on, meeting appears live --- */
+    await page.evaluate(() => window.mock.join());
+    await until('captions switched on by the extension', () => page.evaluate(() => document.getElementById('cc').getAttribute('aria-pressed') === 'true'));
+    await sleep(2500);
+    assert.equal(await page.evaluate(() => window.captionToggles), 1, 'captions toggled exactly once');
+    step('captions switched on once, not toggled back off');
+
+    const say = (speaker, text) => page.evaluate(([s, t]) => { window.mock.turn(s, t); }, [speaker, text]);
+    const update = (text) => page.evaluate((t) => { window.mock.update(t); }, text);
+
+    await say('Alice Chen', 'Hello');
+    await sleep(300);
+    await update('Hello everyone');
+    await sleep(300);
+    await update('Hello everyone, can you hear me?');
+    await sleep(500);
+    await say('You', 'Yes loud');
+    await sleep(300);
+    await update('Yes, loud and clear.');
+    await sleep(500);
+    await say('Alice Chen', 'Great. Lets talk about the Q3 budjet');
+    await sleep(300);
+    await update('Great. Let’s talk about the Q3 budget.');
+
+    const live = await until('live meeting with 3 lines on the hub', async () => {
+      const { meetings } = await hubJson('/api/meetings');
+      if (meetings[0] && meetings[0].entryCount === 3) return meetings[0];
+      const local = await worker.evaluate(() => chrome.storage.local.get(null));
+      throw new Error(`hub has ${JSON.stringify(meetings.map((m) => [m.status, m.entryCount]))}, extension has ${JSON.stringify(local.index)} hub=${JSON.stringify(local.hub)}`);
+    });
+    assert.equal(live.status, 'live');
+    assert.equal(live.title, 'Weekly product sync');
+    assert.equal(live.code, 'abc-defg-hij');
+    step('live meeting reached the hub with title and code');
+
+    /* --- 3. reload mid-meeting: same transcript continues --- */
+    await page.reload();
+    await page.evaluate(() => window.mock.join());
+    await until('captions on after reload', () => page.evaluate(() => document.getElementById('cc').getAttribute('aria-pressed') === 'true'));
+    await say('Bob Martin', 'Sorry, my tab crashed. I am back.');
+    // More turns than the page keeps on screen, to prove scrolled-away lines survive.
+    for (let i = 1; i <= 4; i += 1) {
+      await sleep(250);
+      await say(i % 2 ? 'Alice Chen' : 'Bob Martin', `Point number ${i} about the roadmap.`);
+    }
+    await until('8 lines in one meeting', async () => {
+      const { meetings } = await hubJson('/api/meetings');
+      return meetings.length === 1 && meetings[0].entryCount === 8;
+    });
+    step('reload resumed the same meeting, scrolled-away lines kept');
+
+    /* --- 4. leave: meeting is closed and written to disk --- */
+    await page.evaluate(() => window.mock.leave());
+    const ended = await until('meeting ended on the hub', async () => {
+      const { meetings } = await hubJson('/api/meetings');
+      return meetings[0].status === 'ended' && meetings[0];
+    });
+    const { meeting } = await hubJson(`/api/meetings/${ended.id}`);
+    assert.deepEqual(meeting.entries.map((e) => [e.speaker, e.text]).slice(0, 4), [
+      ['Alice Chen', 'Hello everyone, can you hear me?'],
+      ['You', 'Yes, loud and clear.'],
+      ['Alice Chen', 'Great. Let’s talk about the Q3 budget.'],
+      ['Bob Martin', 'Sorry, my tab crashed. I am back.'],
+    ]);
+    assert.deepEqual(meeting.entries.map((e) => e.seq), [0, 1, 2, 3, 4, 5, 6, 7]);
+    const md = fs.readFileSync(path.join(tmp, 'data', 'transcripts', ended.mdFile), 'utf8');
+    assert.match(md, /^# Weekly product sync/);
+    assert.match(md, /\*\*Sam Rivera\*\* \(\d\d:\d\d:\d\d\)\s+Yes, loud and clear\./, '"You" is replaced by the join-screen name');
+    assert.doesNotMatch(md, /budjet/, 'Meet\'s own correction replaced the first guess');
+    step(`ended meeting saved as "${ended.mdFile}"`);
+
+    /* --- 5. web GUI and popup --- */
+    const gui = await context.newPage();
+    await gui.setViewportSize({ width: 1280, height: 900 });
+    await gui.goto(`${HUB}/#/m/${ended.id}`);
+    await gui.waitForSelector('.script .line');
+    assert.equal(await gui.locator('.script .line').count(), 8);
+    assert.equal(await gui.locator('h1.title').textContent(), 'Weekly product sync');
+    if (SHOTS) await gui.screenshot({ path: path.join(SHOTS, 'gui-reader.png') });
+    await gui.fill('#search', 'budget');
+    await gui.waitForSelector('.item-hit mark');
+    if (SHOTS) await gui.screenshot({ path: path.join(SHOTS, 'gui-search.png') });
+    step('web GUI shows the transcript and finds "budget"');
+
+    const popup = await context.newPage();
+    await popup.setViewportSize({ width: 372, height: 560 });
+    await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+    await until('popup shows the hub as connected', async () => (await popup.locator('#hub').textContent()).startsWith('Connected'));
+    await popup.waitForSelector('#recent .m-title');
+    if (SHOTS) await popup.screenshot({ path: path.join(SHOTS, 'popup.png') });
+    step('popup reports the hub as connected');
+
+    /* --- 6. hub not running: the meeting waits in the browser, then syncs --- */
+    hub.kill();
+    await sleep(800);
+    const page2 = await context.newPage();
+    await page2.goto('https://meet.google.com/xyz-uvwx-rst');
+    await page2.evaluate(() => window.mock.join());
+    await until('captions on in second meeting', () => page2.evaluate(() => document.getElementById('cc').getAttribute('aria-pressed') === 'true'));
+    await page2.evaluate(() => { window.mock.turn('Dana Okafor', 'This one happens while the hub is switched off.'); });
+    await sleep(4500);
+    await page2.evaluate(() => window.mock.leave());
+    await until('second meeting held in the browser', async () => {
+      const { index } = await worker.evaluate(() => chrome.storage.local.get('index'));
+      const item = index.find((m) => m.code === 'xyz-uvwx-rst');
+      return item && item.status === 'ended' && item.dirty && item.entryCount === 1;
+    });
+    await popup.reload();
+    await until('popup says the hub is not running', async () => (await popup.locator('#hub').textContent()).includes('not running'));
+    if (SHOTS) await popup.screenshot({ path: path.join(SHOTS, 'popup-offline.png') });
+    hub = startHub(tmp);
+    await until('hub to restart', () => hubJson('/api/health'));
+    await popup.reload(); // opening the popup re-checks the hub and pushes what is waiting
+    await until('second meeting delivered after the hub came back', async () => {
+      const { meetings } = await hubJson('/api/meetings');
+      const found = meetings.find((m) => m.code === 'xyz-uvwx-rst');
+      return found && found.status === 'ended' && found.entryCount === 1;
+    });
+    step('meeting captured while the hub was down arrived once it was back');
+
+    /* --- 7. capture switched off --- */
+    await worker.evaluate(() => chrome.storage.local.set({ settings: { hubUrl: 'http://127.0.0.1:4398', capture: false, autoCaptions: true } }));
+    const page3 = await context.newPage();
+    await page3.goto('https://meet.google.com/off-offf-off');
+    await page3.evaluate(() => window.mock.join());
+    await sleep(3500);
+    assert.equal(await page3.evaluate(() => window.captionToggles || 0), 0, 'captions untouched when capture is off');
+    assert.equal((await hubJson('/api/meetings')).meetings.length, 2, 'no meeting created when capture is off');
+    step('nothing is captured when capture is switched off');
+
+    console.log('\nAll end-to-end checks passed.');
+  } finally {
+    if (context) await context.close().catch(() => {});
+    hub.kill();
+    if (!process.env.NOTTEE_KEEP_TMP) fs.rmSync(tmp, { recursive: true, force: true });
+  }
+})().catch((err) => {
+  console.error(`\nFAILED: ${err.stack || err}`);
+  process.exit(1);
+});

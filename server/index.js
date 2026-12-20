@@ -1,0 +1,438 @@
+#!/usr/bin/env node
+'use strict';
+// nottee hub: a small local web server that receives transcripts from the
+// browser extension, keeps them as files, and serves the management GUI.
+// It listens on 127.0.0.1 only and has no dependencies beyond Node.js 20+.
+
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+const configFile = require('./config');
+const format = require('./format');
+const { Store } = require('./store');
+const { Drive } = require('./drive');
+
+const VERSION = require('../package.json').version;
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const MAX_BODY = 25 * 1024 * 1024;
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.json': 'application/json; charset=utf-8',
+};
+
+function createHub() {
+  let config = configFile.load();
+  const getConfig = () => config;
+  const saveConfig = (next) => {
+    config = next;
+    configFile.save(config);
+  };
+  const store = new Store(config.dataDir, getConfig);
+  const drive = new Drive(getConfig, saveConfig);
+  const clients = new Map(); // "chrome" -> { version, lastSeen }
+  const streams = new Set(); // open Server-Sent Events responses
+  const uploadTimers = new Map();
+
+  const broadcast = (event) => {
+    const frame = `data: ${JSON.stringify(event)}\n\n`;
+    for (const res of streams) res.write(frame);
+  };
+  store.on('change', broadcast);
+  store.on('ended', (meeting) => {
+    if (config.drive.enabled && config.drive.autoUpload && drive.isConnected()) scheduleUpload(meeting.id, 4000);
+  });
+
+  // Uploads are debounced: an ended meeting can be pushed again a moment later.
+  function scheduleUpload(id, delay) {
+    clearTimeout(uploadTimers.get(id));
+    uploadTimers.set(id, setTimeout(() => {
+      uploadTimers.delete(id);
+      uploadToDrive(id).catch(() => {});
+    }, delay));
+  }
+
+  async function uploadToDrive(id) {
+    const meeting = store.get(id);
+    if (!meeting) throw Object.assign(new Error('Meeting not found'), { status: 404 });
+    try {
+      const result = await drive.uploadMeeting(meeting, store.markdown(meeting), format.fileBaseName(meeting));
+      return store.update(id, { drive: result });
+    } catch (err) {
+      store.update(id, { drive: { error: err.message } });
+      throw err;
+    }
+  }
+
+  const staleTimer = setInterval(() => {
+    store.closeStale(Math.max(1, Number(config.staleMinutes) || 10) * 60000);
+  }, 60000);
+  staleTimer.unref();
+
+  const ownOrigins = () => new Set([`http://127.0.0.1:${config.port}`, `http://localhost:${config.port}`, `http://[::1]:${config.port}`]);
+
+  // Guards against other websites talking to the hub from your browser:
+  // only the GUI itself, browser extensions and non-browser tools may use the API.
+  function guard(req) {
+    const host = String(req.headers.host || '').toLowerCase();
+    const okHosts = new Set([`127.0.0.1:${config.port}`, `localhost:${config.port}`, `[::1]:${config.port}`]);
+    if (!okHosts.has(host)) return 'Unexpected Host header';
+    const origin = req.headers.origin;
+    const site = req.headers['sec-fetch-site'];
+    const fromExtension = Boolean(origin && /^(chrome|moz)-extension:\/\//.test(origin));
+    if (origin && !fromExtension && !ownOrigins().has(origin)) return 'Cross-site requests are not allowed';
+    if (!origin && site && site !== 'same-origin' && site !== 'none' && !req.headers['x-nottee-client']) return 'Cross-site requests are not allowed';
+    return '';
+  }
+
+  function send(res, status, body, headers = {}) {
+    const isText = typeof body === 'string' || Buffer.isBuffer(body);
+    const payload = isText ? body : JSON.stringify(body);
+    res.writeHead(status, {
+      'Content-Type': isText ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      ...headers,
+    });
+    res.end(payload);
+  }
+
+  function readJson(req) {
+    return new Promise((resolve, reject) => {
+      if (!/^application\/json/i.test(req.headers['content-type'] || '')) {
+        reject(Object.assign(new Error('Send JSON (Content-Type: application/json)'), { status: 415 }));
+        return;
+      }
+      const chunks = [];
+      let size = 0;
+      req.on('data', (chunk) => {
+        size += chunk.length;
+        if (size > MAX_BODY) {
+          reject(Object.assign(new Error('Request too large'), { status: 413 }));
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        try {
+          resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
+        } catch {
+          reject(Object.assign(new Error('Body is not valid JSON'), { status: 400 }));
+        }
+      });
+      req.on('error', reject);
+    });
+  }
+
+  function noteClient(req) {
+    const tag = String(req.headers['x-nottee-client'] || '');
+    const match = tag.match(/^([a-z]{2,20})\/([0-9][0-9.]{0,15})$/i);
+    if (match) clients.set(match[1].toLowerCase(), { version: match[2], lastSeen: new Date().toISOString() });
+  }
+
+  function status() {
+    return {
+      ok: true,
+      name: 'nottee',
+      version: VERSION,
+      meetings: store.index.size,
+      live: store.list().filter((m) => m.status === 'live').length,
+      extensions: Object.fromEntries(clients),
+      mirrorError: store.lastMirrorError || '',
+      transcriptsDir: store.transcriptsDir,
+    };
+  }
+
+  function applySettings(patch) {
+    const next = configFile.merge(config, {});
+    next.drive = { ...config.drive };
+    const errors = [];
+    let rebuild = false;
+    if (typeof patch.myName === 'string' && patch.myName.trim() !== config.myName) {
+      next.myName = patch.myName.trim().slice(0, 120);
+      rebuild = true;
+    }
+    if (typeof patch.mirrorDir === 'string') {
+      const dir = patch.mirrorDir.trim();
+      if (dir) {
+        try {
+          fs.mkdirSync(dir, { recursive: true });
+          fs.accessSync(dir, fs.constants.W_OK);
+          next.mirrorDir = path.resolve(dir);
+        } catch (err) {
+          errors.push(`Mirror folder is not writable: ${err.message}`);
+        }
+      } else {
+        next.mirrorDir = '';
+      }
+      if (next.mirrorDir !== config.mirrorDir) rebuild = true;
+    }
+    if (patch.staleMinutes !== undefined) {
+      const n = Number(patch.staleMinutes);
+      if (Number.isFinite(n) && n >= 1 && n <= 240) next.staleMinutes = Math.round(n);
+    }
+    let reopen = false;
+    if (typeof patch.dataDir === 'string' && patch.dataDir.trim() && path.resolve(patch.dataDir.trim()) !== config.dataDir) {
+      const dir = path.resolve(patch.dataDir.trim());
+      try {
+        fs.mkdirSync(dir, { recursive: true });
+        fs.accessSync(dir, fs.constants.W_OK);
+        next.dataDir = dir;
+        reopen = true;
+      } catch (err) {
+        errors.push(`Data folder is not writable: ${err.message}`);
+      }
+    }
+    if (patch.drive && typeof patch.drive === 'object') {
+      const d = patch.drive;
+      if (typeof d.clientId === 'string') next.drive.clientId = d.clientId.trim();
+      if (typeof d.clientSecret === 'string' && d.clientSecret.trim()) next.drive.clientSecret = d.clientSecret.trim();
+      if (typeof d.folderName === 'string' && d.folderName.trim() && d.folderName.trim() !== config.drive.folderName) {
+        next.drive.folderName = d.folderName.trim().slice(0, 100);
+        next.drive.folderId = '';
+      }
+      if (d.format === 'md' || d.format === 'gdoc') next.drive.format = d.format;
+      if (typeof d.autoUpload === 'boolean') next.drive.autoUpload = d.autoUpload;
+      if (typeof d.enabled === 'boolean') next.drive.enabled = d.enabled;
+    }
+    if (errors.length) throw Object.assign(new Error(errors.join(' ')), { status: 400 });
+    saveConfig(next);
+    if (reopen) {
+      store.open(next.dataDir);
+      broadcast({ type: 'reloaded' });
+    } else if (rebuild) {
+      store.rebuildAll();
+    }
+  }
+
+  function openFolder(dir) {
+    const [cmd, args] = process.platform === 'win32' ? ['explorer.exe', [dir]]
+      : process.platform === 'darwin' ? ['open', [dir]] : ['xdg-open', [dir]];
+    const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
+  }
+
+  async function api(req, res, url) {
+    const parts = url.pathname.split('/').filter(Boolean).slice(1); // drop "api"
+    const method = req.method;
+    noteClient(req);
+
+    if (parts[0] === 'health' && method === 'GET') return send(res, 200, status());
+
+    if (parts[0] === 'events' && method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+      res.write('retry: 3000\n\n');
+      streams.add(res);
+      const ping = setInterval(() => res.write(': ping\n\n'), 25000);
+      req.on('close', () => {
+        clearInterval(ping);
+        streams.delete(res);
+      });
+      return undefined;
+    }
+
+    if (parts[0] === 'meetings' && parts.length === 1 && method === 'GET') {
+      const q = url.searchParams.get('q');
+      return send(res, 200, { meetings: q ? store.search(q) : store.list() });
+    }
+
+    // The extension pushes full snapshots here; pushing twice is harmless.
+    if (parts[0] === 'ingest' && parts.length === 2 && method === 'PUT') {
+      const body = await readJson(req);
+      const meeting = store.ingest({ ...body, id: parts[1] });
+      return send(res, 200, { ok: true, id: meeting.id, entryCount: meeting.entries.length, status: meeting.status });
+    }
+
+    if (parts[0] === 'meetings' && parts.length >= 2) {
+      const id = parts[1];
+      if (!Store.validId(id)) return send(res, 400, { error: 'Invalid meeting id' });
+      const meeting = store.get(id);
+      if (!meeting) return send(res, 404, { error: 'Meeting not found' });
+
+      if (parts.length === 2 && method === 'GET') {
+        const names = {};
+        for (const e of meeting.entries) names[e.speaker] = format.speakerName(meeting, e.speaker, config.myName);
+        return send(res, 200, { meeting, speakerNames: names, title: format.displayTitle(meeting) });
+      }
+      if (parts.length === 2 && method === 'PATCH') {
+        const body = await readJson(req);
+        const updated = store.update(id, { title: body.title, speakerAliases: body.speakerAliases, status: body.status === 'ended' ? 'ended' : undefined });
+        if (updated.drive && updated.drive.fileId && drive.isConnected() && config.drive.enabled) scheduleUpload(id, 3000);
+        return send(res, 200, { ok: true });
+      }
+      if (parts.length === 2 && method === 'DELETE') {
+        store.remove(id);
+        return send(res, 200, { ok: true, note: 'Moved to the trash folder inside the data folder.' });
+      }
+      if (parts[2] === 'export' && method === 'GET') {
+        const kind = url.searchParams.get('format') || 'md';
+        const opts = { myName: config.myName };
+        const out = kind === 'txt' ? [format.toText(meeting, opts), 'text/plain', 'txt']
+          : kind === 'srt' ? [format.toSrt(meeting, opts), 'application/x-subrip', 'srt']
+          : kind === 'json' ? [JSON.stringify(meeting, null, 2), 'application/json', 'json']
+          : [format.toMarkdown(meeting, opts), 'text/markdown', 'md'];
+        const name = `${format.fileBaseName(meeting)}.${out[2]}`;
+        return send(res, 200, out[0], {
+          'Content-Type': `${out[1]}; charset=utf-8`,
+          'Content-Disposition': `attachment; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+        });
+      }
+      if (parts[2] === 'drive' && method === 'POST') {
+        if (!drive.isConnected()) return send(res, 400, { error: 'Connect Google Drive in Settings first.' });
+        const updated = await uploadToDrive(id);
+        return send(res, 200, { ok: true, drive: updated.drive });
+      }
+    }
+
+    if (parts[0] === 'settings' && method === 'GET') {
+      const root = configFile.ROOT;
+      return send(res, 200, {
+        settings: configFile.publicView(config),
+        status: status(),
+        paths: {
+          chromium: path.join(root, 'extension', 'chromium'),
+          firefoxManifest: path.join(root, 'extension', 'firefox', 'manifest.json'),
+          mcp: path.join(root, 'mcp', 'server.js'),
+          node: process.execPath,
+        },
+      });
+    }
+    if (parts[0] === 'settings' && method === 'PUT') {
+      applySettings(await readJson(req));
+      return send(res, 200, { ok: true, settings: configFile.publicView(config) });
+    }
+
+    if (parts[0] === 'open-folder' && method === 'POST') {
+      openFolder(store.transcriptsDir);
+      return send(res, 200, { ok: true });
+    }
+
+    if (parts[0] === 'drive' && parts[1] === 'connect' && method === 'POST') {
+      const redirect = `http://127.0.0.1:${config.port}/oauth/callback`;
+      return send(res, 200, { url: drive.startAuth(redirect) });
+    }
+    if (parts[0] === 'drive' && parts[1] === 'disconnect' && method === 'POST') {
+      drive.disconnect();
+      return send(res, 200, { ok: true });
+    }
+
+    return send(res, 404, { error: 'Not found' });
+  }
+
+  async function oauthCallback(res, url) {
+    const page = (title, text) => send(res, 200,
+      `<!doctype html><meta charset="utf-8"><title>nottee</title><body style="font:16px/1.5 system-ui;margin:15vh auto;max-width:32rem;padding:0 1.5rem"><h1 style="font-size:1.4rem">${title}</h1><p>${text}</p><p><a href="/#/settings">Back to nottee settings</a></p></body>`,
+      { 'Content-Type': 'text/html; charset=utf-8' });
+    const error = url.searchParams.get('error');
+    if (error) return page('Google Drive was not connected', `Google answered: ${escapeHtml(error)}.`);
+    try {
+      await drive.finishAuth(url.searchParams.get('state') || '', url.searchParams.get('code') || '');
+      broadcast({ type: 'settings' });
+      return page('Google Drive is connected', 'Finished transcripts will now be uploaded to your Drive. You can close this tab.');
+    } catch (err) {
+      return page('Google Drive was not connected', escapeHtml(err.message));
+    }
+  }
+
+  function serveStatic(res, pathname) {
+    const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+    const file = path.normalize(path.join(PUBLIC_DIR, rel));
+    if (!file.startsWith(PUBLIC_DIR + path.sep)) return send(res, 403, 'Forbidden');
+    fs.readFile(file, (err, data) => {
+      if (err) return send(res, 404, 'Not found');
+      res.writeHead(200, {
+        'Content-Type': MIME[path.extname(file)] || 'application/octet-stream',
+        'Cache-Control': 'no-cache',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'",
+      });
+      res.end(data);
+      return undefined;
+    });
+    return undefined;
+  }
+
+  const server = http.createServer(async (req, res) => {
+    let url;
+    try {
+      url = new URL(req.url, `http://127.0.0.1:${config.port}`);
+    } catch {
+      send(res, 400, { error: 'Bad URL' });
+      return;
+    }
+    try {
+      const origin = req.headers.origin;
+      const fromExtension = Boolean(origin && /^(chrome|moz)-extension:\/\//.test(origin));
+      if (fromExtension) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+      }
+      if (req.method === 'OPTIONS') {
+        if (!fromExtension) return send(res, 403, { error: 'Cross-site requests are not allowed' });
+        return send(res, 204, '', {
+          'Access-Control-Allow-Methods': 'GET, PUT, POST, PATCH, DELETE',
+          'Access-Control-Allow-Headers': 'Content-Type, X-Nottee-Client',
+          'Access-Control-Max-Age': '600',
+        });
+      }
+      const blocked = guard(req);
+      if (url.pathname.startsWith('/api/')) {
+        if (blocked) return send(res, 403, { error: blocked });
+        return await api(req, res, url);
+      }
+      if (url.pathname === '/oauth/callback' && req.method === 'GET') return await oauthCallback(res, url);
+      if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed');
+      return serveStatic(res, url.pathname);
+    } catch (err) {
+      const code = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
+      if (code === 500) console.error('[nottee]', err);
+      if (!res.headersSent) send(res, code, { error: err.message || 'Something went wrong' });
+      return undefined;
+    }
+  });
+
+  return { server, store, drive, getConfig, close: () => { clearInterval(staleTimer); for (const res of streams) res.end(); server.close(); } };
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function openBrowser(url) {
+  const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
+    : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+  child.on('error', () => {});
+  child.unref();
+}
+
+if (require.main === module) {
+  const hub = createHub();
+  const { port } = hub.getConfig();
+  const address = `http://127.0.0.1:${port}`;
+  hub.server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      console.log(`nottee is already running at ${address} (port ${port} is in use).`);
+      if (process.argv.includes('--open')) openBrowser(address);
+      process.exit(0);
+    }
+    console.error(err);
+    process.exit(1);
+  });
+  hub.server.listen(port, '127.0.0.1', () => {
+    console.log(`nottee ${VERSION} is running.`);
+    console.log(`  Web GUI:      ${address}`);
+    console.log(`  Transcripts:  ${hub.store.transcriptsDir}`);
+    console.log('Leave this window open while you are in meetings. Press Ctrl+C to stop.');
+    if (process.argv.includes('--open')) openBrowser(address);
+  });
+}
+
+module.exports = { createHub };

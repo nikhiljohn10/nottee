@@ -1,0 +1,55 @@
+:root {
+  --paper: #f3f5f8;
+  --surface: #ffffff;
+  --ink: #1b2233;
+  --muted: #5f6b85;
+  --line: #d9dee8;
+  --marker: #ffe14a;
+  --action: #2b4cd9;
+  --live: #d13b3b;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #12151c; --surface: #1a1f2a; --ink: #e8ecf4; --muted: #98a3b8; --line: #2c3444; --action: #9db0ff; --live: #ff7b7b; }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  width: 340px;
+  padding: 14px 16px 16px;
+  background: var(--paper);
+  color: var(--ink);
+  font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.wordmark {
+  font-weight: 700;
+  font-size: 17px;
+  letter-spacing: -0.02em;
+  background: var(--marker);
+  color: #1b2233;
+  padding: 2px 7px 3px;
+  border-radius: 2px 5px 3px 4px;
+  transform: rotate(-1.2deg);
+}
+h2 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 16px 0 4px; }
+p { margin: 0; }
+.status.bad { color: var(--live); }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; padding: 5px 0; border-top: 1px solid var(--line); }
+li:first-child { border-top: 0; }
+.m-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-meta { color: var(--muted); font-size: 12px; }
+.m-meta.waiting { color: var(--live); }
+.m-text { min-width: 0; }
+.btn, .link { font: inherit; cursor: pointer; }
+.btn { padding: 4px 9px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 5px; white-space: nowrap; }
+.btn:hover { border-color: var(--ink); }
+.link { background: none; border: 0; padding: 0; color: var(--action); text-decoration: underline; }
+#grant { margin-top: 8px; width: 100%; background: var(--marker); color: #1b2233; border-color: var(--marker); font-weight: 600; padding: 7px; }
+.check { display: flex; gap: 7px; align-items: center; margin: 5px 0; }
+.field { display: block; margin: 8px 0 3px; }
+.row { display: flex; gap: 6px; }
+.row input { flex: 1; min-width: 0; padding: 4px 7px; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 5px; }
+:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.empty { color: var(--muted); }

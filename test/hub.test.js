@@ -1,0 +1,264 @@
+'use strict';
+// Hub tests: storage, API, security guards, Google Drive flow (against a local
+// stand-in for Google's endpoints) and the MCP server. Run with: npm test
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { spawn } = require('node:child_process');
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nottee-test-'));
+const PORT = 4396;
+const BASE = `http://127.0.0.1:${PORT}`;
+const google = { requests: [], files: new Map(), nextId: 1 };
+let fakeGoogle;
+let hub;
+
+function listen(server, port) {
+  return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server.address().port)));
+}
+
+async function call(method, pathname, body, headers = {}) {
+  const res = await fetch(`${BASE}${pathname}`, {
+    method,
+    headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: 'manual',
+  });
+  const text = await res.text();
+  let json;
+  try { json = JSON.parse(text); } catch { json = null; }
+  return { status: res.status, json, text, headers: res.headers };
+}
+
+const meetingBody = (extra = {}) => ({
+  code: 'abc-defg-hij',
+  title: 'Planning',
+  url: 'https://meet.google.com/abc-defg-hij',
+  startedAt: '2026-03-02T09:00:00.000Z',
+  status: 'live',
+  entries: [
+    { seq: 0, speaker: 'Alice', text: 'Good morning', at: '2026-03-02T09:00:05.000Z', end: '2026-03-02T09:00:07.000Z' },
+    { seq: 1, speaker: 'You', text: 'Morning. The launch moves to April.', at: '2026-03-02T09:00:09.000Z', end: '2026-03-02T09:00:14.000Z' },
+  ],
+  ...extra,
+});
+
+test.before(async () => {
+  // A stand-in for accounts.google.com / googleapis.com.
+  fakeGoogle = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8');
+      google.requests.push({ method: req.method, url: req.url, headers: req.headers, body });
+      const json = (code, data) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(data)); };
+      if (req.url.startsWith('/token')) {
+        const form = new URLSearchParams(body);
+        if (form.get('grant_type') === 'authorization_code') return json(200, { access_token: 'at-1', refresh_token: 'rt-1', expires_in: 3600 });
+        return json(200, { access_token: 'at-2', expires_in: 3600 });
+      }
+      if (req.headers.authorization !== 'Bearer at-1' && req.headers.authorization !== 'Bearer at-2') return json(401, { error: { message: 'bad token' } });
+      if (req.url.startsWith('/drive/files') && req.method === 'POST') return json(200, { id: 'folder-1' });
+      const upload = req.url.match(/^\/upload\/files(?:\/([^?]+))?\?/);
+      if (upload) {
+        if (req.method === 'PATCH' && !google.files.has(upload[1])) return json(404, { error: { message: 'File not found' } });
+        const id = upload[1] || `file-${google.nextId++}`;
+        google.files.set(id, body);
+        return json(200, { id, webViewLink: `https://drive.example/${id}` });
+      }
+      return json(404, { error: { message: 'unknown endpoint' } });
+    });
+  });
+  const gPort = await listen(fakeGoogle, 0);
+  Object.assign(process.env, {
+    NOTTEE_PORT: String(PORT),
+    NOTTEE_DATA_DIR: path.join(tmp, 'data'),
+    NOTTEE_CONFIG: path.join(tmp, 'config.json'),
+    NOTTEE_GOOGLE_AUTH_URL: `http://127.0.0.1:${gPort}/auth`,
+    NOTTEE_GOOGLE_TOKEN_URL: `http://127.0.0.1:${gPort}/token`,
+    NOTTEE_GOOGLE_DRIVE_URL: `http://127.0.0.1:${gPort}/drive`,
+    NOTTEE_GOOGLE_UPLOAD_URL: `http://127.0.0.1:${gPort}/upload`,
+  });
+  hub = require('../server/index.js').createHub();
+  await listen(hub.server, PORT);
+});
+
+test.after(() => {
+  hub.close();
+  fakeGoogle.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('ingest stores a meeting and writes Markdown', async () => {
+  const res = await call('PUT', '/api/ingest/20260302-0900-abc-defg-hij-t001', meetingBody(), { 'X-Nottee-Client': 'chrome/1.0.0' });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.entryCount, 2);
+  const list = await call('GET', '/api/meetings');
+  assert.equal(list.json.meetings.length, 1);
+  assert.equal(list.json.meetings[0].status, 'live');
+  const md = fs.readFileSync(path.join(tmp, 'data', 'transcripts', list.json.meetings[0].mdFile), 'utf8');
+  assert.match(md, /# Planning/);
+  assert.match(md, /\*\*Alice\*\* \(\d\d:\d\d:\d\d\)\s+Good morning/);
+  const health = await call('GET', '/api/health');
+  assert.equal(health.json.extensions.chrome.version, '1.0.0');
+});
+
+test('pushing again merges by line number: corrections replace, nothing duplicates', async () => {
+  const id = '20260302-0900-abc-defg-hij-t001';
+  await call('PUT', `/api/ingest/${id}`, meetingBody({ entries: [
+    { seq: 1, speaker: 'You', text: 'Morning. The launch moves to April 14th.', at: '2026-03-02T09:00:09.000Z', end: '2026-03-02T09:00:16.000Z' },
+    { seq: 2, speaker: 'Alice', text: 'Noted.', at: '2026-03-02T09:00:18.000Z', end: '2026-03-02T09:00:19.000Z' },
+  ] }));
+  await call('PUT', `/api/ingest/${id}`, meetingBody({ entries: [] })); // an empty heartbeat loses nothing
+  const { json } = await call('GET', `/api/meetings/${id}`);
+  assert.deepEqual(json.meeting.entries.map((e) => e.text), ['Good morning', 'Morning. The launch moves to April 14th.', 'Noted.']);
+});
+
+test('a title typed in the GUI survives later pushes and renames the file', async () => {
+  const id = '20260302-0900-abc-defg-hij-t001';
+  const before = (await call('GET', '/api/meetings')).json.meetings[0].mdFile;
+  assert.equal((await call('PATCH', `/api/meetings/${id}`, { title: 'Launch planning: April?' })).status, 200);
+  await call('PUT', `/api/ingest/${id}`, meetingBody({ title: 'abc-defg-hij', status: 'ended', endedAt: '2026-03-02T09:30:00.000Z', entries: [] }));
+  const m = (await call('GET', '/api/meetings')).json.meetings[0];
+  assert.equal(m.title, 'Launch planning: April?');
+  assert.equal(m.status, 'ended');
+  assert.equal(m.minutes, 30);
+  assert.ok(!/[<>:"/\\|?*]/.test(m.mdFile), 'file name is legal on Windows');
+  assert.ok(!fs.existsSync(path.join(tmp, 'data', 'transcripts', before)), 'old Markdown file is gone');
+  assert.ok(fs.existsSync(path.join(tmp, 'data', 'transcripts', m.mdFile)));
+});
+
+test('"my name" and speaker renames show up in search and exports', async () => {
+  const id = '20260302-0900-abc-defg-hij-t001';
+  await call('PUT', '/api/settings', { myName: 'Sam Rivera' });
+  await call('PATCH', `/api/meetings/${id}`, { speakerAliases: { Alice: 'Alice Chen' } });
+  const txt = await call('GET', `/api/meetings/${id}/export?format=txt`);
+  assert.match(txt.text, /Sam Rivera: Morning\. The launch moves to April 14th\./);
+  assert.match(txt.text, /Alice Chen: Noted\./);
+  assert.match(txt.headers.get('content-disposition'), /attachment; filename=".*\.txt"/);
+  const srt = await call('GET', `/api/meetings/${id}/export?format=srt`);
+  assert.match(srt.text, /1\n00:00:05,000 --> 00:00:07,000\nAlice Chen: Good morning/);
+  const found = await call('GET', '/api/meetings?q=april%2014');
+  assert.equal(found.json.meetings.length, 1);
+  assert.equal(found.json.meetings[0].hits[0].speaker, 'Sam Rivera');
+  assert.equal((await call('GET', '/api/meetings?q=zebra')).json.meetings.length, 0);
+});
+
+test('other websites cannot use the API', async () => {
+  const id = 'evil00000001';
+  assert.equal((await call('PUT', `/api/ingest/${id}`, meetingBody(), { Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await call('GET', '/api/meetings', undefined, { 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+  // DNS rebinding: a request that reaches us under another host name (fetch cannot fake Host, so use http).
+  const rebound = await new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: PORT, path: '/api/meetings', headers: { Host: 'evil.example' } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject);
+  });
+  assert.equal(rebound, 403);
+  const formPost = await fetch(`${BASE}/api/ingest/${id}`, { method: 'PUT', headers: { 'Content-Type': 'text/plain' }, body: '{}' });
+  assert.equal(formPost.status, 415);
+  const preflight = await fetch(`${BASE}/api/meetings`, { method: 'OPTIONS', headers: { Origin: 'https://evil.example', 'Access-Control-Request-Method': 'PUT' } });
+  assert.equal(preflight.status, 403);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), null);
+  // The extension is allowed.
+  const ext = await call('PUT', '/api/ingest/ext000000001', meetingBody({ code: 'ext-test-one', title: 'From extension', status: 'ended' }), { Origin: 'chrome-extension://abcdefghijklmnop' });
+  assert.equal(ext.status, 200);
+  assert.equal((await call('GET', '/api/meetings/..%2F..%2Fpackage')).status, 400);
+  assert.equal((await call('GET', '/..%2f..%2fpackage.json')).status, 404);
+});
+
+test('finished transcripts are copied to the mirror folder', async () => {
+  const mirror = path.join(tmp, 'My Drive', 'nottee');
+  assert.equal((await call('PUT', '/api/settings', { mirrorDir: mirror })).status, 200);
+  const files = fs.readdirSync(mirror);
+  assert.equal(files.length, 2, 'both finished meetings were copied');
+  assert.ok(files.every((f) => f.endsWith('.md')));
+  await call('PUT', '/api/settings', { mirrorDir: '' });
+});
+
+test('Google Drive: connect, upload, update, and recover when the file was deleted', async () => {
+  const id = '20260302-0900-abc-defg-hij-t001';
+  assert.equal((await call('POST', `/api/meetings/${id}/drive`, {})).status, 400, 'refuses before Drive is connected');
+  await call('PUT', '/api/settings', { drive: { clientId: 'client-123', clientSecret: 'secret-xyz', autoUpload: false } });
+  const { json } = await call('POST', '/api/drive/connect', {});
+  const authUrl = new URL(json.url);
+  assert.equal(authUrl.searchParams.get('scope'), 'https://www.googleapis.com/auth/drive.file');
+  assert.equal(authUrl.searchParams.get('redirect_uri'), `${BASE}/oauth/callback`);
+  assert.equal(authUrl.searchParams.get('code_challenge_method'), 'S256');
+  assert.match((await call('GET', '/oauth/callback?state=wrong&code=x')).text, /not connected/);
+  const done = await call('GET', `/oauth/callback?state=${authUrl.searchParams.get('state')}&code=the-code`);
+  assert.match(done.text, /Google Drive is connected/);
+  const tokenCall = new URLSearchParams(google.requests.find((r) => r.url.startsWith('/token')).body);
+  assert.equal(tokenCall.get('code'), 'the-code');
+  assert.ok(tokenCall.get('code_verifier').length > 40);
+
+  const settings = (await call('GET', '/api/settings')).json.settings;
+  assert.equal(settings.drive.connected, true);
+  assert.equal(JSON.stringify(settings).includes('secret-xyz'), false, 'secrets never reach the GUI');
+  assert.equal(JSON.stringify(settings).includes('rt-1'), false);
+
+  const up = await call('POST', `/api/meetings/${id}/drive`, {});
+  assert.equal(up.status, 200);
+  assert.equal(up.json.drive.link, 'https://drive.example/file-1');
+  const sent = google.files.get('file-1');
+  assert.match(sent, /"name":"\d{4}-\d\d-\d\d \d{4} Launch planning April \(abc-defg-hij\)\.md"/);
+  assert.match(sent, /"parents":\["folder-1"\]/);
+  assert.match(sent, /Content-Type: text\/markdown/);
+  assert.match(sent, /# Launch planning: April\?/);
+
+  await call('POST', `/api/meetings/${id}/drive`, {});
+  assert.equal(google.requests.at(-1).method, 'PATCH', 'second upload replaces the same file');
+  assert.equal(google.files.size, 1);
+
+  google.files.clear(); // the user deleted it in Drive
+  const again = await call('POST', `/api/meetings/${id}/drive`, {});
+  assert.equal(again.json.drive.fileId, 'file-2', 'a fresh copy is uploaded');
+
+  await call('POST', '/api/drive/disconnect', {});
+  assert.equal((await call('GET', '/api/settings')).json.settings.drive.connected, false);
+});
+
+test('a live meeting that goes silent is closed', async () => {
+  await call('PUT', '/api/ingest/stale0000001', meetingBody({ code: 'sta-leee-one', title: 'Crashed tab', startedAt: new Date(Date.now() - 3600000).toISOString() }));
+  assert.equal(hub.store.closeStale(60000).length, 0, 'fresh meetings are left alone');
+  const closed = hub.store.closeStale(-1);
+  assert.deepEqual(closed.map((m) => m.id), ['stale0000001']);
+  assert.equal(hub.store.get('stale0000001').status, 'ended');
+});
+
+test('delete moves the meeting to the trash folder', async () => {
+  const res = await call('DELETE', '/api/meetings/stale0000001');
+  assert.equal(res.status, 200);
+  assert.equal((await call('GET', '/api/meetings/stale0000001')).status, 404);
+  const trash = fs.readdirSync(path.join(tmp, 'data', 'trash'));
+  assert.equal(trash.filter((f) => f.startsWith('stale0000001')).length, 1);
+  assert.equal(trash.filter((f) => f.endsWith('.md')).length, 1);
+});
+
+test('MCP server lists, searches and returns transcripts', async () => {
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'mcp', 'server.js')], { env: process.env, stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (chunk) => { out += chunk; });
+  const send = (message) => child.stdin.write(`${JSON.stringify(message)}\n`);
+  send({ jsonrpc: '2.0', id: 0, method: 'server/discover', params: {} });
+  send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } } });
+  send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+  send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+  send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_meetings', arguments: {} } });
+  send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'search_transcripts', arguments: { query: 'april' } } });
+  send({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'get_transcript', arguments: { id: '20260302-0900-abc-defg-hij-t001' } } });
+  send({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'get_transcript', arguments: { id: 'nope' } } });
+  child.stdin.end();
+  await new Promise((resolve) => child.on('close', resolve));
+  const replies = new Map(out.trim().split('\n').map((line) => JSON.parse(line)).map((m) => [m.id, m]));
+  assert.equal(replies.size, 7, 'one reply per request, none for the notification');
+  assert.equal(replies.get(0).error.code, -32601, 'newer clients are told to fall back to initialize');
+  assert.equal(replies.get(1).result.protocolVersion, '2025-06-18');
+  assert.deepEqual(replies.get(2).result.tools.map((t) => t.name), ['list_meetings', 'get_transcript', 'search_transcripts']);
+  assert.match(replies.get(3).result.content[0].text, /Launch planning: April\?.*id: 20260302-0900-abc-defg-hij-t001/);
+  assert.match(replies.get(4).result.content[0].text, /Sam Rivera: Morning\. The launch moves to April 14th\./);
+  assert.match(replies.get(5).result.content[0].text, /^# Launch planning: April\?/);
+  assert.equal(replies.get(6).result.isError, true);
+});

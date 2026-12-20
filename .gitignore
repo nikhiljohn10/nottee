@@ -1,0 +1,7 @@
+# Your transcripts and settings (the settings file can hold a Google refresh token)
+data/
+nottee.config.json
+
+node_modules/
+*.tmp
+*.log
