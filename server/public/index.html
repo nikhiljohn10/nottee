@@ -13,10 +13,16 @@
       <header class="rail-head">
         <a class="wordmark" href="#/">nottee</a>
         <nav class="rail-nav" aria-label="Sections">
+          <a href="#/people" data-nav="people" data-v2 hidden>People</a>
           <a href="#/setup" data-nav="setup">Setup</a>
           <a href="#/settings" data-nav="settings">Settings</a>
         </nav>
       </header>
+      <div class="mode" role="radiogroup" aria-label="Where transcripts come from">
+        <button type="button" role="radio" data-mode="captions" aria-checked="true" title="v1: Google Meet's live captions. Nothing is recorded.">Captions</button>
+        <button type="button" role="radio" data-mode="recording" aria-checked="false" title="v2: record both sides, transcribe with Whisper, recognise speakers.">Recording</button>
+      </div>
+      <div id="recbar" class="recbar" hidden></div>
       <label class="search">
         <span class="visually-hidden">Search transcripts</span>
         <input id="search" type="search" placeholder="Search everything that was said" autocomplete="off">

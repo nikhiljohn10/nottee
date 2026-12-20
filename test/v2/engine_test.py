@@ -1,0 +1,449 @@
+"""Unit tests of the engine: recorder, echo removal, voiceprint library, and
+the pieces of the pipeline that need no model.
+
+Run through `npm test` (test/engine.test.js), or by hand from the repo root:
+    engine\\.venv\\Scripts\\python.exe -m unittest test.v2.engine_test -v
+
+No audio device, GPU or model file is used: recordings come from WAV files
+played as fake devices, 20 times faster than real time.
+"""
+
+import os
+import shutil
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "engine"))
+os.environ["NOTTEE_ENGINE_STUB"] = "1"
+os.environ["NOTTEE_FAKE_SPEED"] = "20"
+
+from nottee_engine import echo, pipeline  # noqa: E402
+from nottee_engine.audio_io import compress_track, read_mono16k  # noqa: E402
+from nottee_engine.people import AUTO_START, People  # noqa: E402
+from nottee_engine.recorder import Recorder  # noqa: E402
+
+RATE = 16000
+
+
+def tone_bursts(seconds: float, rate: int, seed: int, level: float = 0.3) -> np.ndarray:
+    """Noise that switches on and off like speech does."""
+    rng = np.random.default_rng(seed)
+    gate = np.repeat(rng.random(int(seconds * 4) + 1) > 0.45, rate // 4)[: int(seconds * rate)]
+    return (rng.standard_normal(len(gate)) * level * gate).astype(np.float32)
+
+
+class Devices:
+    """A folder of WAV files that the engine treats as audio devices."""
+
+    def __init__(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="nottee-dev-"))
+        os.environ["NOTTEE_FAKE_AUDIO"] = str(self.folder)
+
+    def write(self, kind: str, data: np.ndarray, rate: int = RATE, channels: int = 1):
+        if channels == 2:
+            data = np.stack([data, data], axis=1)
+        sf.write(str(self.folder / f"{kind}.wav"), data, rate, subtype="PCM_16")
+
+    def close(self):
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+
+def record(recorder: Recorder, folder: Path, seconds: float, mic: str = "", system: str = "") -> tuple[dict, dict]:
+    """Record until the (fake) clock shows `seconds`. Returns (last status, result)."""
+    recorder.start("m1", folder, mic=mic, system=system)
+    deadline = time.time() + 30
+    status = recorder.status()
+    while status["elapsedS"] < seconds and time.time() < deadline:
+        time.sleep(0.02)
+        status = recorder.status()
+    return status, recorder.stop()
+
+
+class RecorderTests(unittest.TestCase):
+    def setUp(self):
+        self.devices = Devices()
+        self.out = Path(tempfile.mkdtemp(prefix="nottee-rec-"))
+
+    def tearDown(self):
+        self.devices.close()
+        shutil.rmtree(self.out, ignore_errors=True)
+
+    def test_two_tracks_same_length_and_in_sync(self):
+        clicks = np.zeros(RATE * 20, dtype=np.float32)
+        for second in (1.0, 4.5, 9.25, 13.0, 18.5):
+            clicks[int(second * RATE): int(second * RATE) + 400] = 0.8
+        self.devices.write("mic", clicks)
+        # The loopback device of a PC is 48 kHz stereo.
+        up = np.interp(np.arange(0, len(clicks), RATE / 48000), np.arange(len(clicks)), clicks).astype(np.float32)
+        self.devices.write("system", up, 48000, 2)
+        status, result = record(Recorder(), self.out, 21)
+        self.assertEqual(status["warnings"], [])
+        self.assertEqual(sorted(result["present"]), ["mic", "system"])
+        mic, system = read_mono16k(self.out / "mic.flac"), read_mono16k(self.out / "system.flac")
+        self.assertEqual(len(mic), len(system))
+        self.assertGreaterEqual(len(mic) / RATE, 20)
+        # The same clicks must sit at the same place in both files.
+        first_mic = int(np.argmax(np.abs(mic) > 0.2))
+        first_system = int(np.argmax(np.abs(system) > 0.2))
+        self.assertLess(abs(first_mic - first_system) / RATE, 0.02, "tracks are more than 20 ms apart")
+        for name in ("mic", "system"):
+            self.assertFalse((self.out / f"{name}.part1.flac").exists())
+        peaks = pipeline.read_json(self.out / "peaks.json")
+        self.assertEqual(peaks["perSecond"], 25)
+        self.assertEqual(len(peaks["mic"]), len(peaks["system"]))
+        self.assertGreater(max(peaks["system"]), 100)
+
+    def test_a_silent_source_is_reported_after_a_minute(self):
+        self.devices.write("mic", tone_bursts(70, RATE, 1))
+        self.devices.write("system", np.zeros(RATE * 70, dtype=np.float32))
+        recorder = Recorder()
+        recorder.start("m1", self.out)
+        early = None
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            status = recorder.status()
+            if early is None and status["elapsedS"] >= 30:
+                early = status
+            if status["elapsedS"] >= 63:
+                break
+            time.sleep(0.02)
+        recorder.stop()
+        self.assertEqual(early["warnings"], [], "no warning before the first minute is over")
+        codes = [w["code"] for w in status["warnings"]]
+        self.assertEqual(codes, ["system-silent"])
+        self.assertEqual(status["tracks"]["system"]["state"], "silent")
+        self.assertEqual(status["tracks"]["mic"]["state"], "ok")
+
+    def test_a_microphone_that_disappears_is_reported_and_the_track_stays_aligned(self):
+        self.devices.write("mic", tone_bursts(4, RATE, 2))          # the fake microphone stops after 4 s
+        self.devices.write("system", tone_bursts(45, RATE, 3))
+        status, result = record(Recorder(), self.out, 40)
+        self.assertIn("mic-lost", [w["code"] for w in status["warnings"]])
+        self.assertEqual(status["tracks"]["mic"]["state"], "lost")
+        mic, system = read_mono16k(self.out / "mic.flac"), read_mono16k(self.out / "system.flac")
+        self.assertEqual(len(mic), len(system))
+        self.assertGreater(float(np.abs(mic[: 3 * RATE]).max()), 0.05)
+        self.assertEqual(float(np.abs(mic[8 * RATE:]).max()), 0.0, "after the loss the track is silence, not stale sound")
+
+    def test_a_missing_source_is_reported_and_nothing_is_written_for_it(self):
+        self.devices.write("system", tone_bursts(8, RATE, 4))
+        status, result = record(Recorder(), self.out, 6)
+        self.assertIn("mic-absent", [w["code"] for w in status["warnings"]])
+        self.assertIn("NOT being recorded", status["warnings"][0]["text"])
+        self.assertEqual(result["present"], ["system"])
+        self.assertFalse(result["tracks"]["mic"]["recorded"])
+        self.assertFalse((self.out / "mic.flac").exists())
+
+    def test_a_source_switched_off_on_purpose_is_not_a_warning(self):
+        self.devices.write("mic", tone_bursts(8, RATE, 5))
+        self.devices.write("system", tone_bursts(8, RATE, 6))
+        status, result = record(Recorder(), self.out, 6, mic="none")
+        self.assertEqual(status["warnings"], [])
+        self.assertEqual(status["tracks"]["mic"]["state"], "off")
+        self.assertTrue(result["tracks"]["mic"]["off"])
+        self.assertEqual(result["present"], ["system"])
+
+    def test_joining_again_continues_the_same_recording(self):
+        self.devices.write("mic", tone_bursts(30, RATE, 7))
+        self.devices.write("system", tone_bursts(30, RATE, 8))
+        recorder = Recorder()
+        _, first = record(recorder, self.out, 6)
+        self.assertGreater(float(np.abs(read_mono16k(self.out / "system.flac")).max()), 0.05)
+        first_s = first["durationMs"] / 1000
+        # Pretend the meeting started long enough ago that three seconds have
+        # passed since the first part ended (the fake devices run faster than
+        # the wall clock, which is what the gap is measured with).
+        meta = pipeline.read_json(self.out / "recording.json")
+        meta["startedAt"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - first_s - 3)) + ".000Z"
+        pipeline.write_json_atomic(self.out / "recording.json", meta)
+        _, second = record(recorder, self.out, first_s + 3 + 5)   # the clock shown continues from the first part
+        total = second["durationMs"] / 1000
+        self.assertGreater(total, first_s + 2 + 4.5, "the time away is part of the recording")
+        system = read_mono16k(self.out / "system.flac")
+        gap = system[int((first_s + 0.3) * RATE): int((first_s + 1.8) * RATE)]
+        self.assertEqual(float(np.abs(gap).max()), 0.0, "the time away is silence")
+        self.assertGreater(float(np.abs(system[int((total - 3) * RATE):]).max()), 0.05)
+        self.assertEqual(len(pipeline.read_json(self.out / "recording.json")["parts"]), 2)
+
+    def test_only_one_recording_at_a_time_and_monitoring_writes_nothing(self):
+        self.devices.write("mic", tone_bursts(20, RATE, 9))
+        self.devices.write("system", tone_bursts(20, RATE, 10))
+        recorder = Recorder()
+        status = recorder.start("", None, monitor=True)
+        self.assertEqual(status["mode"], "monitor")
+        time.sleep(0.2)
+        self.assertGreater(recorder.status()["tracks"]["mic"]["levelDb"], -60)
+        recorder.start("m1", self.out)       # a real recording takes over from the meters
+        with self.assertRaises(RuntimeError):
+            recorder.start("m2", self.out / "other")
+        recorder.stop()
+        self.assertEqual(recorder.status()["mode"], "idle")
+        self.assertFalse((self.out / "other").exists())
+
+    def test_compression_keeps_the_length_and_removes_the_lossless_file(self):
+        self.devices.write("mic", tone_bursts(10, RATE, 11, 0.1))
+        self.devices.write("system", tone_bursts(10, RATE, 12, 0.1))
+        record(Recorder(), self.out, 9)
+        before = sf.info(str(self.out / "system.flac"))
+        answer = compress_track(self.out, "system")
+        self.assertFalse((self.out / "system.flac").exists())
+        after = sf.info(str(self.out / "system.opus"))
+        self.assertLess(abs(after.frames / after.samplerate - before.frames / before.samplerate), 0.2)
+        self.assertLess(answer["after"], answer["before"])
+        self.assertEqual(len(read_mono16k(self.out / "system.opus")) // RATE, before.frames // RATE)
+
+
+class EchoTests(unittest.TestCase):
+    def make(self, delay_s=0.07, gain=0.3):
+        system = tone_bursts(40, RATE, 21)
+        owner = np.zeros_like(system)
+        rng = np.random.default_rng(22)
+        # The owner talks from second 12 to 16 and from 30 to 33, shaped
+        # differently from the system sound (low-passed noise).
+        for start, end in ((12, 16), (30, 33)):
+            burst = rng.standard_normal((end - start) * RATE).astype(np.float32)
+            burst = np.convolve(burst, np.ones(24) / 24, mode="same") * 1.2
+            owner[start * RATE: end * RATE] = burst
+            system[start * RATE: end * RATE] = 0      # nobody else talks then
+        room = rng.standard_normal(int(0.12 * RATE)) * np.exp(-np.arange(int(0.12 * RATE)) / (0.03 * RATE)) * 0.2
+        room[0] = 1.0
+        echoed = np.convolve(system, room)[: len(system)] * gain
+        mic = owner.copy()
+        shift = int(delay_s * RATE)
+        mic[shift:] += echoed[: len(mic) - shift]
+        mic += rng.standard_normal(len(mic)).astype(np.float32) * 0.001
+        return mic.astype(np.float32), system, owner
+
+    @staticmethod
+    def level(x):
+        return 10 * np.log10(float(np.mean(np.square(x, dtype=np.float64))) + 1e-12)
+
+    def test_delay_is_found(self):
+        mic, system, _ = self.make(delay_s=0.07)
+        info = echo.find_delay(mic, system)
+        self.assertTrue(info["echo"])
+        self.assertLess(abs(info["delayMs"] - 70), 15)
+
+    def test_echo_is_attenuated_and_the_owner_is_kept(self):
+        mic, system, owner = self.make()
+        cleaned, info = echo.remove_echo(mic, system)
+        self.assertTrue(info["echo"])
+        echo_only = slice(2 * RATE, 10 * RATE)
+        owner_only = slice(12 * RATE + 2000, 16 * RATE - 2000)
+        removed = self.level(mic[echo_only]) - self.level(cleaned[echo_only])
+        self.assertGreater(removed, 12, f"echo went down by only {removed:.1f} dB")
+        kept = self.level(mic[owner_only]) - self.level(cleaned[owner_only])
+        self.assertLess(abs(kept), 3, f"the owner's voice changed by {kept:.1f} dB")
+        self.assertGreater(echo.echo_share(info, 3, 9), 0.8)
+        self.assertLess(echo.echo_share(info, 13, 15), 0.3)
+
+    def test_headphones_leave_the_microphone_untouched(self):
+        _, system, owner = self.make()
+        mic = owner + np.random.default_rng(3).standard_normal(len(owner)).astype(np.float32) * 0.001
+        cleaned, info = echo.remove_echo(mic, system)
+        self.assertFalse(info["echo"])
+        self.assertTrue(np.array_equal(cleaned, mic))
+        self.assertEqual(max(info["echoShare"]), 0.0)
+
+    def test_echo_lines_are_dropped_from_the_transcript(self):
+        info = {"echo": True, "echoShare": [0.9] * 10 + [0.1] * 10 + [0.6] * 10}
+        system = [{"start": 21.0, "end": 25.0, "text": "we need to order twelve new laptops"}]
+        mic = [
+            {"start": 2.0, "end": 6.0, "text": "something nobody understands"},          # only echo energy
+            {"start": 12.0, "end": 15.0, "text": "please remember the inspection"},      # the owner
+            {"start": 21.4, "end": 25.2, "text": "We need to order 12 new laptops."},    # same words as the system line
+        ]
+        kept, dropped = pipeline.drop_echo_lines(mic, system, info)
+        self.assertEqual(dropped, 2)
+        self.assertEqual([s["text"] for s in kept], ["please remember the inspection"])
+        kept, dropped = pipeline.drop_echo_lines(mic, system, {"echo": False})
+        self.assertEqual((len(kept), dropped), (3, 0), "with headphones nothing is dropped")
+
+
+def unit(vector):
+    vector = np.asarray(vector, dtype=np.float32)
+    return vector / np.linalg.norm(vector)
+
+
+def voice(axis: int, similarity: float = 1.0, other: int = 7, count: int = 3, dims: int = 16) -> np.ndarray:
+    """`count` embeddings whose cosine with axis `axis` is `similarity`."""
+    base = np.zeros(dims, dtype=np.float32)
+    base[axis] = similarity
+    base[other] = np.sqrt(max(0.0, 1 - similarity ** 2))
+    return np.stack([unit(base)] * count)
+
+
+def refs(meeting: str, cluster: int, count: int = 3):
+    return [{"meeting": meeting, "cluster": cluster, "start": float(i), "end": float(i + 2)} for i in range(count)]
+
+
+class PeopleTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="nottee-people-"))
+        self.people = People(self.folder)
+
+    def tearDown(self):
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def test_matching_is_automatic_only_when_clearly_the_same_voice(self):
+        alice = self.people.create("Alice")
+        bob = self.people.create("Bob")
+        self.people.add_samples(alice["id"], voice(0), refs("m1", 0))
+        self.people.add_samples(bob["id"], voice(1), refs("m1", 1))
+        same = self.people.match(voice(0, 0.9))
+        self.assertEqual((same["personId"], same["decision"]), (alice["id"], "auto"))
+        maybe = self.people.match(voice(0, 0.5))
+        self.assertEqual((maybe["personId"], maybe["decision"]), (alice["id"], "suggest"))
+        stranger = self.people.match(voice(2, 1.0, other=3))
+        self.assertEqual(stranger["decision"], "none")
+        # Between two known people: never automatic.
+        between = self.people.match(np.stack([unit([0.72, 0.69] + [0] * 14)] * 3))
+        self.assertNotEqual(between["decision"], "auto")
+
+    def test_names_are_unique_and_a_person_can_be_renamed(self):
+        a = self.people.create("  Alice   Example ")
+        self.assertEqual(a["name"], "Alice Example")
+        self.assertEqual(self.people.create("alice example")["id"], a["id"])
+        self.assertEqual(self.people.update(a["id"], name="Alice E.")["name"], "Alice E.")
+        with self.assertRaises(ValueError):
+            self.people.create("   ")
+
+    def test_a_rejection_is_remembered_and_makes_matching_stricter(self):
+        alice = self.people.create("Alice")
+        self.people.add_samples(alice["id"], voice(0), refs("m1", 0))
+        lookalike = voice(0, 0.7, other=5)
+        first = self.people.match(lookalike)
+        self.assertEqual(first["decision"], "auto")
+        self.people.reject(alice["id"], lookalike, score=first["score"], kind="auto")
+        self.assertGreater(self.people.summary()["autoThreshold"], first["score"])
+        again = self.people.match(lookalike)
+        self.assertNotEqual(again["decision"], "auto")
+        self.assertEqual(self.people.summary()["people"][0]["rejected"], 1)
+        # The true voice is still recognised.
+        self.assertEqual(self.people.match(voice(0, 0.97))["decision"], "auto")
+
+    def test_thresholds_relax_only_after_a_run_of_confirmed_suggestions(self):
+        alice = self.people.create("Alice")
+        self.people.add_samples(alice["id"], voice(0), refs("m0", 0))
+        start = self.people.summary()["autoThreshold"]
+        self.assertEqual(start, AUTO_START)
+        for i in range(7):
+            self.people.add_samples(alice["id"], voice(0, 0.95), refs(f"m{i + 1}", 0), score=start - 0.03, kind="suggestion")
+        self.assertEqual(self.people.summary()["autoThreshold"], start, "seven confirmations are not enough")
+        self.people.add_samples(alice["id"], voice(0, 0.95), refs("m8", 0), score=start - 0.03, kind="suggestion")
+        relaxed = self.people.summary()["autoThreshold"]
+        self.assertLess(relaxed, start)
+        self.assertGreaterEqual(relaxed, 0.48)
+        # One wrong automatic label takes it straight back up.
+        self.people.reject(alice["id"], voice(3), score=relaxed + 0.01, kind="auto")
+        self.assertGreater(self.people.summary()["autoThreshold"], relaxed)
+
+    def test_per_person_threshold_and_exclusion(self):
+        alice = self.people.create("Alice")
+        self.people.add_samples(alice["id"], voice(0), refs("m1", 0))
+        candidate = voice(0, 0.55)
+        self.assertEqual(self.people.match(candidate)["decision"], "suggest")
+        self.people.update(alice["id"], threshold=0.45)
+        self.assertEqual(self.people.match(candidate)["decision"], "auto")
+        self.assertEqual(self.people.match(candidate, exclude={alice["id"]})["decision"], "none")
+
+    def test_relabelling_replaces_samples_and_unlabelling_removes_them(self):
+        alice = self.people.create("Alice")
+        self.people.add_samples(alice["id"], voice(0), refs("m1", 0))
+        self.people.add_samples(alice["id"], voice(0, 0.9), refs("m1", 0))      # same speaker, same meeting
+        self.assertEqual(len(self.people.samples(alice["id"])), 3)
+        self.people.add_samples(alice["id"], voice(0, 0.9), refs("m2", 4))
+        self.assertEqual(len(self.people.samples(alice["id"])), 6)
+        self.people.remove_samples(alice["id"], "m1", 0)
+        left = self.people.samples(alice["id"])
+        self.assertEqual({r["meeting"] for r in left}, {"m2"})
+        self.assertEqual(self.people.summary()["people"][0]["sampleCount"], 3)
+
+    def test_merge_and_delete(self):
+        a = self.people.create("Alice")
+        b = self.people.create("Alice (phone)")
+        self.people.add_samples(a["id"], voice(0), refs("m1", 0))
+        self.people.add_samples(b["id"], voice(0, 0.9), refs("m2", 1))
+        merged = self.people.merge(b["id"], a["id"])
+        self.assertEqual(merged["sampleCount"], 6)
+        self.assertFalse((self.folder / f"{b['id']}.npz").exists())
+        self.assertEqual([p["id"] for p in self.people.summary()["people"]], [a["id"]])
+        self.people.delete(a["id"])
+        self.assertFalse((self.folder / f"{a['id']}.npz").exists())
+        self.assertEqual(self.people.summary()["people"], [])
+        self.assertEqual(self.people.match(voice(0))["decision"], "none")
+        self.assertNotIn(a["id"], (self.folder / "people.json").read_text(encoding="utf-8"))
+
+    def test_the_library_survives_a_restart_and_stays_bounded(self):
+        alice = self.people.create("Alice")
+        rng = np.random.default_rng(5)
+        for i in range(70):
+            noisy = voice(0, 0.9) + rng.standard_normal((3, 16)).astype(np.float32) * 0.05
+            noisy /= np.linalg.norm(noisy, axis=1, keepdims=True)
+            self.people.add_samples(alice["id"], noisy, refs(f"m{i}", 0))
+        reopened = People(self.folder)
+        self.assertEqual(len(reopened.samples(alice["id"])), 200)
+        self.assertEqual(reopened.match(voice(0, 0.9))["personId"], alice["id"])
+
+
+class PipelineTests(unittest.TestCase):
+    def words(self, *pairs):
+        return [{"start": s, "end": s + 0.4, "word": f" {w}"} for s, w in pairs]
+
+    def test_a_line_is_cut_where_the_speaker_changes(self):
+        turns = [{"start": 0.0, "end": 2.0, "speaker": 0}, {"start": 2.2, "end": 5.0, "speaker": 1}]
+        segment = {"start": 0.0, "end": 5.0, "text": "good morning thank you very much",
+                   "words": self.words((0.1, "good"), (0.6, "morning"), (2.3, "thank"), (2.8, "you"), (3.3, "very"), (3.8, "much"))}
+        parts = pipeline.split_by_speaker(segment, turns)
+        self.assertEqual([(p["cluster"], p["text"]) for p in parts], [(0, "good morning"), (1, "thank you very much")])
+        self.assertEqual(parts[1]["start"], 2.3)
+
+    def test_one_stray_word_is_not_a_speaker_change(self):
+        turns = [{"start": 0.0, "end": 1.4, "speaker": 0}, {"start": 1.4, "end": 1.9, "speaker": 1}, {"start": 1.9, "end": 5.0, "speaker": 0}]
+        segment = {"start": 0.0, "end": 4.0, "text": "one two three four five",
+                   "words": self.words((0.1, "one"), (0.7, "two"), (1.45, "three"), (2.0, "four"), (2.6, "five"))}
+        parts = pipeline.split_by_speaker(segment, turns)
+        self.assertEqual(len(parts), 1)
+        self.assertEqual(parts[0]["cluster"], 0)
+
+    def test_lines_without_words_or_speakers(self):
+        segment = {"start": 1.0, "end": 2.0, "text": "hello", "words": []}
+        self.assertIsNone(pipeline.split_by_speaker(segment, [])[0]["cluster"])
+        turns = [{"start": 0.0, "end": 3.0, "speaker": 4}]
+        self.assertEqual(pipeline.split_by_speaker(segment, turns)[0]["cluster"], 4)
+        far = {"start": 20.0, "end": 21.0, "text": "late", "words": []}
+        self.assertIsNone(pipeline.split_by_speaker(far, turns)[0]["cluster"])
+
+    def test_cluster_samples_are_saved_merged_and_matched(self):
+        folder = Path(tempfile.mkdtemp(prefix="nottee-clu-"))
+        try:
+            samples = {0: [{"start": 1.0, "end": 4.0, "embedding": voice(0)[0]}],
+                       1: [{"start": 5.0, "end": 9.0, "embedding": voice(1)[0]}, {"start": 12.0, "end": 15.0, "embedding": voice(1)[0]}]}
+            pipeline.save_clusters(folder, samples)
+            embeddings, where = pipeline.load_cluster(folder, 1)
+            self.assertEqual(embeddings.shape, (2, 16))
+            self.assertEqual(where[0], {"start": 5.0, "end": 9.0})
+            people = People(folder / "people")
+            alice = people.create("Alice")
+            people.add_samples(alice["id"], voice(0), refs("m0", 0))
+            matches = pipeline.match_clusters(folder, people)
+            self.assertEqual(matches["0"]["decision"], "auto")
+            self.assertEqual(matches["1"]["decision"], "none")
+            self.assertEqual(pipeline.match_clusters(folder, people, {"0": [alice["id"]]})["0"]["decision"], "none")
+            pipeline.merge_clusters(folder, 0, 1)
+            merged, where = pipeline.load_cluster(folder, 1)
+            self.assertEqual((merged.shape[0], len(where)), (3, 3))
+            self.assertIsNone(pipeline.load_cluster(folder, 0)[0])
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,5 +1,10 @@
 // nottee web GUI. Plain modules, no build step.
 // Everything that came out of a meeting is inserted with textContent, never as HTML.
+//
+// This file is v1 (captions). Everything for v2 (recording) is in v2.js and
+// reaches this file only through the few hooks marked "v2 hook".
+
+import * as v2 from './v2.js';
 
 const VOICE_COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];
 
@@ -106,9 +111,9 @@ function renderList() {
     }
     const firstHit = m.hits && m.hits[0];
     const href = `#/m/${m.id}${firstHit ? `/${firstHit.seq}` : ''}`;
-    const meta = m.status === 'live'
+    const meta = v2.listMeta(m) || (m.status === 'live'
       ? `Live since ${clock(m.startedAt, false)}, ${plural(m.entryCount, 'line')} so far`
-      : `${clock(m.startedAt, false)}, ${plural(m.minutes, 'minute')}, ${plural(m.speakers.length, 'speaker')}`;
+      : `${clock(m.startedAt, false)}, ${plural(m.minutes, 'minute')}, ${plural(m.speakers.length, 'speaker')}`);
     listEl.append(h('a', { class: 'item', href, 'aria-current': m.id === state.currentId ? 'true' : null },
       h('div', { class: 'item-title' }, h('span', {}, highlight(m.title, state.query)), m.status === 'live' && h('span', { class: 'livedot', title: 'In progress' })),
       h('div', { class: 'item-meta', text: meta }),
@@ -130,27 +135,9 @@ function renderHubLine() {
 
 /* ---------- reader ---------- */
 
-async function renderReader(id, focusSeq) {
-  let data;
-  try {
-    data = await api(`/api/meetings/${id}`);
-  } catch (err) {
-    main.replaceChildren(h('div', { class: 'page doc' }, h('a', { class: 'back', href: '#/', text: 'All meetings' }), h('h1', { text: 'This transcript is gone' }), h('p', { class: 'lede', text: err.message })));
-    return;
-  }
-  const { meeting, speakerNames } = data;
-  const drive = state.settings && state.settings.drive;
-  const entries = meeting.entries.filter((e) => e.text.trim());
-  const nameOf = (e) => speakerNames[e.speaker] || e.speaker;
-  const voices = new Map();
-  for (const e of entries) {
-    const name = nameOf(e);
-    if (!voices.has(name)) voices.set(name, { name, raw: e.speaker, words: 0, color: VOICE_COLORS[voices.size % VOICE_COLORS.length] });
-    voices.get(name).words += e.text.split(/\s+/).filter(Boolean).length;
-  }
-  const totalWords = [...voices.values()].reduce((sum, v) => sum + v.words, 0);
-
-  const title = h('h1', { class: 'title', title: 'Click to rename', text: data.title, tabindex: '0' });
+// The title of a meeting, renamed by clicking it. Shared with the v2 reader.
+function editableTitle(id, text) {
+  const title = h('h1', { class: 'title', title: 'Click to rename', text, tabindex: '0' });
   const startEdit = () => {
     if (title.isContentEditable) return;
     state.editing = true;
@@ -162,30 +149,26 @@ async function renderReader(id, focusSeq) {
   title.addEventListener('keydown', (event) => {
     if (!title.isContentEditable && event.key === 'Enter') { event.preventDefault(); startEdit(); return; }
     if (event.key === 'Enter') { event.preventDefault(); title.blur(); }
-    if (event.key === 'Escape') { title.textContent = data.title; title.blur(); }
+    if (event.key === 'Escape') { title.textContent = text; title.blur(); }
   });
   title.addEventListener('blur', async () => {
     if (!title.isContentEditable) return;
     title.contentEditable = 'false';
     state.editing = false;
     const next = title.textContent.replace(/\s+/g, ' ').trim();
-    title.textContent = next || data.title;
-    if (!next || next === data.title) return;
+    title.textContent = next || text;
+    if (!next || next === text) return;
     try {
       await api(`/api/meetings/${id}`, { method: 'PATCH', body: { title: next } });
       toast('Renamed');
     } catch (err) { toast(err.message); }
   });
+  return title;
+}
 
-  const live = meeting.status === 'live';
-  const end = meeting.endedAt || meeting.updatedAt || meeting.startedAt;
-  const minutes = Math.max(0, Math.round((Date.parse(end) - Date.parse(meeting.startedAt)) / 60000));
-  const facts = h('p', { class: 'facts' },
-    live && h('span', { class: 'is-live', text: 'In progress. ' }),
-    `${new Date(meeting.startedAt).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${clock(meeting.startedAt, false)}${live ? '' : ` to ${clock(end, false)}`}. `,
-    `${plural(minutes, 'minute')}, ${plural(voices.size, 'speaker')}, ${plural(totalWords, 'word')}.`,
-  );
-
+// Copy, download, folder, Drive, meeting link, delete. Shared with the v2 reader.
+function meetingActions(id, titleText, meeting, copyText, rerender) {
+  const drive = state.settings && state.settings.drive;
   const exportSelect = h('select', { class: 'btn', 'aria-label': 'Download transcript', onchange: (event) => {
     const kind = event.target.value;
     event.target.selectedIndex = 0;
@@ -197,28 +180,65 @@ async function renderReader(id, focusSeq) {
     h('option', { value: 'srt', text: 'Subtitles (.srt)' }),
     h('option', { value: 'json', text: 'Raw data (.json)' }),
   );
-
-  const actions = h('div', { class: 'actions' },
+  return [
     h('button', { class: 'btn primary', text: 'Copy transcript', onclick: async () => {
-      const text = entries.map((e) => `${nameOf(e)}: ${e.text.trim()}`).join('\n\n');
-      try { await navigator.clipboard.writeText(text); toast('Copied transcript'); } catch { toast('Copying is blocked in this browser. Use Download instead.'); }
+      try { await navigator.clipboard.writeText(copyText()); toast('Copied transcript'); } catch { toast('Copying is blocked in this browser. Use Download instead.'); }
     } }),
     exportSelect,
     h('button', { class: 'btn', text: 'Show in folder', onclick: async () => { try { await api('/api/open-folder', { method: 'POST', body: {} }); } catch (err) { toast(err.message); } } }),
     drive && drive.connected && h('button', { class: 'btn', text: meeting.drive && meeting.drive.fileId ? 'Update in Google Drive' : 'Send to Google Drive', onclick: async (event) => {
       event.target.disabled = true;
-      try { await api(`/api/meetings/${id}/drive`, { method: 'POST', body: {} }); toast('Sent to Google Drive'); renderReader(id); } catch (err) { toast(err.message); event.target.disabled = false; }
+      try { await api(`/api/meetings/${id}/drive`, { method: 'POST', body: {} }); toast('Sent to Google Drive'); rerender(); } catch (err) { toast(err.message); event.target.disabled = false; }
     } }),
     meeting.drive && meeting.drive.link && h('a', { class: 'btn', href: meeting.drive.link, target: '_blank', rel: 'noopener', text: 'Open in Google Drive' }),
     meeting.url && h('a', { class: 'btn', href: meeting.url, target: '_blank', rel: 'noopener', text: 'Open meeting link' }),
     h('button', { class: 'btn danger', text: 'Delete', onclick: async () => {
-      if (!window.confirm(`Delete “${data.title}”? It moves to the trash folder inside your nottee data folder.`)) return;
+      if (!window.confirm(`Delete “${titleText}”? It moves to the trash folder inside your nottee data folder.`)) return;
       try { await api(`/api/meetings/${id}`, { method: 'DELETE' }); toast('Deleted'); window.location.hash = '#/'; } catch (err) { toast(err.message); }
     } }),
+  ];
+}
+
+async function renderReader(id, focusSeq) {
+  // v2 hook: in Recording mode, meetings that were recorded get the v2 reader.
+  if (v2.handlesMeeting(id)) { await v2.renderReader(id, focusSeq); return; }
+  v2.leaveReader();
+  let data;
+  try {
+    data = await api(`/api/meetings/${id}`);
+  } catch (err) {
+    main.replaceChildren(h('div', { class: 'page doc' }, h('a', { class: 'back', href: '#/', text: 'All meetings' }), h('h1', { text: 'This transcript is gone' }), h('p', { class: 'lede', text: err.message })));
+    return;
+  }
+  const { meeting, speakerNames } = data;
+  const entries = meeting.entries.filter((e) => e.text.trim());
+  const nameOf = (e) => speakerNames[e.speaker] || e.speaker;
+  const voices = new Map();
+  for (const e of entries) {
+    const name = nameOf(e);
+    if (!voices.has(name)) voices.set(name, { name, raw: e.speaker, words: 0, color: VOICE_COLORS[voices.size % VOICE_COLORS.length] });
+    voices.get(name).words += e.text.split(/\s+/).filter(Boolean).length;
+  }
+  const totalWords = [...voices.values()].reduce((sum, v) => sum + v.words, 0);
+
+  const title = editableTitle(id, data.title);
+
+  const live = meeting.status === 'live';
+  const end = meeting.endedAt || meeting.updatedAt || meeting.startedAt;
+  const minutes = Math.max(0, Math.round((Date.parse(end) - Date.parse(meeting.startedAt)) / 60000));
+  const facts = h('p', { class: 'facts' },
+    live && h('span', { class: 'is-live', text: 'In progress. ' }),
+    `${new Date(meeting.startedAt).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${clock(meeting.startedAt, false)}${live ? '' : ` to ${clock(end, false)}`}. `,
+    `${plural(minutes, 'minute')}, ${plural(voices.size, 'speaker')}, ${plural(totalWords, 'word')}.`,
   );
+
+  const actions = h('div', { class: 'actions' },
+    meetingActions(id, data.title, meeting, () => entries.map((e) => `${nameOf(e)}: ${e.text.trim()}`).join('\n\n'), () => renderReader(id)));
 
   const page = h('div', { class: 'page' }, h('a', { class: 'back', href: '#/', text: 'All meetings' }), h('div', { class: 'title-row' }, title), facts, actions);
   if (meeting.drive && meeting.drive.error) page.append(h('p', { class: 'facts is-live', text: `Google Drive upload failed: ${meeting.drive.error}` }));
+  const recorded = v2.captionsNote(meeting); // v2 hook
+  if (recorded) page.append(recorded);
 
   if (entries.length) {
     const t0 = Date.parse(meeting.startedAt);
@@ -326,6 +346,7 @@ function renderSetup() {
     h('h2', { text: 'Then just join a meeting' }),
     h('p', { text: 'When you join a Google Meet, nottee switches captions on, shows a small “nottee is capturing” note in the tab, and the transcript appears in this window while people talk. When you leave, it is saved as a Markdown file.' }),
     h('p', {}, 'Transcripts are stored in ', h('span', { class: 'path', text: (state.status && state.status.transcriptsDir) || '' })),
+    v2.setupSection(), // v2 hook
   ));
 }
 
@@ -410,6 +431,7 @@ function renderSettings() {
     h('p', { text: 'Let Claude list, search and read your transcripts. In the Claude desktop app open Settings, Developer, Edit Config, and add this block to claude_desktop_config.json, then restart Claude:' }),
     h('pre', { text: snippet }),
     h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'button', text: 'Copy config', onclick: async () => { try { await navigator.clipboard.writeText(snippet); toast('Copied config'); } catch { toast('Select the text and copy it by hand.'); } } })),
+    v2.settingsSection(), // v2 hook
   ));
 }
 
@@ -419,6 +441,7 @@ async function loadSettings() {
   state.status = data.status;
   state.paths = data.paths;
   renderHubLine();
+  await v2.refresh(); // v2 hook: the switch, the recording bar
 }
 
 /* ---------- routing ---------- */
@@ -431,8 +454,10 @@ async function route() {
     if (link.dataset.nav === section) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+  if (section !== 'm' && section) v2.leaveReader();
   if (section === 'setup') { state.currentId = ''; renderSetup(); }
   else if (section === 'settings') { state.currentId = ''; renderSettings(); }
+  else if (section === 'people') { state.currentId = ''; await v2.renderPeople(); } // v2 hook
   else if (section === 'm' && id) await renderReader(id, seq != null && seq !== '' ? Number(seq) : null);
   else if (state.meetings.length && !state.query) { await renderReader(state.meetings[0].id); }
   else { state.currentId = ''; renderSetup(); }
@@ -459,9 +484,13 @@ function scheduleRefresh(event) {
       const section = window.location.hash.replace(/^#\/?/, '').split('/')[0];
       if (event.type === 'deleted' && event.id === state.currentId) { window.location.hash = '#/'; return; }
       if (state.editing) return;
-      if (state.currentId && (event.id === state.currentId || event.type === 'reloaded')) await renderReader(state.currentId);
+      if (event.type === 'reloaded') { await route(); return; }
+      if (state.currentId && event.id === state.currentId) {
+        if (v2.handlesMeeting(state.currentId)) await v2.meetingChanged(state.currentId);
+        else await renderReader(state.currentId);
+      }
       else if (!section && !state.currentId) await route();
-      else if (section === 'setup') renderSetup();
+      else if (section === 'setup' && !v2.busy()) renderSetup();
     } catch { /* hub is restarting; the next event catches up */ }
   }, 350);
 }
@@ -469,7 +498,13 @@ function scheduleRefresh(event) {
 function listen() {
   const source = new EventSource('/api/events');
   source.onmessage = (message) => {
-    try { scheduleRefresh(JSON.parse(message.data)); } catch { /* ignore malformed frame */ }
+    try {
+      const event = JSON.parse(message.data);
+      // v2 hook: levels and progress arrive several times a second and must
+      // not reload the lists.
+      if (typeof event.type === 'string' && event.type.startsWith('v2:')) v2.onEvent(event);
+      else scheduleRefresh(event);
+    } catch { /* ignore malformed frame */ }
   };
   source.onerror = () => {
     hubLine.classList.add('warn');
@@ -477,6 +512,8 @@ function listen() {
   };
   source.onopen = () => { if (state.status) renderHubLine(); };
 }
+
+v2.init({ h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, reload: async () => { await Promise.all([loadList(), loadSettings()]); await route(); }, rerenderSettings: () => renderSettings(), rerenderSetup: () => renderSetup() });
 
 (async function start() {
   try {

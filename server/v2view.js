@@ -65,13 +65,10 @@ function clusterInfo(meeting, cluster) {
   return (meeting.clusters && meeting.clusters[String(cluster)]) || {};
 }
 
-// Who a segment belongs to. A label set on the single segment wins over the
-// label of its speaker group.
+// Who a line belongs to: its speaker group decides. (The copies of personId,
+// confidence and labelSource on the line itself are written from the group.)
 function speakerOf(meeting, seg, people, myName, numbers) {
   if (seg.track === 'mic') return { key: 'self', name: selfName(meeting, myName), personId: null, labelSource: 'self', confidence: 1 };
-  if (seg.personId && people.has(seg.personId)) {
-    return { key: `p:${seg.personId}`, name: people.get(seg.personId).name, personId: seg.personId, labelSource: 'manual', confidence: 1 };
-  }
   if (seg.cluster == null) return { key: 'unknown', name: 'Unknown speaker', personId: null, labelSource: null, confidence: 0 };
   const info = clusterInfo(meeting, seg.cluster);
   if (info.personId && people.has(info.personId)) {

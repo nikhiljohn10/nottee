@@ -12,3 +12,6 @@ engine/preflight-out/
 engine/preflight-report.md
 __pycache__/
 *.pyc
+
+# Local preview configuration
+.claude/launch.json

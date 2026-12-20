@@ -1,0 +1,980 @@
+// nottee web GUI, v2 (recording): the Captions / Recording switch, the
+// recording bar, the waveform reader with speaker labelling, the People page,
+// and the v2 parts of Setup and Settings.
+//
+// app.js (v1) calls into this module through a handful of hooks and passes
+// its helpers to init(). Nothing here runs in Captions mode except the switch.
+// Everything that came out of a meeting is inserted with textContent.
+
+const COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];
+const SELF_COLOR = '#1b7a4a';
+const LANGUAGES = [['auto', 'Detect automatically (mixed languages)'], ['en', 'English'], ['ml', 'Malayalam'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['ar', 'Arabic'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish']];
+const RETENTION = [
+  ['compress', 'Keep all compressed', 'After a meeting is labelled its audio is converted to a small file (about 15 MB per hour) and kept.'],
+  ['lossless', 'Keep all lossless', 'Nothing is converted or deleted (about 115 MB per hour).'],
+  ['30d', 'Delete after 30 days', 'Audio is deleted 30 days after the meeting is labelled. The transcript stays.'],
+  ['7d', 'Delete after 7 days', 'Audio is deleted 7 days after the meeting is labelled. The transcript stays.'],
+];
+
+let ctx;
+let status = null;          // answer of /api/v2/status
+let levels = null;          // latest recorder status pushed by the hub
+const jobs = new Map();     // meeting id -> { progress, step, state }
+const reader = { id: '', view: null, peaks: null, audio: {}, playing: false, zoom: 1, hear: 'both', current: -1, editing: null, raf: 0, showOriginal: false, canvas: null, keyHandler: null };
+const setup = { devices: null, meters: false, test: null, testing: false };
+let people = { list: null, samples: new Map(), open: '' };
+
+const modeButtons = () => [...document.querySelectorAll('.mode [data-mode]')];
+const recbar = () => document.getElementById('recbar');
+const mode = () => (status ? status.mode : 'captions');
+
+export function init(context) {
+  ctx = context;
+  for (const button of modeButtons()) {
+    button.addEventListener('click', () => switchMode(button.dataset.mode));
+  }
+}
+
+async function switchMode(wanted) {
+  if (wanted === mode()) return;
+  try {
+    await ctx.api('/api/v2/mode', { method: 'PUT', body: { mode: wanted } });
+    ctx.toast(wanted === 'recording' ? 'Recording is on: meetings are recorded and transcribed on this computer.' : 'Captions is on: nothing is recorded.');
+    await ctx.reload();
+  } catch (err) { ctx.toast(err.message); }
+}
+
+// Called by app.js whenever it reloads its settings.
+export async function refresh() {
+  try {
+    status = await ctx.api('/api/v2/status');
+  } catch {
+    status = null;
+  }
+  jobs.clear();
+  for (const job of (status && status.jobs) || []) jobs.set(job.id, job);
+  if (status && status.recording && status.recording.status) levels = status.recording.status;
+  else if (status && status.monitor) levels = status.monitor;
+  else levels = null;
+  // The browser tab says so while a recording runs.
+  document.title = status && status.recording ? '● REC nottee' : 'nottee';
+  for (const button of modeButtons()) button.setAttribute('aria-checked', String(button.dataset.mode === mode()));
+  for (const link of document.querySelectorAll('[data-v2]')) link.hidden = mode() !== 'recording';
+  renderRecbar();
+}
+
+export function busy() {
+  return setup.meters || setup.testing;
+}
+
+/* ---------- small helpers ---------- */
+
+const el = (...args) => ctx.h(...args);
+const stamp = (seconds) => {
+  const s = Math.max(0, Math.floor(seconds));
+  const hrs = Math.floor(s / 3600);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${hrs ? `${hrs}:` : ''}${hrs ? pad(Math.floor((s % 3600) / 60)) : Math.floor(s / 60)}:${pad(s % 60)}`;
+};
+const duration = (seconds) => {
+  const s = Math.round(seconds);
+  if (s < 60) return `${s} s`;
+  return `${Math.floor(s / 60)} min ${s % 60} s`;
+};
+const megabytes = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${Math.round(bytes / 1e6)} MB`);
+const percent = (value) => `${Math.round(value * 100)}%`;
+
+function meterBar(label, track) {
+  const db = track ? track.levelDb : -120;
+  const width = Math.max(0, Math.min(1, (db + 60) / 60)) * 100;
+  const state = track ? track.state : 'absent';
+  return el('div', { class: `meter ${state}` },
+    el('span', { class: 'meter-label', text: label }),
+    el('span', { class: 'meter-track' }, el('span', { class: 'meter-fill', style: { width: `${width}%` } })),
+    el('span', { class: 'meter-state', text: state === 'ok' ? '' : state === 'silent' ? 'silent' : state === 'lost' ? 'lost' : state === 'off' ? 'off' : 'none' }),
+  );
+}
+
+/* ---------- recording bar in the rail ---------- */
+
+function renderRecbar() {
+  const bar = recbar();
+  if (!bar) return;
+  if (mode() !== 'recording' || !status) { bar.hidden = true; bar.replaceChildren(); return; }
+  bar.hidden = false;
+  const engine = status.engine;
+  const kids = [];
+  if (engine.state === 'missing' || !engine.installed) {
+    kids.push(el('p', { class: 'rec-note warn' }, 'The recording engine is not installed. ', el('a', { href: '#/setup', text: 'See Setup.' })));
+  } else if (engine.state === 'failed') {
+    kids.push(el('p', { class: 'rec-note warn', text: engine.error || 'The recording engine stopped.' }));
+  } else if (engine.state !== 'ready') {
+    kids.push(el('p', { class: 'rec-note', text: 'Starting the recording engine…' }));
+  } else if (status.recording) {
+    const rec = status.recording;
+    const live = levels && levels.mode === 'recording' ? levels : rec.status;
+    kids.push(el('div', { class: 'rec-live' },
+      el('span', { class: 'livedot' }),
+      el('a', { class: 'rec-title', href: `#/m/${rec.meetingId}`, text: rec.title || 'Recording' }),
+      el('span', { class: 'rec-time', text: live ? stamp(live.elapsedS) : '' }),
+    ));
+    if (live) {
+      kids.push(meterBar('You', live.tracks && live.tracks.mic), meterBar('Others', live.tracks && live.tracks.system));
+      for (const warning of live.warnings || []) kids.push(el('p', { class: 'rec-note warn', role: 'alert', text: warning.text }));
+    }
+    kids.push(el('div', { class: 'rec-actions' },
+      el('button', { class: 'btn', type: 'button', text: 'Stop recording', onclick: stopRecording }),
+      !rec.manual && el('span', { class: 'rec-hint', text: 'Stops by itself when you leave the call.' })));
+  } else {
+    kids.push(el('div', { class: 'rec-actions' },
+      el('button', { class: 'btn', type: 'button', text: 'Record now', title: 'Record a call that is not in Google Meet', onclick: startRecording }),
+      el('span', { class: 'rec-hint', text: engine.standIn ? 'Test engine (stand-in models).' : 'Meet calls are recorded automatically.' })));
+  }
+  for (const [id, job] of jobs) {
+    if (job.state !== 'running' && job.state !== 'queued') continue;
+    kids.push(el('a', { class: 'rec-job', href: `#/m/${id}` },
+      el('span', { text: job.state === 'queued' ? 'Waiting to transcribe' : `${job.step || 'Transcribing'} ${percent(job.progress || 0)}` }),
+      el('span', { class: 'progress' }, el('span', { style: { width: percent(job.progress || 0) } }))));
+  }
+  bar.replaceChildren(...kids);
+}
+
+async function startRecording() {
+  const title = window.prompt('Name this recording:', 'Call');
+  if (title == null) return;
+  try {
+    const { id } = await ctx.api('/api/v2/record/start', { method: 'POST', body: { title } });
+    window.location.hash = `#/m/${id}`;
+  } catch (err) { ctx.toast(err.message); }
+}
+
+async function stopRecording() {
+  try {
+    await ctx.api('/api/v2/record/stop', { method: 'POST', body: {} });
+    ctx.toast('Recording stopped. The transcript follows in a moment.');
+  } catch (err) { ctx.toast(err.message); }
+}
+
+// Live events from the hub: levels and transcription progress.
+export function onEvent(event) {
+  if (event.type === 'v2:levels') {
+    levels = event.status;
+    if (status && status.recording && status.recording.status) status.recording.status = event.status;
+    renderRecbar();
+    updateSetupMeters();
+    updateReaderLive();
+  } else if (event.type === 'v2:job') {
+    jobs.set(event.id, event);
+    renderRecbar();
+    if (reader.id === event.id) updateReaderJob(event);
+  } else if (event.type === 'v2:status') {
+    refresh().then(() => { if (window.location.hash.startsWith('#/setup')) ctx.rerenderSetup(); });
+  }
+}
+
+// In Captions mode, a meeting without captions may still have a recording.
+export function captionsNote(meeting) {
+  if (!meeting || !meeting.whisper || !Array.isArray(meeting.segments) || !meeting.segments.length) return null;
+  return el('p', { class: 'banner', style: { 'margin-top': '1.25rem' } }, 'This meeting was also recorded and has a Whisper transcript. ',
+    el('button', { class: 'linkish', type: 'button', text: 'Switch to Recording to read it.', onclick: () => switchMode('recording') }));
+}
+
+// One line under a meeting in the list.
+export function listMeta(m) {
+  if (mode() !== 'recording' || !m.v2) return '';
+  const job = jobs.get(m.id);
+  const when = ctx.clock(m.startedAt, false);
+  if (m.v2.state === 'recording') return `Recording since ${when}`;
+  if (m.v2.state === 'transcribing') return `${when}, transcribing${job && job.progress ? ` ${percent(job.progress)}` : ''}`;
+  if (m.v2.state === 'recorded') return `${when}, recorded, waiting to be transcribed`;
+  if (m.v2.state === 'error') return `${when}, transcription failed`;
+  if (m.v2.state === 'not-recorded') return `${when}, not recorded (captions only)`;
+  return '';
+}
+
+/* ---------- the recording reader ---------- */
+
+export function handlesMeeting(id) {
+  if (mode() !== 'recording') return false;
+  const summary = ctx.state.meetings.find((m) => m.id === id);
+  return Boolean(summary ? summary.v2 : reader.id === id);
+}
+
+export function leaveReader() {
+  stopPlayback();
+  for (const audio of Object.values(reader.audio)) { audio.removeAttribute('src'); audio.load(); }
+  reader.audio = {};
+  reader.id = '';
+  reader.view = null;
+  reader.peaks = null;
+  reader.editing = null;
+  cancelAnimationFrame(reader.raf);
+  if (reader.keyHandler) { document.removeEventListener('keydown', reader.keyHandler); reader.keyHandler = null; }
+}
+
+export async function meetingChanged(id) {
+  if (ctx.state.editing || reader.nameInputFocused) return;
+  await renderReader(id, null, true);
+}
+
+export async function renderReader(id, focusSeq, keepPosition = false) {
+  let view;
+  try {
+    view = await ctx.api(`/api/v2/meetings/${id}`);
+  } catch (err) {
+    ctx.main.replaceChildren(el('div', { class: 'page doc' }, el('a', { class: 'back', href: '#/', text: 'All meetings' }), el('h1', { text: 'This meeting is gone' }), el('p', { class: 'lede', text: err.message })));
+    return;
+  }
+  const sameMeeting = reader.id === id;
+  const position = sameMeeting ? currentTime() : 0;
+  const wasPlaying = sameMeeting && reader.playing;
+  const scroll = sameMeeting ? ctx.main.scrollTop : 0;
+  if (!sameMeeting) { leaveReader(); reader.zoom = 1; reader.showOriginal = false; reader.current = -1; }
+  reader.id = id;
+  reader.view = view;
+  ctx.state.currentId = id;
+
+  const hasAudio = Boolean(view.audio && (view.audio.mic || view.audio.system));
+  const audioKey = hasAudio ? `${view.audio.format || 'flac'}:${view.audio.durationMs}` : '';
+  if (hasAudio && reader.audioKey !== `${id}:${audioKey}`) {
+    for (const audio of Object.values(reader.audio)) { audio.pause(); audio.removeAttribute('src'); audio.load(); }
+    reader.audio = {};
+    reader.playing = false;
+    for (const track of ['mic', 'system']) {
+      if (!view.audio[track]) continue;
+      const audio = new Audio();
+      audio.preload = 'metadata';
+      audio.src = `/api/v2/meetings/${id}/audio/${track}?v=${encodeURIComponent(audioKey)}`;
+      audio.addEventListener('ended', () => { if (track === masterTrack()) stopPlayback(); });
+      reader.audio[track] = audio;
+    }
+    reader.audioKey = `${id}:${audioKey}`;
+    reader.peaks = null;
+    try { reader.peaks = await ctx.api(`/api/v2/meetings/${id}/peaks`); } catch { reader.peaks = null; }
+  } else if (!hasAudio) {
+    reader.audio = {};
+    reader.audioKey = '';
+    reader.peaks = null;
+  }
+
+  ctx.main.replaceChildren(buildReader(view));
+  reader.current = -1;
+  drawWave();
+  if (!reader.keyHandler) {
+    reader.keyHandler = onKey;
+    document.addEventListener('keydown', reader.keyHandler);
+  }
+  if (focusSeq != null) jumpToLine(focusSeq, true);
+  else if (keepPosition) ctx.main.scrollTop = scroll;
+  else ctx.main.scrollTop = 0;
+  if (sameMeeting && position) seek(position, wasPlaying);
+  else if (hasAudio) tick(true);
+}
+
+function colorOf(view, line) {
+  if (line.track === 'mic') return SELF_COLOR;
+  if (line.personId) {
+    const person = view.people.find((p) => p.id === line.personId);
+    if (person) return person.color;
+  }
+  const cluster = view.clusters.find((c) => c.id === line.cluster);
+  return cluster ? COLORS[(cluster.number - 1 + COLORS.length) % COLORS.length] : '#888';
+}
+
+function clusterColor(view, cluster) {
+  if (cluster.color) return cluster.color;
+  return COLORS[(cluster.number - 1 + COLORS.length) % COLORS.length];
+}
+
+function buildReader(view) {
+  const id = view.id;
+  const state = (view.v2 && view.v2.state) || '';
+  const hasAudio = Boolean(view.audio && (view.audio.mic || view.audio.system));
+  const seconds = view.audio && view.audio.durationMs ? view.audio.durationMs / 1000 : 0;
+  const lines = view.lines;
+  const words = lines.reduce((sum, l) => sum + l.text.split(/\s+/).filter(Boolean).length, 0);
+
+  const facts = el('p', { class: 'facts' },
+    state === 'recording' && el('span', { class: 'is-live', text: 'Recording. ' }),
+    `${new Date(view.startedAt).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${ctx.clock(view.startedAt, false)}. `,
+    seconds ? `${duration(seconds)} recorded. ` : '',
+    lines.length ? `${ctx.plural(lines.length, 'line')}, ${ctx.plural(words, 'word')}.` : '',
+  );
+
+  const copyText = () => lines.map((l) => `${l.speaker}: ${l.text}`).join('\n\n');
+  const actions = el('div', { class: 'actions' },
+    ctx.meetingActions(id, view.title, view, copyText, () => renderReader(id, null, true)),
+    hasAudio && state !== 'recording' && state !== 'transcribing' && el('button', { class: 'btn', type: 'button', text: 'Transcribe again', onclick: () => { reader.editing = { kind: 'transcribe' }; renderReader(id, null, true); } }),
+  );
+
+  const page = el('div', { class: 'page wide' }, el('a', { class: 'back', href: '#/', text: 'All meetings' }), el('div', { class: 'title-row' }, ctx.editableTitle(id, view.title)), facts, actions);
+
+  // What state the recording is in, and anything that went wrong.
+  const notes = el('div', { class: 'notes' });
+  if (state === 'recording') {
+    notes.append(el('div', { class: 'banner live', id: 'reader-live' }));
+  } else if (state === 'transcribing' || state === 'recorded') {
+    const job = view.job || jobs.get(id) || { progress: 0, step: 'Waiting to transcribe' };
+    notes.append(el('div', { class: 'banner', id: 'reader-job' },
+      el('span', { class: 'job-step', text: `${job.step || 'Transcribing'} ${percent(job.progress || 0)}` }),
+      el('span', { class: 'progress' }, el('span', { style: { width: percent(job.progress || 0) } }))));
+  } else if (state === 'error') {
+    notes.append(el('p', { class: 'banner warn', role: 'alert', text: `The transcription failed: ${view.v2.error}` }));
+  } else if (state === 'not-recorded') {
+    notes.append(el('p', { class: 'banner warn', text: `${view.v2.error || 'This meeting was not recorded.'}${view.captionCount ? ' Its captions were captured: switch to Captions to read them.' : ''}` }));
+  }
+  if (view.v2 && view.v2.error && state === 'done') notes.append(el('p', { class: 'banner warn', text: view.v2.error }));
+  const warningText = {
+    'mic-absent': 'Your microphone was NOT recorded in this meeting: no microphone could be opened.',
+    'system-absent': 'The computer\'s sound was NOT recorded in this meeting: no output device could be opened.',
+    'mic-lost': 'The microphone disappeared for part of this meeting.',
+    'system-lost': 'The output device disappeared for part of this meeting.',
+    'mic-silent': 'No sound came from the microphone in the first minute.',
+    'system-silent': 'No sound came from the computer in the first minute.',
+    'low-disk': 'The disk was nearly full during this recording.',
+    'engine-lost': 'The recording engine stopped during this meeting; part of the audio may be missing.',
+  };
+  for (const code of (view.audio && view.audio.warnings) || []) {
+    if (warningText[code]) notes.append(el('p', { class: 'banner warn', text: warningText[code] }));
+  }
+  for (const note of (view.v2 && view.v2.notes) || []) notes.append(el('p', { class: 'banner warn', text: note }));
+  if (view.audio && view.audio.deletedAt) notes.append(el('p', { class: 'banner', text: `The audio of this meeting was deleted on ${new Date(view.audio.deletedAt).toLocaleDateString()} (${view.audio.deletedBy || 'retention setting'}). The transcript is kept.` }));
+  if (notes.childElementCount) page.append(notes);
+
+  if (reader.editing && reader.editing.kind === 'transcribe') page.append(transcribeForm(view));
+
+  if (hasAudio) page.append(wavePanel(view, seconds));
+  if (view.clusters.length || lines.some((l) => l.track === 'mic')) page.append(speakerPanel(view));
+
+  if (lines.length) {
+    const showOriginal = reader.showOriginal && view.original.length;
+    const script = el('section', { class: 'script', 'aria-label': 'Transcript' });
+    const head = el('div', { class: 'script-head' },
+      el('span', { text: view.whisper ? `Whisper ${view.whisper.model}, ${view.whisper.task === 'translate' ? 'written in English' : 'as spoken'}${view.whisper.detected ? `, heard ${view.whisper.detected}` : ''}${view.whisper.device === 'cpu' ? ', on the processor' : ''}.` : '' }),
+      view.echo && view.echo.echo && el('span', { text: ` Loudspeaker echo removed from your track${view.echo.droppedLines ? ` (${ctx.plural(view.echo.droppedLines, 'repeated line')} dropped)` : ''}.` }),
+      view.captionCount > 0 && el('span', { text: ` ${ctx.plural(view.captionCount, 'caption line')} from Meet are kept as well (switch to Captions).` }),
+      view.original.length > 0 && el('button', { class: 'linkish', type: 'button', text: showOriginal ? 'Show the English text' : 'Show the text as spoken', onclick: () => { reader.showOriginal = !reader.showOriginal; renderReader(id, null, true); } }),
+    );
+    script.append(head);
+    if (showOriginal) {
+      for (const line of view.original) {
+        script.append(el('div', { class: 'line', style: { '--c': line.track === 'mic' ? SELF_COLOR : '#888' } },
+          el('button', { class: 'tstamp', type: 'button', text: stamp(line.start), onclick: () => seek(line.start, true) }),
+          el('div', {}, el('div', { class: 'who', text: line.track === 'mic' ? view.selfName : 'Others' }), el('p', { text: line.text }))));
+      }
+    } else {
+      for (const line of lines) script.append(lineRow(view, line, hasAudio));
+    }
+    page.append(script);
+  } else if (state === 'done') {
+    page.append(el('p', { class: 'no-captions', style: { 'margin-top': '2rem' }, text: 'Nothing was said in this recording.' }));
+  }
+  return page;
+}
+
+function lineRow(view, line, hasAudio) {
+  const editing = reader.editing && reader.editing.kind === 'move' && reader.editing.seq === line.seq;
+  const who = el('div', { class: 'who' },
+    el('span', { text: line.speaker }),
+    line.labelSource === 'auto' && el('span', { class: 'tag', title: 'Recognised by voice. Confirm or correct it in the speaker list above.', text: `voice match ${percent(line.confidence)}` }),
+    line.track === 'system' && el('button', { class: 'linkish small', type: 'button', title: 'This line belongs to someone else', text: 'not them', onclick: () => { reader.editing = editing ? null : { kind: 'move', seq: line.seq }; renderReader(view.id, null, true); } }),
+  );
+  const body = el('div', {}, who, el('p', {}, ctx.highlight(line.text, ctx.state.query)));
+  if (editing) {
+    const select = el('select', { class: 'btn', 'aria-label': 'Move this line to' },
+      el('option', { value: '', text: 'Move this line to…' }),
+      view.clusters.filter((c) => c.id !== line.cluster).map((c) => el('option', { value: String(c.id), text: c.name })),
+      el('option', { value: 'new', text: 'Someone not in the list (new speaker)' }));
+    select.addEventListener('change', async () => {
+      if (!select.value) return;
+      try {
+        await ctx.api(`/api/v2/meetings/${view.id}/segments/${line.seq}/move`, { method: 'POST', body: { cluster: select.value === 'new' ? 'new' : Number(select.value) } });
+        reader.editing = null;
+        await renderReader(view.id, null, true);
+      } catch (err) { ctx.toast(err.message); }
+    });
+    body.append(el('div', { class: 'inline-form' }, select, el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { reader.editing = null; renderReader(view.id, null, true); } })));
+  }
+  return el('div', { class: 'line', id: `l${line.seq}`, 'data-start': String(line.start), 'data-end': String(line.end), style: { '--c': colorOf(view, line) } },
+    hasAudio
+      ? el('button', { class: 'tstamp', type: 'button', title: 'Play from here', text: stamp(line.start), onclick: () => seek(line.start, true) })
+      : el('time', { text: stamp(line.start) }),
+    body);
+}
+
+function transcribeForm(view) {
+  const options = view.whisperOptions || { language: 'auto', task: 'translate' };
+  const language = el('select', { id: 're-language' }, LANGUAGES.map(([value, label]) => el('option', { value, text: label, selected: value === options.language })));
+  const task = el('select', { id: 're-task' },
+    el('option', { value: 'translate', text: 'Everything in English', selected: options.task === 'translate' }),
+    el('option', { value: 'transcribe', text: 'As spoken, in the original languages', selected: options.task === 'transcribe' }));
+  return el('form', { class: 'panel', onsubmit: async (event) => {
+    event.preventDefault();
+    try {
+      await ctx.api(`/api/v2/meetings/${view.id}/transcribe`, { method: 'POST', body: { language: language.value, task: task.value } });
+      reader.editing = null;
+      ctx.toast('Transcribing again. Speaker names of this meeting are set anew.');
+      await renderReader(view.id, null, true);
+    } catch (err) { ctx.toast(err.message); }
+  } },
+    el('h2', { text: 'Transcribe again' }),
+    el('p', { class: 'hint', text: 'Runs Whisper on the recording once more. The speakers of this meeting are worked out anew, so names you gave here have to be confirmed again; people you already named are recognised by voice.' }),
+    el('div', { class: 'field' }, el('label', { for: 're-language', text: 'Language spoken' }), language),
+    el('div', { class: 'field' }, el('label', { for: 're-task', text: 'Write the transcript' }), task),
+    el('div', { class: 'formrow' }, el('button', { class: 'btn primary', type: 'submit', text: 'Transcribe again' }), el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { reader.editing = null; renderReader(view.id, null, true); } })),
+  );
+}
+
+/* ---------- waveform and playback ---------- */
+
+function wavePanel(view, seconds) {
+  const canvas = el('canvas', { class: 'wave', tabindex: '0', role: 'slider', 'aria-label': 'Recording. Click to play from a point.', 'aria-valuemin': '0', 'aria-valuemax': String(Math.round(seconds)), 'aria-valuenow': '0' });
+  reader.canvas = canvas;
+  canvas.addEventListener('click', (event) => {
+    const box = canvas.getBoundingClientRect();
+    const total = totalSeconds();
+    seek(((event.clientX - box.left) / box.width) * total, true);
+  });
+  const scroller = el('div', { class: 'wave-scroll' }, canvas);
+  const play = el('button', { class: 'btn primary', id: 'play', type: 'button', text: reader.playing ? 'Pause' : 'Play', onclick: () => togglePlay() });
+  const hear = el('select', { class: 'btn', 'aria-label': 'Which track to hear' },
+    el('option', { value: 'both', text: 'Hear both', selected: reader.hear === 'both' }),
+    el('option', { value: 'mic', text: 'Hear only you', selected: reader.hear === 'mic', disabled: !view.audio.mic }),
+    el('option', { value: 'system', text: 'Hear only the others', selected: reader.hear === 'system', disabled: !view.audio.system }));
+  hear.addEventListener('change', () => { reader.hear = hear.value; applyHear(); });
+  const zoom = el('select', { class: 'btn', 'aria-label': 'Zoom' }, [1, 2, 4, 8, 16].map((z) => el('option', { value: String(z), text: z === 1 ? 'Whole meeting' : `Zoom ${z}x`, selected: reader.zoom === z })));
+  zoom.addEventListener('change', () => { reader.zoom = Number(zoom.value); drawWave(); });
+  return el('section', { class: 'wavepanel', 'aria-label': 'Recording' },
+    el('div', { class: 'wave-lanes' }, el('span', { text: view.selfName }), el('span', { text: 'Others' })),
+    scroller,
+    el('div', { class: 'wave-controls' }, play, el('span', { class: 'wave-time', id: 'wave-time', text: `${stamp(0)} / ${stamp(seconds)}` }), hear, zoom,
+      el('span', { class: 'hint', text: 'Space plays, arrows move 5 s, up and down jump between lines, N names the speaker.' })),
+  );
+}
+
+const totalSeconds = () => (reader.view && reader.view.audio && reader.view.audio.durationMs ? reader.view.audio.durationMs / 1000 : 0);
+const masterTrack = () => (reader.audio.system ? 'system' : 'mic');
+const master = () => reader.audio[masterTrack()];
+const currentTime = () => (master() ? master().currentTime : 0);
+
+function applyHear() {
+  for (const [track, audio] of Object.entries(reader.audio)) audio.muted = reader.hear !== 'both' && reader.hear !== track;
+}
+
+function seek(seconds, play) {
+  const total = totalSeconds();
+  const at = Math.max(0, Math.min(total ? total - 0.05 : seconds, seconds));
+  for (const audio of Object.values(reader.audio)) {
+    try { audio.currentTime = at; } catch { /* metadata not loaded yet */ }
+  }
+  if (play && !reader.playing) startPlayback();
+  tick(true);
+}
+
+function startPlayback() {
+  if (!master()) return;
+  applyHear();
+  reader.playing = true;
+  const at = currentTime();
+  for (const audio of Object.values(reader.audio)) {
+    if (Math.abs(audio.currentTime - at) > 0.05) audio.currentTime = at;
+    audio.play().catch(() => {});
+  }
+  const button = document.getElementById('play');
+  if (button) button.textContent = 'Pause';
+  cancelAnimationFrame(reader.raf);
+  const loop = () => { tick(); if (reader.playing) reader.raf = requestAnimationFrame(loop); };
+  reader.raf = requestAnimationFrame(loop);
+}
+
+function stopPlayback() {
+  reader.playing = false;
+  for (const audio of Object.values(reader.audio)) audio.pause();
+  cancelAnimationFrame(reader.raf);
+  const button = document.getElementById('play');
+  if (button) button.textContent = 'Play';
+}
+
+function togglePlay() {
+  if (reader.playing) stopPlayback();
+  else startPlayback();
+}
+
+// Keep the two tracks together, move the playhead, mark the line being said.
+function tick(force) {
+  const now = currentTime();
+  const other = masterTrack() === 'system' ? reader.audio.mic : null;
+  if (other && reader.playing && Math.abs(other.currentTime - now) > 0.12) other.currentTime = now;
+  const label = document.getElementById('wave-time');
+  if (label) label.textContent = `${stamp(now)} / ${stamp(totalSeconds())}`;
+  drawWave(now);
+  const lines = (reader.view && reader.view.lines) || [];
+  let index = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (now >= lines[i].start - 0.05 && now <= lines[i].end + 0.25) { index = i; break; }
+  }
+  if (index !== reader.current || force) {
+    for (const node of document.querySelectorAll('.line.now')) node.classList.remove('now');
+    reader.current = index;
+    if (index >= 0) {
+      const node = document.getElementById(`l${lines[index].seq}`);
+      if (node) {
+        node.classList.add('now');
+        if (reader.playing) {
+          const box = node.getBoundingClientRect();
+          const frame = ctx.main.getBoundingClientRect();
+          if (box.bottom > frame.bottom - 40 || box.top < frame.top + 40) node.scrollIntoView({ block: 'center', behavior: 'auto' });
+        }
+      }
+    }
+  }
+}
+
+function drawWave(playhead = currentTime()) {
+  const canvas = reader.canvas;
+  const view = reader.view;
+  if (!canvas || !canvas.isConnected || !view) return;
+  const total = totalSeconds();
+  const holder = canvas.parentElement;
+  const cssWidth = Math.min(16000, Math.max(200, Math.floor(holder.clientWidth * reader.zoom)));
+  const cssHeight = 132;
+  const ratio = Math.min(2, window.devicePixelRatio || 1);
+  if (canvas.width !== Math.floor(cssWidth * ratio) || canvas.height !== Math.floor(cssHeight * ratio)) {
+    canvas.width = Math.floor(cssWidth * ratio);
+    canvas.height = Math.floor(cssHeight * ratio);
+    canvas.style.width = `${cssWidth}px`;
+    canvas.style.height = `${cssHeight}px`;
+  }
+  const g = canvas.getContext('2d');
+  g.setTransform(ratio, 0, 0, ratio, 0, 0);
+  g.clearRect(0, 0, cssWidth, cssHeight);
+  const style = getComputedStyle(document.documentElement);
+  const muted = style.getPropertyValue('--line').trim() || '#ccc';
+  const ink = style.getPropertyValue('--ink').trim() || '#000';
+  const lane = cssHeight / 2;
+  g.fillStyle = muted;
+  g.fillRect(0, lane - 0.5, cssWidth, 1);
+  if (!total) return;
+  const peaks = reader.peaks;
+  const perSecond = peaks ? peaks.perSecond : 25;
+
+  // Colour of each pixel column, from the lines of the transcript.
+  const colourAt = (track) => {
+    const columns = new Array(cssWidth).fill(null);
+    for (const line of view.lines) {
+      if (line.track !== track) continue;
+      const from = Math.max(0, Math.floor((line.start / total) * cssWidth));
+      const to = Math.min(cssWidth - 1, Math.ceil((line.end / total) * cssWidth));
+      const colour = colorOf(view, line);
+      for (let x = from; x <= to; x += 1) columns[x] = colour;
+    }
+    return columns;
+  };
+  ['mic', 'system'].forEach((track, laneIndex) => {
+    const data = peaks && peaks[track];
+    if (!data || !data.length) return;
+    const colours = colourAt(track);
+    const middle = laneIndex * lane + lane / 2;
+    for (let x = 0; x < cssWidth; x += 1) {
+      const from = Math.floor((x / cssWidth) * total * perSecond);
+      const to = Math.max(from + 1, Math.floor(((x + 1) / cssWidth) * total * perSecond));
+      let peak = 0;
+      for (let i = from; i < to && i < data.length; i += 1) if (data[i] > peak) peak = data[i];
+      const height = Math.max(1, Math.sqrt(peak / 255) * (lane - 8));
+      g.fillStyle = colours[x] || muted;
+      g.fillRect(x, middle - height / 2, 1, height);
+    }
+  });
+  const x = (playhead / total) * cssWidth;
+  g.fillStyle = ink;
+  g.fillRect(Math.round(x), 0, 1.5, cssHeight);
+  canvas.setAttribute('aria-valuenow', String(Math.round(playhead)));
+  if (reader.playing && reader.zoom > 1) {
+    if (x < holder.scrollLeft + 20 || x > holder.scrollLeft + holder.clientWidth - 40) holder.scrollLeft = Math.max(0, x - holder.clientWidth / 3);
+  }
+}
+
+window.addEventListener('resize', () => drawWave());
+
+function jumpToLine(seq, flash) {
+  const node = document.getElementById(`l${seq}`);
+  if (!node) return;
+  node.scrollIntoView({ block: 'center', behavior: 'auto' });
+  if (flash) { node.classList.add('flash'); setTimeout(() => node.classList.remove('flash'), 1800); }
+}
+
+function onKey(event) {
+  if (!reader.view || event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target;
+  if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+  const lines = reader.view.lines;
+  const hasAudio = Boolean(master());
+  if (event.key === ' ' && hasAudio) {
+    if (target && target.tagName === 'BUTTON') return;
+    event.preventDefault();
+    togglePlay();
+  } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && hasAudio) {
+    event.preventDefault();
+    seek(currentTime() + (event.key === 'ArrowRight' ? 5 : -5), reader.playing);
+  } else if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && lines.length && hasAudio) {
+    event.preventDefault();
+    const now = currentTime();
+    let index = lines.findIndex((l) => l.start > now + 0.05);
+    if (event.key === 'ArrowUp') {
+      const before = lines.map((l, i) => [l, i]).filter(([l]) => l.start < now - 0.6);
+      index = before.length ? before[before.length - 1][1] : 0;
+    } else if (index === -1) return;
+    seek(lines[index].start, reader.playing);
+    jumpToLine(lines[index].seq);
+  } else if (event.key.toLowerCase() === 'n') {
+    const line = lines[reader.current >= 0 ? reader.current : -1];
+    if (line && line.track === 'system' && line.cluster != null) {
+      event.preventDefault();
+      reader.editing = { kind: 'name', cluster: line.cluster };
+      renderReader(reader.id, null, true).then(() => { const input = document.getElementById('name-input'); if (input) input.focus(); });
+    }
+  } else if (event.key === 'Escape' && reader.editing) {
+    reader.editing = null;
+    renderReader(reader.id, null, true);
+  }
+}
+
+function updateReaderLive() {
+  const box = document.getElementById('reader-live');
+  if (!box || !levels || levels.meetingId !== reader.id) return;
+  box.replaceChildren(
+    el('span', { class: 'livedot' }),
+    el('strong', { text: ` Recording, ${stamp(levels.elapsedS)}` }),
+    meterBar('You', levels.tracks && levels.tracks.mic),
+    meterBar('Others', levels.tracks && levels.tracks.system),
+    (levels.warnings || []).map((w) => el('p', { class: 'rec-note warn', role: 'alert', text: w.text })),
+    el('p', { class: 'hint', text: 'The transcript appears here when the meeting ends. Meet\'s live captions are still captured for the live view (switch to Captions).' }),
+  );
+}
+
+function updateReaderJob(job) {
+  const box = document.getElementById('reader-job');
+  if (!box) return;
+  box.replaceChildren(
+    el('span', { class: 'job-step', text: `${job.step || 'Transcribing'} ${percent(job.progress || 0)}` }),
+    el('span', { class: 'progress' }, el('span', { style: { width: percent(job.progress || 0) } })));
+}
+
+/* ---------- speakers of one meeting ---------- */
+
+function speakerPanel(view) {
+  const id = view.id;
+  const act = async (path, body, message) => {
+    try {
+      await ctx.api(`/api/v2/meetings/${id}/${path}`, { method: 'POST', body });
+      reader.editing = null;
+      if (message) ctx.toast(message);
+      await renderReader(id, null, true);
+    } catch (err) { ctx.toast(err.message); }
+  };
+  const list = el('ul', { class: 'speakers' });
+  const micSeconds = view.lines.filter((l) => l.track === 'mic').reduce((sum, l) => sum + (l.end - l.start), 0);
+  if (view.lines.some((l) => l.track === 'mic')) {
+    list.append(el('li', {}, el('span', { class: 'swatch', style: { '--c': SELF_COLOR } }), el('span', { class: 'sp-name', text: view.selfName }), el('span', { class: 'sp-meta', text: `your microphone, ${duration(micSeconds)}` })));
+  }
+  for (const cluster of view.clusters) {
+    const first = view.lines.find((l) => l.cluster === cluster.id && l.track === 'system');
+    const spoken = view.lines.filter((l) => l.cluster === cluster.id && l.track === 'system').reduce((sum, l) => sum + (l.end - l.start), 0);
+    const editing = reader.editing && reader.editing.kind === 'name' && reader.editing.cluster === cluster.id;
+    const row = el('li', { class: editing ? 'editing' : '' },
+      el('span', { class: 'swatch', style: { '--c': clusterColor(view, cluster) } }),
+      el('button', { class: 'sp-name linkish', type: 'button', title: 'Name this speaker', text: cluster.name, onclick: () => { reader.editing = editing ? null : { kind: 'name', cluster: cluster.id }; renderReader(id, null, true).then(() => { const input = document.getElementById('name-input'); if (input) input.focus(); }); } }),
+      el('span', { class: 'sp-meta', text: `${duration(spoken || cluster.seconds)}${cluster.labelSource === 'auto' ? `, recognised by voice (${percent(cluster.confidence)})` : cluster.labelSource === 'caption' ? ', name from Meet, confirmed by you' : cluster.labelSource === 'manual' ? ', named by you' : ''}` }),
+      first && master() && el('button', { class: 'linkish small', type: 'button', text: 'listen', onclick: () => seek(first.start, true) }),
+    );
+    // One-click answers: confirm or reject what nottee thinks.
+    if (cluster.labelSource === 'auto') {
+      row.append(el('span', { class: 'sp-ask' },
+        el('button', { class: 'btn small', type: 'button', text: 'Correct', onclick: () => act(`clusters/${cluster.id}/name`, { personId: cluster.personId, kind: 'auto' }, `Confirmed ${cluster.name}`) }),
+        el('button', { class: 'btn small', type: 'button', text: 'Not them', onclick: () => act(`clusters/${cluster.id}/reject`, { personId: cluster.personId }, 'Noted. That voice will not be taken for them again.') })));
+    } else if (!cluster.personId && cluster.suggestion) {
+      row.append(el('span', { class: 'sp-ask' },
+        el('span', { text: `Probably ${cluster.suggestion.name}? (${percent(cluster.suggestion.score)}) ` }),
+        el('button', { class: 'btn small', type: 'button', text: 'Yes', onclick: () => act(`clusters/${cluster.id}/name`, { personId: cluster.suggestion.personId, kind: 'suggestion' }, `Named ${cluster.suggestion.name}`) }),
+        el('button', { class: 'btn small', type: 'button', text: 'No', onclick: () => act(`clusters/${cluster.id}/reject`, { personId: cluster.suggestion.personId }, 'Noted.') })));
+    } else if (!cluster.personId && cluster.captionHint) {
+      row.append(el('span', { class: 'sp-ask' },
+        el('span', { text: `Meet showed “${cluster.captionHint}” here. ` }),
+        el('button', { class: 'btn small', type: 'button', text: 'Use that name', onclick: () => act(`clusters/${cluster.id}/name`, { name: cluster.captionHint, kind: 'caption' }, `Named ${cluster.captionHint}`) })));
+    }
+    if (editing) {
+      const input = el('input', { id: 'name-input', type: 'text', list: 'people-names', value: cluster.personId ? cluster.name : (cluster.captionHint || ''), placeholder: 'Name', autocomplete: 'off', spellcheck: 'false' });
+      input.addEventListener('focus', () => { reader.nameInputFocused = true; });
+      input.addEventListener('blur', () => { reader.nameInputFocused = false; });
+      const others = view.clusters.filter((c) => c.id !== cluster.id);
+      const merge = el('select', { class: 'btn', 'aria-label': 'Same person as' },
+        el('option', { value: '', text: 'Same person as…' }),
+        others.map((c) => el('option', { value: String(c.id), text: c.name })));
+      merge.addEventListener('change', () => { if (merge.value) act(`clusters/${cluster.id}/merge`, { into: Number(merge.value) }, 'Joined the two speakers.'); });
+      row.append(el('form', { class: 'inline-form', onsubmit: (event) => {
+        event.preventDefault();
+        const name = input.value.replace(/\s+/g, ' ').trim();
+        if (!name) return;
+        const known = view.people.find((p) => p.name.toLowerCase() === name.toLowerCase());
+        act(`clusters/${cluster.id}/name`, known ? { personId: known.id } : { name }, `Named ${name}. Their voice is remembered for the next meeting.`);
+      } },
+        input,
+        el('datalist', { id: 'people-names' }, view.people.map((p) => el('option', { value: p.name }))),
+        el('button', { class: 'btn primary', type: 'submit', text: 'Save name' }),
+        others.length > 0 && merge,
+        cluster.personId && el('button', { class: 'btn', type: 'button', text: 'Remove name', onclick: () => act(`clusters/${cluster.id}/unname`, {}, 'Name removed.') }),
+        el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { reader.editing = null; renderReader(id, null, true); } }),
+      ));
+    }
+    list.append(row);
+  }
+  const done = view.v2 && view.v2.labelledAt;
+  const open = view.clusters.filter((c) => !c.personId).length;
+  const foot = view.clusters.length > 0 && el('div', { class: 'sp-foot' },
+    done
+      ? el('span', { class: 'hint', text: `Labelled on ${new Date(view.v2.labelledAt).toLocaleDateString()}. ` })
+      : el('span', { class: 'hint', text: open ? `${ctx.plural(open, 'speaker')} without a name. ` : '' }),
+    done
+      ? el('button', { class: 'linkish small', type: 'button', text: 'Not finished after all', onclick: () => act('labelled', { done: false }) })
+      : el('button', { class: 'btn small', type: 'button', title: 'Tells nottee the names are final. The audio is then kept, compressed or deleted as chosen in Settings.', text: 'Finished labelling', onclick: () => act('labelled', { done: true }, 'Marked as labelled.') }),
+  );
+  return el('section', { class: 'speakerpanel', 'aria-label': 'Speakers' }, el('h2', { text: 'Speakers' }), list, foot);
+}
+
+/* ---------- People ---------- */
+
+export async function renderPeople() {
+  if (mode() !== 'recording') { window.location.hash = '#/'; return; }
+  let data;
+  let storage = null;
+  try {
+    [data, storage] = await Promise.all([ctx.api('/api/v2/people'), ctx.api('/api/v2/storage').catch(() => null)]);
+  } catch (err) {
+    ctx.main.replaceChildren(el('div', { class: 'page doc' }, el('h1', { text: 'People' }), el('p', { class: 'lede', text: err.message })));
+    return;
+  }
+  people.list = data.people;
+  const again = () => renderPeople();
+  const call = async (path, options, message) => {
+    try {
+      await ctx.api(path, options);
+      if (message) ctx.toast(message);
+      await again();
+    } catch (err) { ctx.toast(err.message); }
+  };
+  const rows = el('div', { class: 'people' });
+  for (const person of data.people) {
+    const open = people.open === person.id;
+    const name = el('input', { type: 'text', value: person.name, 'aria-label': 'Name', spellcheck: 'false' });
+    const threshold = el('input', { type: 'number', min: '0.3', max: '0.8', step: '0.01', value: person.threshold == null ? '' : String(person.threshold), placeholder: String(data.autoThreshold), 'aria-label': 'Match threshold for this person', title: 'How similar a voice must be to be labelled as this person automatically. Empty uses the general value.' });
+    const others = data.people.filter((p) => p.id !== person.id);
+    const merge = el('select', { class: 'btn', 'aria-label': 'Merge into' }, el('option', { value: '', text: 'Same person as…' }), others.map((p) => el('option', { value: p.id, text: p.name })));
+    merge.addEventListener('change', () => {
+      if (!merge.value) return;
+      const target = others.find((p) => p.id === merge.value);
+      if (window.confirm(`Merge “${person.name}” into “${target.name}”? All voice samples move to ${target.name}.`)) call('/api/v2/people/merge', { method: 'POST', body: { from: person.id, to: target.id } }, 'Merged.');
+      else merge.value = '';
+    });
+    const row = el('section', { class: 'person' },
+      el('form', { class: 'person-head', onsubmit: (event) => {
+        event.preventDefault();
+        const body = { name: name.value };
+        body.threshold = threshold.value === '' ? null : Number(threshold.value);
+        call(`/api/v2/people/${person.id}`, { method: 'PATCH', body }, 'Saved.');
+      } },
+        el('span', { class: 'swatch', style: { '--c': person.color } }),
+        name, threshold,
+        el('button', { class: 'btn', type: 'submit', text: 'Save' })),
+      el('p', { class: 'person-meta', text: `${ctx.plural(person.sampleCount, 'voice sample')}, confirmed ${person.confirmed || 0} times, rejected ${person.rejected || 0} times. Known since ${new Date(person.createdAt).toLocaleDateString()}.` }),
+      el('div', { class: 'formrow' },
+        el('button', { class: 'btn', type: 'button', text: open ? 'Hide samples' : 'Listen to samples', onclick: async () => {
+          people.open = open ? '' : person.id;
+          if (!open && !people.samples.has(person.id)) {
+            try { people.samples.set(person.id, (await ctx.api(`/api/v2/people/${person.id}/samples`)).samples); } catch (err) { ctx.toast(err.message); }
+          }
+          again();
+        } }),
+        others.length > 0 && merge,
+        el('button', { class: 'btn danger', type: 'button', text: 'Delete person and voice data', onclick: () => {
+          if (window.confirm(`Delete “${person.name}” and every voice sample of them? Their lines in past meetings go back to “Speaker 1, 2, …”. This cannot be undone.`)) {
+            people.samples.delete(person.id);
+            call(`/api/v2/people/${person.id}`, { method: 'DELETE' }, 'Deleted, including all voice data.');
+          }
+        } })),
+    );
+    if (open) {
+      const samples = people.samples.get(person.id) || [];
+      const player = new Audio();
+      const list = el('ul', { class: 'samples' });
+      for (const sample of samples) {
+        list.append(el('li', {},
+          sample.playable
+            ? el('button', { class: 'btn small', type: 'button', text: 'Play', onclick: () => {
+              player.src = `/api/v2/meetings/${sample.meeting}/audio/system`;
+              const stopAt = sample.end;
+              player.addEventListener('loadedmetadata', () => { player.currentTime = sample.start; player.play().catch(() => {}); }, { once: true });
+              player.ontimeupdate = () => { if (player.currentTime >= stopAt) player.pause(); };
+            } })
+            : el('span', { class: 'hint', text: 'audio gone' }),
+          el('a', { href: `#/m/${sample.meeting}`, text: sample.title || sample.meeting }),
+          el('span', { class: 'hint', text: ` ${stamp(sample.start)} to ${stamp(sample.end)}${sample.startedAt ? `, ${new Date(sample.startedAt).toLocaleDateString()}` : ''}` })));
+      }
+      row.append(samples.length ? list : el('p', { class: 'hint', text: 'No samples yet.' }));
+    }
+    rows.append(row);
+  }
+
+  const auto = el('input', { id: 'auto-threshold', type: 'number', min: '0.3', max: '0.8', step: '0.01', value: String(data.autoThreshold) });
+  const suggest = el('input', { id: 'suggest-threshold', type: 'number', min: '0.2', max: '0.8', step: '0.01', value: String(data.suggestThreshold) });
+  ctx.main.replaceChildren(el('div', { class: 'page doc' },
+    el('a', { class: 'back', href: '#/', text: 'All meetings' }),
+    el('h1', { text: 'People' }),
+    el('p', { class: 'lede', text: 'Everyone nottee recognises by voice. A voiceprint is made from the samples of the meetings where you named this person. It stays on this computer, is never uploaded, and deleting a person removes all of it.' }),
+    data.people.length ? rows : el('p', { text: 'Nobody yet. Open a recorded meeting, click a speaker and give them a name.' }),
+    el('h2', { text: 'How sure nottee has to be' }),
+    el('form', { onsubmit: (event) => {
+      event.preventDefault();
+      call('/api/v2/people/thresholds', { method: 'PUT', body: { auto: Number(auto.value), suggest: Number(suggest.value) } }, 'Saved.');
+    } },
+      el('div', { class: 'field' }, el('label', { for: 'auto-threshold', text: 'Label automatically at this similarity' }), auto, el('small', { text: 'From 0 to 1. It starts strict (0.62). It rises by itself when you reject an automatic label, and falls a little after a run of confirmed suggestions with no mistake.' })),
+      el('div', { class: 'field' }, el('label', { for: 'suggest-threshold', text: 'Ask “probably …?” at this similarity' }), suggest),
+      el('div', { class: 'formrow' }, el('button', { class: 'btn primary', type: 'submit', text: 'Save' }))),
+    storage && el('p', { class: 'hint', text: `Recordings use ${megabytes(storage.audioBytes)} on this computer.` }),
+  ));
+}
+
+/* ---------- Setup ---------- */
+
+function updateSetupMeters() {
+  const box = document.getElementById('setup-meters');
+  if (!box) return;
+  if (!levels || (!setup.meters && !setup.testing && levels.mode !== 'recording')) { box.replaceChildren(); return; }
+  box.replaceChildren(meterBar('You', levels.tracks && levels.tracks.mic), meterBar('Others', levels.tracks && levels.tracks.system),
+    (levels.warnings || []).map((w) => el('p', { class: 'rec-note warn', text: w.text })));
+}
+
+export function setupSection() {
+  const section = el('div', { class: 'v2-setup' }, el('h2', { text: 'Recording (v2)' }));
+  if (mode() !== 'recording' || !status) {
+    section.append(el('p', { text: 'With the switch at the top left set to Recording, nottee records your microphone and what the computer plays, transcribes both with Whisper on this computer, and recognises speakers by voice. Captions keeps working exactly as described above; you can switch back at any time and nothing is lost.' }));
+    return section;
+  }
+  const engine = status.engine;
+  const facts = el('ul', {});
+  if (!engine.installed) {
+    section.append(el('p', { class: 'seen', text: 'The recording engine is not installed yet.' }),
+      el('ol', {}, el('li', {}, 'Double-click ', el('code', { text: 'engine\\setup.cmd' }), ' in the nottee folder. It installs Python packages (about 1.5 GB) and asks before downloading the models (about 1.6 GB).'), el('li', { text: 'Come back here; the engine starts by itself.' })));
+    return section;
+  }
+  facts.append(el('li', { class: engine.state === 'ready' ? 'seen ok' : 'seen', text: engine.state === 'ready' ? 'The recording engine is running.' : engine.state === 'failed' ? `The engine is not running: ${engine.error}` : 'The recording engine is starting…' }));
+  if (engine.state === 'ready') {
+    facts.append(el('li', { class: engine.gpu ? 'seen ok' : 'seen', text: engine.gpu ? `Graphics card: ${engine.gpu.name}, driver ${engine.gpu.driver}.` : engine.standIn ? 'Test engine with stand-in models.' : 'No NVIDIA graphics card answered; Whisper will run on the processor, slowly.' }));
+    const models = engine.models || {};
+    const missing = Object.entries(models).filter(([, ok]) => !ok).map(([name]) => name);
+    if (!engine.standIn) facts.append(el('li', { class: missing.length ? 'seen' : 'seen ok', text: missing.length ? `Missing models: ${missing.join(', ')}. Run engine\\setup.cmd.` : 'Whisper and the speaker models are installed.' }));
+  }
+  section.append(facts);
+  if (engine.state !== 'ready') return section;
+
+  const pick = (kind, label, hint) => {
+    const options = (setup.devices && setup.devices[kind]) || [];
+    const current = status.settings[kind === 'mic' ? 'micDevice' : 'systemDevice'];
+    const select = el('select', { id: `dev-${kind}` },
+      el('option', { value: '', text: `Windows default${options.find((o) => o.default) ? ` (${options.find((o) => o.default).name})` : ''}`, selected: !current }),
+      options.map((o) => el('option', { value: o.name, text: `${o.name}, ${o.rate} Hz`, selected: o.name === current })),
+      current && current !== 'none' && !options.some((o) => o.name === current) && el('option', { value: current, text: `${current} (not connected)`, selected: true }),
+      el('option', { value: 'none', text: 'Do not record this', selected: current === 'none' }));
+    select.addEventListener('change', async () => {
+      try {
+        await ctx.api('/api/v2/settings', { method: 'PUT', body: { [kind === 'mic' ? 'micDevice' : 'systemDevice']: select.value } });
+        await refresh();
+        if (setup.meters) await setMeters(true);
+        ctx.toast('Saved.');
+      } catch (err) { ctx.toast(err.message); }
+    });
+    return el('div', { class: 'field' }, el('label', { for: `dev-${kind}`, text: label }), select, el('small', { text: hint }));
+  };
+  if (!setup.devices) {
+    ctx.api('/api/v2/devices').then((devices) => { setup.devices = devices; if (window.location.hash.startsWith('#/setup')) ctx.rerenderSetup(); }).catch((err) => ctx.toast(err.message));
+  }
+  section.append(
+    pick('mic', 'Your microphone', 'Recorded as your own track.'),
+    pick('system', 'What the computer plays', 'The output device whose sound is recorded: the other people in the call.'),
+    el('div', { class: 'formrow' },
+      el('button', { class: 'btn', type: 'button', text: setup.meters ? 'Hide live levels' : 'Show live levels', disabled: Boolean(status.recording) || setup.testing, onclick: async () => { await setMeters(!setup.meters); ctx.rerenderSetup(); } }),
+      el('button', { class: 'btn', type: 'button', text: setup.testing ? 'Recording 5 seconds…' : 'Test recording (5 seconds)', disabled: Boolean(status.recording) || setup.testing, onclick: testRecording }),
+      el('button', { class: 'btn', type: 'button', text: 'Look for devices again', onclick: async () => { setup.devices = null; ctx.rerenderSetup(); } })),
+    el('div', { id: 'setup-meters', class: 'setup-meters' }),
+  );
+  if (setup.test) {
+    const t = setup.test;
+    const row = (track, label) => {
+      const info = t.tracks[track];
+      if (info && info.off) return el('p', { class: 'hint', text: `${label}: switched off above, not recorded.` });
+      if (!info || !info.recorded) return el('p', { class: 'rec-note warn', text: `${label}: NOT recorded. ${info && info.error ? info.error : 'No device could be opened.'}` });
+      return el('p', { class: info.heard ? 'seen ok' : 'rec-note warn' },
+        `${label} (${info.device}): ${info.heard ? 'sound was recorded.' : 'recorded, but it was silent.'} `,
+        el('audio', { controls: true, preload: 'none', src: `/api/v2/test/audio/${track}?t=${t.at}` }));
+    };
+    section.append(el('div', { class: 'panel' }, el('h3', { text: 'Test recording' }), row('mic', 'Your microphone'), row('system', 'The computer\'s sound'),
+      el('p', { class: 'hint', text: 'Play both. If the computer\'s sound is silent, make sure something was playing during the test.' })));
+  }
+  setTimeout(updateSetupMeters, 0);
+  return section;
+}
+
+async function setMeters(on) {
+  try {
+    await ctx.api('/api/v2/monitor', { method: 'POST', body: { on } });
+    setup.meters = on;
+    if (!on) levels = null;
+  } catch (err) { ctx.toast(err.message); }
+}
+
+async function testRecording() {
+  setup.testing = true;
+  setup.test = null;
+  ctx.rerenderSetup();
+  try {
+    const result = await ctx.api('/api/v2/test', { method: 'POST', body: { seconds: 5 } });
+    setup.test = { ...result, at: Date.now() };
+  } catch (err) { ctx.toast(err.message); }
+  setup.testing = false;
+  setup.meters = false;
+  ctx.rerenderSetup();
+}
+
+/* ---------- Settings ---------- */
+
+export function settingsSection() {
+  if (mode() !== 'recording' || !status) return null;
+  const s = status.settings;
+  const language = el('select', { id: 'v2-language' }, LANGUAGES.map(([value, label]) => el('option', { value, text: label, selected: value === s.language })));
+  const task = el('select', { id: 'v2-task' },
+    el('option', { value: 'translate', text: 'Everything in English', selected: s.task === 'translate' }),
+    el('option', { value: 'transcribe', text: 'As spoken, in the original languages', selected: s.task === 'transcribe' }));
+  const keep = el('input', { id: 'v2-keep', type: 'checkbox', checked: Boolean(s.keepOriginal) });
+  const retention = el('select', { id: 'v2-retention' }, RETENTION.map(([value, label]) => el('option', { value, text: label, selected: value === s.retention })));
+  const retentionHint = el('small', { text: (RETENTION.find(([value]) => value === s.retention) || RETENTION[0])[2] });
+  retention.addEventListener('change', () => { retentionHint.textContent = RETENTION.find(([value]) => value === retention.value)[2]; });
+  const storage = el('p', { class: 'hint', text: '' });
+  ctx.api('/api/v2/storage').then((info) => { storage.textContent = `Recordings use ${megabytes(info.audioBytes)} on this computer right now.`; }).catch(() => {});
+  return el('div', {},
+    el('h2', { text: 'Recording (v2)' }),
+    el('form', { onsubmit: async (event) => {
+      event.preventDefault();
+      try {
+        await ctx.api('/api/v2/settings', { method: 'PUT', body: { language: language.value, task: task.value, keepOriginal: keep.checked, retention: retention.value } });
+        await refresh();
+        ctx.toast('Saved recording settings');
+        ctx.rerenderSettings();
+      } catch (err) { ctx.toast(err.message); }
+    } },
+      el('div', { class: 'field' }, el('label', { for: 'v2-language', text: 'Language spoken in your meetings' }), language, el('small', { text: 'With automatic detection the language is worked out again for every sentence, which is what meetings in mixed English and Malayalam need.' })),
+      el('div', { class: 'field' }, el('label', { for: 'v2-task', text: 'Write the transcript' }), task, el('small', { text: 'In English: Whisper translates while it listens, so the whole transcript is English whatever was spoken.' })),
+      el('label', { class: 'check' }, keep, 'Also keep the text as spoken (takes twice as long; Whisper medium is weak at written Malayalam)'),
+      el('div', { class: 'field' }, el('label', { for: 'v2-retention', text: 'Audio of labelled meetings' }), retention, retentionHint, el('small', { text: 'Until you mark a meeting as labelled, its audio is kept lossless and nothing is removed.' })),
+      storage,
+      el('div', { class: 'formrow' }, el('button', { class: 'btn primary', type: 'submit', text: 'Save recording settings' }))),
+  );
+}

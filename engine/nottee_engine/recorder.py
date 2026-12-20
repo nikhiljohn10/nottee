@@ -46,8 +46,9 @@ class Track:
         self.level = 0.0             # loudest sample of the last moment, 0..1
         self.heard_at: float | None = None
         self.last_chunk_at: float | None = None
+        self.last_chunk_real = time.perf_counter()
         self.gaps = 0
-        self.state = "absent"        # ok | silent | lost | absent
+        self.state = "absent"        # ok | silent | lost | absent | off
         self.open_error = ""
         self.last_reopen = 0.0
 
@@ -61,6 +62,7 @@ class Track:
         self.resampler = MonoResampler(source.rate, source.channels)
         self.pos = max(0, int((now - t0) * source.rate))
         self.last_chunk_at = now
+        self.last_chunk_real = time.perf_counter()
         want = int((now - t0) * TARGET_RATE)
         if want > self.written:
             self._write(np.zeros(want - self.written, dtype=np.int16))
@@ -121,6 +123,7 @@ class Track:
             self._feed(block)
             self.pos += len(block)
             self.last_chunk_at = arrived
+            self.last_chunk_real = time.perf_counter()
         # Nothing arrived for a while: keep the file in step with the clock.
         # The wait is generous, so a short stall of this program is never
         # mistaken for silence (that would shift the track).
@@ -208,6 +211,8 @@ class Recorder:
                     self.part = len(meta["parts"]) + 1
                     began = _parse_time(meta["startedAt"])
                     self.offset_s = max(0.0, time.time() - began) if began else 0.0
+                    # Never on top of what is already recorded.
+                    self.offset_s = max(self.offset_s, float(meta.get("recordedS") or 0.0))
                     self.started_wall = meta["startedAt"]
                 else:
                     self.started_wall = started_at or _now_iso()
@@ -234,6 +239,9 @@ class Recorder:
             return self.status()
 
     def _open_source(self, track: Track, first: bool = False) -> None:
+        if self.wanted[track.name] == "none":
+            track.state = "off"      # the owner chose not to record this source
+            return
         backend = self._backend()
         now = backend.clock()
         track.last_reopen = now
@@ -276,7 +284,12 @@ class Recorder:
                 log(f"{track.name}: {type(error).__name__}: {error}")
                 source.error = source.error or str(error)
             lost = not source.alive()
-            if track.name == "mic" and track.last_chunk_at is not None and now - track.last_chunk_at > MIC_LOST_AFTER_S * self._speed():
+            # A microphone always delivers. (The second condition only matters
+            # for the fast fake devices of the tests, where three seconds on
+            # the recording clock are a blink of real time.)
+            if (track.name == "mic" and track.last_chunk_at is not None
+                    and now - track.last_chunk_at > MIC_LOST_AFTER_S
+                    and time.perf_counter() - track.last_chunk_real > min(MIC_LOST_AFTER_S, 0.6)):
                 lost = True
             if lost:
                 source.stop()
@@ -284,6 +297,8 @@ class Recorder:
                 track.state = "lost"
                 track.level = 0.0
                 log(f"{track.name} source lost: {track.device}")
+        if track.state == "off":
+            return
         if track.source is None:
             # Keep the file in step with the clock while the source is away,
             # and look for it (or the new default device) every few seconds.
@@ -339,7 +354,7 @@ class Recorder:
             for track in self.tracks.values():
                 recorded = track.resampler is not None
                 result["tracks"][track.name] = {
-                    "recorded": recorded, "device": track.device, "gaps": track.gaps,
+                    "recorded": recorded, "device": track.device, "gaps": track.gaps, "off": track.state == "off",
                     "heard": track.heard_at is not None, "error": track.open_error,
                 }
                 if not recorded and track.path is not None:
@@ -413,7 +428,7 @@ def merge_parts(folder: Path, last_part: int, last_offset_s: float, last_frames:
             continue
         final = folder / f"{name}.flac"
         if len(parts) == 1 and files[0][1].is_file():
-            data, _ = sf.read(str(files[0][1]), dtype="int16")
+            data = _read_part(files[0][1])
             if len(data) < last_frames:
                 data = np.concatenate([data, np.zeros(last_frames - len(data), dtype=np.int16)])
             sf.write(str(final), data, TARGET_RATE, format="FLAC", subtype="PCM_16")
@@ -422,13 +437,13 @@ def merge_parts(folder: Path, last_part: int, last_offset_s: float, last_frames:
             pieces = []
             length = 0
             if final.is_file():
-                earlier, _ = sf.read(str(final), dtype="int16")
+                earlier = _read_part(final)
                 pieces.append(earlier)
                 length = len(earlier)
             for part, path in files:
                 if not path.is_file():
                     continue
-                data, _ = sf.read(str(path), dtype="int16")
+                data = _read_part(path)
                 start = int(part["offsetS"] * TARGET_RATE)
                 if start > length:
                     pieces.append(np.zeros(start - length, dtype=np.int16))
@@ -447,7 +462,22 @@ def merge_parts(folder: Path, last_part: int, last_offset_s: float, last_frames:
         total_frames = max(total_frames, len(data))
         present.append(name)
     write_json_atomic(folder / "peaks.json", {"perSecond": PEAKS_PER_SECOND, "max": 255, **peaks_out})
+    meta["recordedS"] = round(total_frames / TARGET_RATE, 3)
+    if meta.get("parts"):
+        write_json_atomic(folder / "recording.json", meta)
     return {"present": present, "durationMs": int(total_frames * 1000 / TARGET_RATE), "sampleRate": TARGET_RATE}
+
+
+def _read_part(path: Path) -> np.ndarray:
+    """A recording that was stopped at once holds no audio yet, and such a
+    file cannot be opened. That is an empty part, not an error."""
+    import soundfile as sf
+    try:
+        data, _ = sf.read(str(path), dtype="int16")
+        return data
+    except Exception as error:
+        log(f"{path.name} could not be read ({error}); treated as empty")
+        return np.zeros(0, dtype=np.int16)
 
 
 def _now_iso() -> str:

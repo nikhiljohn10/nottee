@@ -236,6 +236,11 @@ v2test('naming a speaker creates a person; Meet caption names are offered as hin
   assert.ok(after.lines.some((l) => l.speaker === 'Alice Example'));
   assert.match(fs.readFileSync(path.join(tmp, 'data', 'transcripts', stored(first.id).mdFile), 'utf8'), /\*\*Alice Example\*\*/);
   assert.ok(fs.existsSync(path.join(tmp, 'data', 'people', `${alice.id}.npz`)));
+  // The stored record carries the label on every line, as the plan describes.
+  const raw = stored(first.id);
+  const labelled = raw.segments.filter((s) => s.cluster === cluster.id);
+  assert.ok(labelled.length > 0 && labelled.every((s) => s.personId === alice.id && s.labelSource === 'manual' && s.confidence === 1));
+  assert.ok(raw.segments.filter((s) => s.track === 'mic').every((s) => s.labelSource === 'self'));
   const samples = (await call('GET', `/api/v2/people/${alice.id}/samples`)).json.samples;
   assert.ok(samples.length >= 1 && samples[0].meeting === first.id && samples[0].playable);
 });
@@ -301,6 +306,21 @@ v2test('rename, move one line, merge people, and delete a person with all voice 
     assert.ok(v.clusters.every((c) => c.personId === null));
     assert.doesNotMatch(JSON.stringify(stored(id)), new RegExp(alice.id));
   }
+});
+
+v2test('the MCP server follows the switch', async () => {
+  const { spawnSync: run } = require('node:child_process');
+  const ask = () => {
+    const input = `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_transcript', arguments: { id: first.id } } })}\n`;
+    const out = run(process.execPath, [path.join(ROOT, 'mcp', 'server.js')], { input, encoding: 'utf8', env: process.env });
+    return JSON.parse(out.stdout.trim().split('\n').pop()).result.content[0].text;
+  };
+  assert.match(ask(), /english line 1/);
+  assert.match(ask(), /Recorded and transcribed on this computer/);
+  const config = JSON.parse(fs.readFileSync(process.env.NOTTEE_CONFIG, 'utf8'));
+  fs.writeFileSync(process.env.NOTTEE_CONFIG, JSON.stringify({ ...config, mode: 'captions' }));
+  assert.match(ask(), /caption 0/);
+  fs.writeFileSync(process.env.NOTTEE_CONFIG, JSON.stringify(config));
 });
 
 v2test('retention: audio stays lossless until labelled, then follows the setting', async () => {

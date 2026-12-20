@@ -35,6 +35,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   const settleTimers = new Map();
   let pollTimer = null;
   let closed = false;
+  let testing = false;
 
   const mode = () => (getConfig().mode === 'recording' ? 'recording' : 'captions');
   const engineConfig = () => ({ ...configFile.defaults().engine, ...(getConfig().engine || {}) });
@@ -45,6 +46,26 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     return path.join(store.dataDir, 'audio', id);
   };
   const fail = (status, message) => Object.assign(new Error(message), { status });
+  const confirmed = (cluster) => Boolean(cluster.personId && cluster.labelSource && cluster.labelSource !== 'auto');
+
+  // The label of a speaker group is the source of truth. After every change
+  // it is copied onto each line (personId, confidence, labelSource), which is
+  // the shape the plan gives for `segments` and what the raw export shows.
+  function denormalize(m) {
+    if (!Array.isArray(m.segments)) return;
+    for (const seg of m.segments) {
+      if (seg.track === 'mic') { seg.personId = null; seg.labelSource = 'self'; seg.confidence = 1; continue; }
+      const c = seg.cluster == null ? null : (m.clusters || {})[String(seg.cluster)];
+      seg.personId = (c && c.personId) || null;
+      seg.confidence = c && c.personId ? (c.confidence == null ? 1 : c.confidence) : 0;
+      seg.labelSource = c && c.personId ? c.labelSource : null;
+    }
+  }
+  const mutate = (id, change) => store.mutate(id, (m) => {
+    const result = change(m);
+    if (result !== false) denormalize(m);
+    return result;
+  });
 
   /* ---------- engine process ---------- */
 
@@ -157,13 +178,13 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     for (const [meetingId, job] of jobs) {
       if (job.state === 'running' || job.state === 'queued') {
         jobs.delete(meetingId);
-        store.mutate(meetingId, (m) => { m.v2 = { ...(m.v2 || {}), state: 'recorded', error: 'The engine stopped during the transcription. It will be tried again.' }; });
+        mutate(meetingId, (m) => { m.v2 = { ...(m.v2 || {}), state: 'recorded', error: 'The engine stopped during the transcription. It will be tried again.' }; });
       }
     }
     if (id) {
       recording.id = '';
       recording.status = null;
-      store.mutate(id, (m) => {
+      mutate(id, (m) => {
         m.v2 = { ...(m.v2 || {}), error: 'The recording engine stopped during this meeting. Part of the audio may be missing.' };
         m.audio = { ...(m.audio || {}), warnings: [...new Set([...((m.audio && m.audio.warnings) || []), 'engine-lost'])] };
       });
@@ -197,10 +218,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   async function beginRecording(id) {
     if (recording.id === id) return;
-    while (recording.starting) await new Promise((resolve) => setTimeout(resolve, 50));
+    while (recording.starting || testing) await new Promise((resolve) => setTimeout(resolve, 50));
     if (recording.id === id) return;
     if (recording.id) {
-      store.mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: (m.v2 && m.v2.state) || 'not-recorded', error: 'Not recorded: another meeting was being recorded at the same time.' }; });
+      mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: (m.v2 && m.v2.state) || 'not-recorded', error: 'Not recorded: another meeting was being recorded at the same time.' }; });
       return;
     }
     recording.starting = true;
@@ -218,13 +239,13 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       recording.manual = meeting.platform === 'manual';
       recording.lastSound = Date.now();
       recording.warnings = new Set((meeting.audio && meeting.audio.warnings) || []);
-      store.mutate(id, (m) => {
+      mutate(id, (m) => {
         m.audio = { ...(m.audio || {}), startedAt, sampleRate: 16000 };
         m.v2 = { state: 'recording' };
       });
       schedulePoll();
     } catch (err) {
-      store.mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: (m.v2 && m.v2.state) || 'not-recorded', error: `Not recorded: ${err.message}` }; });
+      mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: (m.v2 && m.v2.state) || 'not-recorded', error: `Not recorded: ${err.message}` }; });
       console.error(`[nottee] Could not start recording ${id}: ${err.message}`);
     } finally {
       recording.starting = false;
@@ -244,10 +265,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       error = `The recording could not be closed properly: ${err.message}`;
     }
     recording.status = null;
-    store.mutate(id, (m) => {
+    mutate(id, (m) => {
       const tracks = (result && result.tracks) || {};
       const present = new Set((result && result.present) || []);
-      const missing = ['mic', 'system'].filter((t) => !present.has(t));
+      const missing = ['mic', 'system'].filter((t) => !present.has(t) && !(tracks[t] && tracks[t].off));
       m.audio = {
         ...(m.audio || {}),
         mic: present.has('mic') ? 'mic.flac' : null,
@@ -292,7 +313,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     }
     try {
       if (recording.id || monitor.on) {
-        if (monitor.on && !recording.id && Date.now() > monitor.until) {
+        if (monitor.on && !recording.id && !testing && Date.now() > monitor.until) {
           monitor.on = false;
           await call('POST', '/monitor', { on: false });
         }
@@ -310,7 +331,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
             // The engine stopped the recording itself (disk full).
             const id = recording.id;
             recording.id = '';
-            store.mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), error: status.stopReason || 'The recording stopped.' }; });
+            mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), error: status.stopReason || 'The recording stopped.' }; });
             store.update(id, { status: 'ended' });
           }
         }
@@ -324,7 +345,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         if (info.state === 'done') finishTranscription(id);
         else if (info.state === 'error') {
           jobs.delete(id);
-          store.mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: info.error || 'The transcription failed.' }; });
+          mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: info.error || 'The transcription failed.' }; });
         }
       }
     } catch (err) {
@@ -352,7 +373,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     };
     const info = await call('POST', '/jobs', spec);
     jobs.set(id, { jobId: info.id, state: info.state, progress: info.progress, step: info.step });
-    store.mutate(id, (m) => {
+    mutate(id, (m) => {
       m.whisperOptions = { language: spec.language, task: spec.task };
       m.v2 = { ...(m.v2 || {}), state: 'transcribing', error: '' };
     });
@@ -366,15 +387,15 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     try {
       result = JSON.parse(fs.readFileSync(path.join(audioDir(id), 'result.json'), 'utf8'));
     } catch (err) {
-      store.mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: `The transcription result could not be read: ${err.message}` }; });
+      mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: `The transcription result could not be read: ${err.message}` }; });
       return;
     }
     if (!result.ok) {
-      store.mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: result.error || 'The transcription failed.' }; });
+      mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: result.error || 'The transcription failed.' }; });
       return;
     }
     const rev = v2view.loadPeople(store.dataDir).rev;
-    store.mutate(id, (m) => {
+    mutate(id, (m) => {
       m.segments = result.segments.map((s) => ({
         id: s.id, track: s.track, start: s.start, end: s.end, text: s.text, words: s.words || [],
         cluster: s.cluster == null ? null : s.cluster, personId: null,
@@ -421,14 +442,14 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const rev = v2view.loadPeople(store.dataDir).rev;
     if (meeting.matchedRev === rev) return;
     const open = Object.values(meeting.clusters || {}).some((c) => !c.personId || c.labelSource === 'auto');
-    if (!open) { store.mutate(id, (m) => { m.matchedRev = rev; }); return; }
+    if (!open) { mutate(id, (m) => { m.matchedRev = rev; }); return; }
     const rejected = {};
     for (const [key, c] of Object.entries(meeting.clusters || {})) rejected[key] = c.rejected || [];
     let answer;
     try {
       answer = await call('POST', '/match', { dir: audioDir(id), rejected });
     } catch { return; }
-    store.mutate(id, (m) => {
+    mutate(id, (m) => {
       for (const [key, c] of Object.entries(m.clusters || {})) applyMatch(c, answer.matches[key]);
       m.matchedRev = answer.rev;
     });
@@ -443,7 +464,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         queueTranscription(summary.id).catch((err) => console.error(`[nottee] ${summary.id}: ${err.message}`));
       } else if (summary.v2.state === 'recording') {
         // The hub was closed during this recording.
-        store.mutate(summary.id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'recorded', error: 'nottee was closed during this recording. The audio up to then was kept.' }; });
+        mutate(summary.id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'recorded', error: 'nottee was closed during this recording. The audio up to then was kept.' }; });
         recoverRecording(summary.id);
       }
     }
@@ -462,7 +483,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       }
       if (names.includes(`${track}.flac`) || part) present.push(track);
     }
-    store.mutate(id, (m) => {
+    mutate(id, (m) => {
       m.audio = { ...(m.audio || {}), mic: present.includes('mic') ? 'mic.flac' : null, system: present.includes('system') ? 'system.flac' : null, format: 'flac', sampleRate: 16000 };
       if (!present.length) m.v2 = { state: 'not-recorded', error: 'nottee was closed during this recording and no audio was found.' };
     });
@@ -487,13 +508,13 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const score = kind === 'suggestion' ? (cluster.suggestion && cluster.suggestion.score) : kind === 'auto' ? cluster.confidence : undefined;
     const answer = await call('POST', '/label', {
       dir: audioDir(id), meetingId: id, cluster: Number(key), personId, name,
-      previousPersonId: cluster.labelSource && cluster.labelSource !== 'auto' ? cluster.personId : undefined,
+      previousPersonId: confirmed(cluster) ? cluster.personId : undefined,
       score, kind,
     });
-    store.mutate(id, (m) => {
+    mutate(id, (m) => {
       const c = m.clusters[String(key)];
       c.personId = answer.person.id;
-      c.labelSource = 'manual';
+      c.labelSource = kind === 'caption' ? 'caption' : 'manual';
       c.confidence = 1;
       c.suggestion = null;
       c.rejected = (c.rejected || []).filter((p) => p !== answer.person.id);
@@ -510,10 +531,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (!meeting) throw fail(404, 'Meeting not found');
     const cluster = clusterOf(meeting, key);
     const wasAuto = cluster.personId === personId && cluster.labelSource === 'auto';
-    const wasManual = cluster.personId === personId && cluster.labelSource === 'manual';
+    const wasManual = cluster.personId === personId && confirmed(cluster);
     const score = wasAuto ? cluster.confidence : cluster.suggestion && cluster.suggestion.personId === personId ? cluster.suggestion.score : undefined;
     await call('POST', '/reject', { dir: audioDir(id), meetingId: id, cluster: Number(key), personId, score, kind: wasAuto ? 'auto' : 'suggestion', wasLabelled: wasManual });
-    store.mutate(id, (m) => {
+    mutate(id, (m) => {
       const c = m.clusters[String(key)];
       c.rejected = [...new Set([...(c.rejected || []), personId])];
       if (c.personId === personId) { c.personId = null; c.labelSource = null; c.confidence = 0; }
@@ -528,8 +549,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const meeting = store.get(id);
     if (!meeting) throw fail(404, 'Meeting not found');
     const cluster = clusterOf(meeting, key);
-    if (cluster.personId && cluster.labelSource !== 'auto') await call('POST', '/unlabel', { meetingId: id, cluster: Number(key), personId: cluster.personId });
-    store.mutate(id, (m) => {
+    if (confirmed(cluster)) await call('POST', '/unlabel', { meetingId: id, cluster: Number(key), personId: cluster.personId });
+    mutate(id, (m) => {
       const c = m.clusters[String(key)];
       c.personId = null; c.labelSource = null; c.confidence = 0;
       m.matchedRev = -1;
@@ -545,10 +566,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const source = clusterOf(meeting, from);
     clusterOf(meeting, into);
     if (String(from) === String(into)) throw fail(400, 'Choose two different speakers.');
-    if (source.personId && source.labelSource !== 'auto') await call('POST', '/unlabel', { meetingId: id, cluster: Number(from), personId: source.personId });
+    if (confirmed(source)) await call('POST', '/unlabel', { meetingId: id, cluster: Number(from), personId: source.personId });
     await call('POST', '/clusters/merge', { dir: audioDir(id), from: Number(from), to: Number(into) });
     const target = store.get(id).clusters[String(into)];
-    store.mutate(id, (m) => {
+    mutate(id, (m) => {
       for (const seg of m.segments) if (seg.cluster === Number(from)) seg.cluster = Number(into);
       for (const turn of m.turns || []) if (turn.cluster === Number(from)) turn.cluster = Number(into);
       const a = m.clusters[String(from)];
@@ -559,7 +580,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       m.matchedRev = -1;
     });
     // The merged group has more samples now: refresh them on the person.
-    if (target.personId && target.labelSource === 'manual') {
+    if (confirmed(target)) {
       await call('POST', '/label', { dir: audioDir(id), meetingId: id, cluster: Number(into), personId: target.personId, kind: 'manual' });
     }
     await rematch(id);
@@ -572,7 +593,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const exists = (meeting.segments || []).some((s) => s.id === segmentId && s.track === 'system');
     if (!exists) throw fail(404, 'No such line on the computer-sound track');
     let created = null;
-    store.mutate(id, (m) => {
+    mutate(id, (m) => {
       const seg = m.segments.find((s) => s.id === segmentId);
       if (target === 'new') {
         const next = Math.max(-1, ...Object.keys(m.clusters || {}).map(Number)) + 1;
@@ -583,8 +604,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         if (!m.clusters[String(target)]) throw fail(404, 'No such speaker in this meeting');
         seg.cluster = Number(target);
       }
-      seg.personId = null;
-      seg.labelSource = 'manual';
+      seg.moved = true; // put here by hand, not by the speaker splitting
     });
     return created;
   }
@@ -621,8 +641,9 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       if (!meeting || !meeting.clusters) continue;
       const used = Object.values(meeting.clusters).some((c) => c.personId === personId || (c.suggestion && c.suggestion.personId === personId) || (c.rejected || []).includes(personId))
         || (meeting.segments || []).some((s) => s.personId === personId);
+      // (lines are refreshed from their groups after the change)
       if (!used) continue;
-      store.mutate(summary.id, (m) => {
+      mutate(summary.id, (m) => {
         for (const c of Object.values(m.clusters)) {
           if (c.personId === personId) {
             c.personId = replacement;
@@ -631,7 +652,6 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
           if (c.suggestion && c.suggestion.personId === personId) c.suggestion = replacement ? { ...c.suggestion, personId: replacement } : null;
           c.rejected = (c.rejected || []).filter((p) => p !== personId);
         }
-        for (const s of m.segments || []) if (s.personId === personId) s.personId = replacement;
         m.matchedRev = -1;
         if (!replacement && m.v2) delete m.v2.labelledAt;
       });
@@ -654,7 +674,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         if (engine.state !== 'ready') continue;
         try {
           const answer = await call('POST', '/compress', { dir: audioDir(summary.id) });
-          store.mutate(summary.id, (m) => { m.audio = { ...m.audio, mic: answer.files.mic, system: answer.files.system, format: 'opus', compressedAt: new Date().toISOString() }; });
+          mutate(summary.id, (m) => { m.audio = { ...m.audio, mic: answer.files.mic, system: answer.files.system, format: 'opus', compressedAt: new Date().toISOString() }; });
         } catch (err) {
           console.error(`[nottee] Could not compress the audio of ${summary.id}: ${err.message}`);
         }
@@ -665,7 +685,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         for (const name of safeList(dir)) {
           if (/^(mic|system)\.(flac|opus)$/.test(name) || name === 'peaks.json') fs.rmSync(path.join(dir, name), { force: true });
         }
-        store.mutate(summary.id, (m) => { m.audio = { ...m.audio, mic: null, system: null, deletedAt: new Date().toISOString(), deletedBy: `retention ${policy}` }; });
+        mutate(summary.id, (m) => { m.audio = { ...m.audio, mic: null, system: null, deletedAt: new Date().toISOString(), deletedBy: `retention ${policy}` }; });
       }
     }
   }
@@ -759,8 +779,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   /* ---------- HTTP ---------- */
 
-  function serveAudio(req, res, id, track) {
-    const dir = audioDir(id);
+  function serveAudio(req, res, dir, track) {
     const file = ['flac', 'opus'].map((ext) => path.join(dir, `${track}.${ext}`)).find((f) => fs.existsSync(f));
     if (!file) return send(res, 404, { error: 'This meeting has no audio for that track.' });
     const size = fs.statSync(file).size;
@@ -837,13 +856,41 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (parts[0] === 'monitor' && method === 'POST') {
       const on = Boolean((await body()).on);
       await ready();
-      if (recording.id) return send(res, 200, { ok: true, status: recording.status });
+      if (recording.id || testing) return send(res, 200, { ok: true, status: recording.status });
       const cfg = engineConfig();
       monitor.on = on;
       monitor.until = Date.now() + 5 * 60000; // never left open by a forgotten tab
       recording.status = await call('POST', '/monitor', { on, mic: cfg.micDevice, system: cfg.systemDevice });
       if (on) schedulePoll();
       return send(res, 200, { ok: true, status: recording.status });
+    }
+
+    // Setup page: a short recording from both sources to listen to. It is not
+    // a meeting; it lives in audio/_test and is replaced by the next test.
+    if (parts[0] === 'test' && parts.length === 1 && method === 'POST') {
+      await ready();
+      if (recording.id || testing) throw fail(409, 'A recording is running. Try the test after it.');
+      const seconds = Math.min(15, Math.max(2, Number((await body()).seconds) || 5));
+      const dir = path.join(store.dataDir, 'audio', '_test');
+      const cfg = engineConfig();
+      testing = true;
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+        recording.status = await call('POST', '/record/start', { meetingId: '_test', dir, mic: cfg.micDevice, system: cfg.systemDevice });
+        monitor.on = true;
+        monitor.until = Date.now() + 60000;
+        schedulePoll();
+        await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+        const result = await call('POST', '/record/stop', {});
+        return send(res, 200, { ok: true, durationMs: result.durationMs, tracks: result.tracks });
+      } finally {
+        testing = false;
+        monitor.on = false;
+        recording.status = null;
+      }
+    }
+    if (parts[0] === 'test' && parts[1] === 'audio' && method === 'GET' && (parts[2] === 'mic' || parts[2] === 'system')) {
+      return serveAudio(req, res, path.join(store.dataDir, 'audio', '_test'), parts[2]);
     }
 
     if (parts[0] === 'record' && parts[1] === 'start' && method === 'POST') {
@@ -854,7 +901,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       const pad = (n) => String(n).padStart(2, '0');
       const id = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}-manual-${crypto.randomBytes(2).toString('hex')}`;
       store.ingest({ id, title, startedAt: now.toISOString(), status: 'live', entries: [] });
-      store.mutate(id, (m) => { m.platform = 'manual'; m.titleEdited = true; });
+      mutate(id, (m) => { m.platform = 'manual'; m.titleEdited = true; });
       await startRecording(id);
       const meeting = store.get(id);
       if (recording.id !== id) {
@@ -921,7 +968,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         await rematch(id).catch(() => {});
         return send(res, 200, meetingView(store.get(id)));
       }
-      if (parts[2] === 'audio' && method === 'GET' && (parts[3] === 'mic' || parts[3] === 'system')) return serveAudio(req, res, id, parts[3]);
+      if (parts[2] === 'audio' && method === 'GET' && (parts[3] === 'mic' || parts[3] === 'system')) return serveAudio(req, res, audioDir(id), parts[3]);
       if (parts[2] === 'peaks' && method === 'GET') {
         try {
           return send(res, 200, JSON.parse(fs.readFileSync(path.join(audioDir(id), 'peaks.json'), 'utf8')));
@@ -936,7 +983,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       }
       if (parts[2] === 'labelled' && method === 'POST') {
         const done = (await body()).done !== false;
-        store.mutate(id, (m) => {
+        mutate(id, (m) => {
           m.v2 = { ...(m.v2 || {}) };
           if (done) m.v2.labelledAt = m.v2.labelledAt || new Date().toISOString();
           else delete m.v2.labelledAt;

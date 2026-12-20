@@ -453,6 +453,16 @@ if (require.main === module) {
     console.error(err);
     process.exit(1);
   });
+  // Ctrl+C: close a running recording properly before leaving.
+  let leaving = false;
+  const leave = () => {
+    if (leaving) return;
+    leaving = true;
+    Promise.resolve(hub.close()).catch(() => {}).finally(() => process.exit(0));
+    setTimeout(() => process.exit(0), 8000).unref();
+  };
+  process.on('SIGINT', leave);
+  process.on('SIGTERM', leave);
   hub.server.listen(port, '127.0.0.1', () => {
     console.log(`nottee ${VERSION} is running.`);
     console.log(`  Web GUI:      ${address}`);
