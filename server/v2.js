@@ -16,6 +16,7 @@ const { spawn } = require('node:child_process');
 
 const configFile = require('./config');
 const v2view = require('./v2view');
+const format = require('./format');
 const { Store } = require('./store');
 
 const RETENTION = new Set(['compress', 'lossless', '30d', '7d']);
@@ -141,6 +142,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
           resolve();
           broadcast({ type: 'v2:status' });
           resumePending();
+          applyRetention().catch(() => {});
         } catch {
           if (Date.now() > deadline) {
             engine.state = 'failed';
@@ -772,6 +774,9 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       clusters,
       original: meeting.original || [],
       captionCount: (meeting.entries || []).length,
+      // Until the Whisper transcript exists, Meet's captions are the live view.
+      captions: v2view.hasTranscript(meeting) ? [] : (meeting.entries || []).filter((e) => String(e.text || '').trim()).slice(-400)
+        .map((e) => ({ seq: e.seq, at: e.at, speaker: format.speakerName(meeting, e.speaker, config.myName || ''), text: e.text })),
       people: [...library.people.values()].map((p) => ({ id: p.id, name: p.name, color: p.color })),
       drive: meeting.drive || null,
     };
@@ -988,7 +993,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
           if (done) m.v2.labelledAt = m.v2.labelledAt || new Date().toISOString();
           else delete m.v2.labelledAt;
         });
-        if (done) applyRetention(id).catch(() => {});
+        if (done) {
+          applyRetention(id).catch(() => {});
+          onTranscribed(id); // the names are final: refresh the copy in Drive
+        }
         return send(res, 200, { ok: true });
       }
       if (parts[2] === 'clusters' && parts[3] !== undefined && method === 'POST') {
@@ -1032,10 +1040,17 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (closed) return;
     if (event.type === 'deleted') {
       // The audio follows the meeting into the trash folder, in either mode.
-      const dir = path.join(store.dataDir, 'audio', event.id);
-      if (Store.validId(event.id) && fs.existsSync(dir)) {
+      // A meeting deleted while it is being recorded is closed first.
+      const moveAudio = () => {
+        const dir = path.join(store.dataDir, 'audio', event.id);
+        if (!Store.validId(event.id) || !fs.existsSync(dir)) return;
         try { fs.renameSync(dir, path.join(store.trashDir, `${event.id}.${Date.now()}.audio`)); } catch (err) { console.error(`[nottee] Could not move the audio of ${event.id} to the trash: ${err.message}`); }
-      }
+      };
+      clearTimeout(settleTimers.get(event.id));
+      settleTimers.delete(event.id);
+      jobs.delete(event.id);
+      if (recording.id === event.id) stopRecording(event.id, { transcribe: false }).catch(() => {}).then(moveAudio);
+      else moveAudio();
       return;
     }
     if (mode() !== 'recording') return;

@@ -74,6 +74,14 @@ async function runMeeting(id, { captions = true, seconds = 60 } = {}) {
     const s = (await call('GET', '/api/v2/status')).json;
     return s.recording && s.recording.meetingId === id && s.recording.status && s.recording.status.elapsedS >= seconds;
   }, `the recording of ${id} to reach ${seconds} s`);
+  if (captions) {
+    // While the meeting runs, Meet's captions are the live view.
+    await call('PUT', `/api/ingest/${id}`, { startedAt, status: 'live', entries: [{ seq: 900, speaker: 'You', text: 'live caption', at: new Date().toISOString() }] });
+    const live = await view(id);
+    assert.equal(live.v2.state, 'recording');
+    assert.deepEqual(live.captions.map((c) => c.text), ['live caption']);
+    assert.equal(live.lines.length, 0);
+  }
   const audioStart = Date.parse(stored(id).audio.startedAt);
   const names = { 'remote-a': 'Alice Example', 'remote-b': 'Bob Example', owner: 'You' };
   const entries = !captions ? [] : fixture.lines.map((line, i) => ({
@@ -152,7 +160,8 @@ v2test('a meeting is recorded on two tracks and transcribed when it ends', async
   assert.ok(meeting.audio.durationMs >= 59000, `duration ${meeting.audio.durationMs}`);
   assert.deepEqual(meeting.audio.warnings, []);
   for (const track of ['mic', 'system']) assert.ok(fs.statSync(path.join(tmp, 'data', 'audio', id, `${track}.flac`)).size > 20000);
-  assert.equal(meeting.entries.length, fixture.lines.length, 'captions are still stored');
+  assert.equal(meeting.entries.length, fixture.lines.length + 1, 'captions are still stored');
+  assert.deepEqual(first.captions, [], 'the transcript has replaced the live view');
   assert.equal(meeting.transcriptSource, 'whisper');
 
   // Loudspeaker echo: the remote people are in the microphone track too, but
@@ -380,6 +389,18 @@ v2test('deleting a meeting moves its audio to the trash folder too', async () =>
   assert.equal(fs.existsSync(dir), false);
   const trashed = fs.readdirSync(path.join(tmp, 'data', 'trash'));
   assert.ok(trashed.some((name) => name.startsWith(first.id) && name.endsWith('.audio')), trashed.join(', '));
+});
+
+v2test('deleting a meeting while it is recorded stops the recording first', async () => {
+  const started = await call('POST', '/api/v2/record/start', { title: 'Wrong call' });
+  assert.equal(started.status, 200, JSON.stringify(started.json));
+  const id = started.json.id;
+  await waitFor(async () => { const s = (await call('GET', '/api/v2/status')).json; return s.recording && s.recording.status && s.recording.status.elapsedS >= 5; }, 'the recording');
+  assert.equal((await call('DELETE', `/api/meetings/${id}`)).status, 200);
+  await waitFor(async () => !(await call('GET', '/api/v2/status')).json.recording, 'the recorder to stop');
+  await waitFor(() => !fs.existsSync(path.join(tmp, 'data', 'audio', id)), 'the audio to leave the audio folder');
+  assert.ok(fs.readdirSync(path.join(tmp, 'data', 'trash')).some((name) => name.startsWith(id) && name.endsWith('.audio')));
+  assert.equal((await call('GET', `/api/v2/meetings/${id}`)).status, 404);
 });
 
 v2test('a broken engine does not break caption capture', async () => {

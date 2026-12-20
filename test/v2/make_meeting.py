@@ -7,7 +7,10 @@
                quieter and with room reverberation (16 kHz mono)
   meeting.json when each sentence starts and who says it
 
-Usage: python make_meeting.py <speech folder> <output folder> [--headphones]
+With --second it builds another meeting: the same two remote voices saying
+different sentences, for testing recognition across meetings.
+
+Usage: python make_meeting.py <speech folder> <output folder> [--headphones] [--second]
 """
 
 import json
@@ -23,6 +26,10 @@ PLAN = [  # (file, start in seconds, who)
     ("remote-a-2", 22.5, "remote-a"), ("remote-b-2", 30.0, "remote-b"), ("owner-2", 36.5, "owner"),
     ("remote-a-3", 44.0, "remote-a"), ("remote-b-3", 52.0, "remote-b"),
 ]
+SECOND = [
+    ("next-a-1", 1.0, "remote-a"), ("next-b-1", 8.0, "remote-b"), ("next-owner-1", 14.5, "owner"),
+    ("next-a-2", 21.0, "remote-a"), ("next-b-2", 28.0, "remote-b"), ("next-a-3", 35.0, "remote-a"),
+]
 ECHO_DELAY_S = 0.06
 ECHO_GAIN = 0.3
 
@@ -35,7 +42,9 @@ def room(rng) -> np.ndarray:
     return tail.astype(np.float32)
 
 
-def build(speech: Path, out: Path, headphones: bool = False) -> dict:
+def build(speech: Path, out: Path, headphones: bool = False, second: bool = False) -> dict:
+    global PLAN
+    PLAN = SECOND if second else PLAN
     rng = np.random.default_rng(11)
     texts = {item["file"]: item["text"] for item in json.loads((speech / "lines.json").read_text(encoding="utf-8-sig"))}
     clips = {}
@@ -72,5 +81,5 @@ def build(speech: Path, out: Path, headphones: bool = False) -> dict:
 
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    info = build(Path(args[0]), Path(args[1]), "--headphones" in sys.argv)
+    info = build(Path(args[0]), Path(args[1]), "--headphones" in sys.argv, "--second" in sys.argv)
     print(json.dumps({"seconds": info["seconds"], "lines": len(info["lines"])}))

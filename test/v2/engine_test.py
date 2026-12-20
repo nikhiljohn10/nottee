@@ -115,6 +115,7 @@ class RecorderTests(unittest.TestCase):
                 break
             time.sleep(0.02)
         recorder.stop()
+        self.assertIsNotNone(early)
         self.assertEqual(early["warnings"], [], "no warning before the first minute is over")
         codes = [w["code"] for w in status["warnings"]]
         self.assertEqual(codes, ["system-silent"])
@@ -178,8 +179,12 @@ class RecorderTests(unittest.TestCase):
         recorder = Recorder()
         status = recorder.start("", None, monitor=True)
         self.assertEqual(status["mode"], "monitor")
-        time.sleep(0.2)
-        self.assertGreater(recorder.status()["tracks"]["mic"]["levelDb"], -60)
+        loudest = -120.0
+        deadline = time.time() + 5          # generous: the PC may be busy
+        while loudest <= -60 and time.time() < deadline:
+            time.sleep(0.05)
+            loudest = max(loudest, recorder.status()["tracks"]["mic"]["levelDb"])
+        self.assertGreater(loudest, -60)
         recorder.start("m1", self.out)       # a real recording takes over from the meters
         with self.assertRaises(RuntimeError):
             recorder.start("m2", self.out / "other")

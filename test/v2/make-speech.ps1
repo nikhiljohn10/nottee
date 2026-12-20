@@ -18,7 +18,14 @@ $lines = @(
   @{ file = 'owner-1';    voice = 2; rate = -1; text = 'Please remember that the warehouse inspection happens on Monday at nine.' },
   @{ file = 'owner-2';    voice = 2; rate = -1; text = 'I agree. The diamond shipment from Antwerp should arrive next Wednesday.' },
   @{ file = 'remote-a-3'; voice = 0; rate = 0;  text = 'Before we finish, does anybody have questions about the travel policy or the holiday calendar?' },
-  @{ file = 'remote-b-3'; voice = 1; rate = 0;  text = 'No questions from my side. The marketing presentation is ready for the customer visit.' }
+  @{ file = 'remote-b-3'; voice = 1; rate = 0;  text = 'No questions from my side. The marketing presentation is ready for the customer visit.' },
+  # A second meeting: the same voices saying other things.
+  @{ file = 'next-a-1';   voice = 0; rate = 0;  text = 'Welcome back. Today we discuss the insurance renewal and the new office lease.' },
+  @{ file = 'next-b-1';   voice = 1; rate = 0;  text = 'I compared three insurance offers and the second one is the cheapest.' },
+  @{ file = 'next-owner-1'; voice = 2; rate = -1; text = 'Good. Let us also check the delivery schedule for the Dubai exhibition.' },
+  @{ file = 'next-a-2';   voice = 0; rate = 0;  text = 'The landlord wants an answer by Friday, so please read the document tonight.' },
+  @{ file = 'next-b-2';   voice = 1; rate = 0;  text = 'I can call the broker tomorrow morning and ask for a written confirmation.' },
+  @{ file = 'next-a-3';   voice = 0; rate = 0;  text = 'That covers everything from my side. Thank you both for your time.' }
 )
 foreach ($line in $lines) {
   $synth.SelectVoice($voices[$line.voice % $voices.Count])

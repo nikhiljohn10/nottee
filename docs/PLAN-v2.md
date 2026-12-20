@@ -1,7 +1,9 @@
 # nottee v2 plan: local recording, Whisper, and speaker recognition
 
-Written 20 December 2026. Status: **Phase 1 (pre-flight) is built and waiting
-to be run on the target PC.** Nothing after Phase 1 has been started.
+Written 20 December 2026. Status: **all six phases are built and tested on
+simulated meetings on the target PC. None of the phases' pass checks has been
+met yet, because each of them needs real meetings.** See "As built" for what
+exists, what was verified and how, and where the build differs from this plan.
 
 v1 reads Google Meet's live captions. v2 adds a local audio pipeline so nottee
 no longer depends on captions for the text or on Meet for knowing who spoke.
@@ -266,6 +268,115 @@ their speech is labelled correctly without input. Measure it; do not guess.
 - Per-application capture (only the browser's audio, not notification sounds).
 - Tests: engine unit tests with recorded fixtures; an end-to-end run with fake
   audio devices.
+
+## As built (20 December 2026)
+
+The owner asked for all of v2 to be built in one go and allowed the setup, the
+models and the GPU to be used on the target PC, with recording limited to the
+computer's output (no microphone). This section records the result.
+
+### Pre-flight result on the target PC
+
+| Check | Result |
+| --- | --- |
+| GPU compute types (CTranslate2 4.9.4, GTX 1080 Ti, driver 581.57) | `float32`, `int8`, `int8_float32` |
+| Whisper medium, `int8` (runs as `int8_float32`) | Loads in about 4 s; about 0.9 GB of GPU memory after loading, 2.7 GB at the peak |
+| Whisper medium, `float32` | Works; 3.1 GB after loading, 4.9 GB at the peak; not faster. `int8` is the default |
+| cuDNN 9.10.2.21 with CUDA 12.9 cuBLAS | Works on this card. The open question about ctranslate2 4.9.4 is settled: it supports it |
+| Translate task (everything in English) | 10 to 17 times real time on 30-second clips. A real 30-second Malayalam sample came out as fluent English |
+| Transcribe task on Malayalam ("as spoken") | Poor with medium: one run returned nothing, one returned unreadable characters, both slow. `keepOriginal` is therefore off by default |
+| Speaker embedding on the CPU | About 90 times real time |
+| Speaker splitting on the CPU | About 15 times real time |
+| Loopback capture of the default output | Works, 48 kHz stereo, no gaps in 30 and 60 seconds |
+| Microphone capture | Not run by the developer (not allowed). A microphone recording made by the owner's own pre-flight run was transcribed; the listening check is the owner's |
+
+### What exists
+
+| Phase | Built | Verified by |
+| --- | --- | --- |
+| 1 | `engine/setup.cmd` (also offers the model download), `preflight.cmd`, `preflight.py` | Run on the target PC, see above |
+| 2 | `engine/nottee_engine/recorder.py`, `audio_io.py`; hub `server/v2.js`; Record now / Stop; Setup page with device pickers, live meters, test recording; warnings for silent, absent and lost sources and low disk | Engine unit tests with fake devices; hub tests; one real loopback recording through the hub |
+| 3 | `transcriber.py`, `pipeline.py` (own process per job), `echo.py`; progress in the GUI; language and task in Settings and per meeting ("Transcribe again"); exports, search, MCP and Drive follow the switch | `npm test` with stand-in models; `npm run test:v2-real` with the real models |
+| 4 | `speakers.py`; two-lane waveform, click to play, keyboard, name / remove name / merge groups, move one line; transcript and waveform in step | Hub tests for every action; GUI checked by hand in the browser on a simulated meeting |
+| 5 | `people.py`; matching, suggestions, caption-name hints (D7), confirm / reject, per-person and global thresholds that adapt; People page with samples to listen to, rename, merge, delete | Engine unit tests; hub tests; `test:v2-real`: two voices named in one meeting were recognised in the next at 89 % and 92 % similarity |
+| 6 | Echo removal (in Phase 3); retention setting with four choices, default "Keep all compressed"; storage shown; `setup.cmd` as the installer; engine unit tests and an end-to-end run with fake devices | Tests as above. Per-application capture is **not built** |
+
+Measured on simulated meetings (Windows' built-in voices, a simulated room
+for the echo):
+
+- One-minute meeting: every sentence transcribed with all of its words, on
+  the right track and once; the two remote voices separated; transcribed in
+  about 15 seconds including loading Whisper.
+- One-hour meeting (the one-minute meeting repeated 60 times, about 102 MB of
+  FLAC for both tracks): transcribed in 9 minutes, 6.6 times real time, while
+  other tests were running on the same PC; 1.4 GB of GPU memory above what
+  was already in use. All 480 sentences were present on the right track, both
+  remote voices kept one speaker each for the whole hour, and 1 of about 360
+  echoed lines was left in the owner's track.
+- That run also found and fixed a step in the echo-delay search that would
+  have taken hours on a long meeting. It now takes under a second.
+
+This is not the Phase 3 pass check: the hour was synthetic and was not
+recorded in real time.
+
+### Where the build differs from the plan above
+
+1. **Who writes which files.** The plan says the hub owns all files. As
+   built, the hub owns the meeting records and transcripts; the engine writes
+   `data/audio/<id>/` (the audio, `peaks.json`, the speakers' voice samples
+   `clusters.npz`, `result.json`) and `data/people/`. The hub reads
+   `people.json` for names only. Reason: audio and embeddings are binary and
+   are produced inside the engine; passing them through the hub would only
+   copy them.
+2. **Transcription runs in its own process**, started by the engine for each
+   meeting. The GPU memory is free between meetings and a crash in a native
+   library cannot stop the recorder. The cost is loading Whisper (about 4 s)
+   per meeting.
+3. **D6 needed no change to the extension.** It already tells the hub at once
+   when a meeting starts and ends; the recorder follows the meeting's status.
+4. **Labels live on the speaker group** (`meeting.clusters`) and are copied
+   onto every segment (`personId`, `confidence`, `labelSource`) after each
+   change, so segments have the planned shape and a label has one source.
+   `labelSource` also takes the value `caption` when the owner accepted the
+   name Meet showed.
+5. **`transcriptSource`** is stored as planned, but what is shown, searched,
+   exported and uploaded is decided by the v1 / v2 switch (D9).
+6. **Echo removal** is a suppressor on spectra, followed by a filter on the
+   transcript (a microphone line that repeats a system line at the same time
+   is dropped). The plan described only the second idea.
+7. **Compressed audio** is Opus in an Ogg file, written through libsndfile. No
+   extra program is needed and the browser plays it.
+8. **A source can be switched off on purpose** on the Setup page ("Do not
+   record this"). That is shown as "off", not as a warning.
+9. **The pre-flight gate.** Later phases were to wait for the pre-flight. The
+   developer ran it (without the microphone) with the owner's permission
+   instead of waiting for the owner's report.
+
+### Not built
+
+- **Per-application capture** (only the browser's sound). Windows offers it
+  from Windows 10 version 2004 through a different API than the capture
+  library uses; it needs a small native helper. Until then everything the
+  default output plays is recorded, including notification sounds.
+- **A local cache of the wheels** (risk table). The versions are pinned and
+  pip keeps its own cache, but no copy is kept in the project.
+- **`large-v3`.** The setting accepts it and the code paths are the same, but
+  the model was not downloaded or run.
+
+### Not verified (each needs the owner or real meetings)
+
+- A real Google Meet call recorded and transcribed from start to end.
+- The real microphone, and echo removal with the real room and loudspeakers.
+- Malayalam and mixed speech in real meetings, beyond one 30-second sample.
+- Recognition of real people across real meetings. The measurement Phase 5
+  asks for has only been done on two synthetic voices.
+- A meeting longer than a few minutes recorded in real time, and clock drift
+  between the tracks over hours.
+- Low disk space, a device unplugged in the middle of a real recording, and
+  the engine being killed in the middle of a real recording (the code paths
+  exist and the first two are covered with fake devices where possible).
+- The GUI in Firefox, and with a screen reader.
+- The pass checks of Phases 2 to 5.
 
 ## Risks
 

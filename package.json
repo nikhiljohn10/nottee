@@ -13,6 +13,7 @@
     "mcp": "node mcp/server.js",
     "build:ext": "node scripts/build-extension.js",
     "test": "node --test test/*.test.js",
-    "test:e2e": "node test/e2e/run.js"
+    "test:e2e": "node test/e2e/run.js",
+    "test:v2-real": "node test/v2/real-e2e.js"
   }
 }

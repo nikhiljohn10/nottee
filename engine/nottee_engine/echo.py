@@ -46,8 +46,10 @@ def find_delay(mic: np.ndarray, system: np.ndarray, rate: int = TARGET_RATE, max
     # Use the loudest stretch of the system track, up to two minutes.
     window = min(n, 500 * 120)
     if n > window:
-        energy = np.convolve(b, np.ones(window), mode="valid")[:: 500 * 10]
-        start = int(np.argmax(energy)) * 500 * 10
+        # Sliding sum through a running total: fast for meetings of any length.
+        total = np.concatenate([[0.0], np.cumsum(b)])
+        starts = np.arange(0, n - window + 1, 500 * 10)
+        start = int(starts[int(np.argmax(total[starts + window] - total[starts]))])
         a, b = a[start: start + window], b[start: start + window]
         n = window
     a = a - a.mean()

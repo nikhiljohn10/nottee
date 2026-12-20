@@ -1699,6 +1699,19 @@ def main_preflight(args: argparse.Namespace) -> int:
     return 1 if any(row[1] == "PROBLEM" for row in summary) else 0
 
 
+def download_models(assume_yes: bool) -> int:
+    """Used by setup.cmd: show what is missing and how big it is, ask, and
+    download into data\\models. Declining is not an error."""
+    setup_console()
+    models = stage_models(Report(REPORT_PATH), assume_yes, True, True)
+    if models["whisper"] and models["speakers"]:
+        say("      All models are in data\\models.")
+    else:
+        say("      Some models are missing. Recording still works; transcription and speaker")
+        say("      recognition start working once they are downloaded (run this file again).")
+    return 0
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="preflight", description="nottee v2 pre-flight: audio capture, Whisper on the GPU, speaker models.")
@@ -1715,6 +1728,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--skip-speakers", action="store_true", help="skip the speaker models")
     parser.add_argument("--check-driver", action="store_true", help="only check the NVIDIA driver (used by setup.cmd)")
     parser.add_argument("--check-install", action="store_true", help="only check that the packages load (used by setup.cmd)")
+    parser.add_argument("--download-models", action="store_true",
+                        help="only show and download missing models (used by setup.cmd)")
     parser.add_argument("--self-test", action="store_true", help="test the parts that need no audio device or GPU")
     parser.add_argument("--stage", help=argparse.SUPPRESS)
     parser.add_argument("--compute-type", help=argparse.SUPPRESS)
@@ -1732,6 +1747,8 @@ def main(argv: list[str] | None = None) -> int:
         return check_driver()
     if args.check_install:
         return check_install()
+    if args.download_models:
+        return download_models(args.yes)
     if args.self_test:
         setup_console()
         return self_test()

@@ -1,9 +1,11 @@
 @echo off
-rem nottee engine setup (v2, Phase 1).
-rem Creates a Python 3.11 environment in engine\.venv and installs the pinned
-rem packages from requirements.txt and requirements-gpu.txt into it.
-rem Nothing is installed outside this folder. Run it again at any time: it
-rem reuses the environment and only installs what is missing.
+rem nottee engine setup (v2): everything the Recording mode needs.
+rem Creates a Python 3.11 environment in engine\.venv, installs the pinned
+rem packages from requirements.txt and requirements-gpu.txt into it, and
+rem downloads the Whisper and speaker models into data\models after showing
+rem their size and asking.
+rem Nothing is installed outside the nottee folder. Run it again at any time:
+rem it reuses the environment and only fetches what is missing.
 setlocal EnableExtensions
 cd /d "%~dp0"
 
@@ -32,16 +34,16 @@ echo   3. Run this file again.
 goto fail
 
 :have_python
-echo [1/5] Python 3.11 found: %PY%
+echo [1/6] Python 3.11 found: %PY%
 
 rem --- 2. NVIDIA driver -------------------------------------------------
 %PY% preflight.py --check-driver
 if errorlevel 1 goto fail
-echo [2/5] NVIDIA driver found.
+echo [2/6] NVIDIA driver found.
 
 rem --- 3. Virtual environment -------------------------------------------
 if exist ".venv\Scripts\python.exe" goto check_venv
-echo [3/5] Creating the environment in engine\.venv ...
+echo [3/6] Creating the environment in engine\.venv ...
 %PY% -m venv .venv
 if errorlevel 1 goto venv_failed
 if not exist ".venv\Scripts\python.exe" goto venv_failed
@@ -61,11 +63,11 @@ echo new files in this folder.
 goto fail
 
 :have_venv
-echo [3/5] Environment ready: engine\.venv
+echo [3/6] Environment ready: engine\.venv
 
 rem --- 4. Packages ------------------------------------------------------
 echo.
-echo [4/5] About to download and install the pinned packages:
+echo [4/6] About to download and install the pinned packages:
 echo         requirements.txt       about 150 MB  (Whisper, speaker models, audio)
 echo         requirements-gpu.txt   about 1.3 GB  (NVIDIA CUDA 12 and cuDNN 9 runtime)
 echo       They need about 3 GB of disk space inside engine\.venv.
@@ -83,12 +85,19 @@ if errorlevel 1 goto pip_failed
 
 rem --- 5. Check that everything can be imported -------------------------
 echo.
-echo [5/5] Checking the installation ...
+echo [5/6] Checking the installation ...
 ".venv\Scripts\python.exe" preflight.py --check-install
 if errorlevel 1 goto install_broken
 
+rem --- 6. Models ----------------------------------------------------------
 echo.
-echo Setup finished. Next step: run engine\preflight.cmd
+echo [6/6] Models (Whisper medium and the speaker models) ...
+".venv\Scripts\python.exe" preflight.py --download-models
+
+echo.
+echo Setup finished.
+echo   To check this PC first:   run engine\preflight.cmd
+echo   To use it:                start nottee and switch to "Recording" at the top left.
 echo.
 pause
 exit /b 0

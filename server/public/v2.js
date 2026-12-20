@@ -229,6 +229,7 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
   const position = sameMeeting ? currentTime() : 0;
   const wasPlaying = sameMeeting && reader.playing;
   const scroll = sameMeeting ? ctx.main.scrollTop : 0;
+  const atBottom = sameMeeting && ctx.main.scrollHeight - ctx.main.scrollTop - ctx.main.clientHeight < 140;
   if (!sameMeeting) { leaveReader(); reader.zoom = 1; reader.showOriginal = false; reader.current = -1; }
   reader.id = id;
   reader.view = view;
@@ -265,8 +266,10 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
     document.addEventListener('keydown', reader.keyHandler);
   }
   if (focusSeq != null) jumpToLine(focusSeq, true);
-  else if (keepPosition) ctx.main.scrollTop = scroll;
-  else ctx.main.scrollTop = 0;
+  else if (keepPosition) {
+    // While live captions arrive, a reader at the bottom stays at the bottom.
+    ctx.main.scrollTop = atBottom && view.captions && view.captions.length ? ctx.main.scrollHeight : scroll;
+  } else ctx.main.scrollTop = 0;
   if (sameMeeting && position) seek(position, wasPlaying);
   else if (hasAudio) tick(true);
 }
@@ -368,6 +371,19 @@ function buildReader(view) {
     page.append(script);
   } else if (state === 'done') {
     page.append(el('p', { class: 'no-captions', style: { 'margin-top': '2rem' }, text: 'Nothing was said in this recording.' }));
+  } else if (view.captions && view.captions.length) {
+    // Live view: Meet's captions, until the recording has been transcribed.
+    const script = el('section', { class: 'script', 'aria-label': 'Live captions' },
+      el('div', { class: 'script-head', text: state === 'recording'
+        ? 'Live captions from Meet. The transcript made from the recording replaces this view when the meeting ends.'
+        : 'Captions from Meet. The transcript made from the recording is not ready yet.' }));
+    const names = [...new Set(view.captions.map((c) => c.speaker))];
+    for (const caption of view.captions) {
+      script.append(el('div', { class: 'line', style: { '--c': COLORS[names.indexOf(caption.speaker) % COLORS.length] } },
+        el('time', { datetime: caption.at, text: ctx.clock(caption.at) }),
+        el('div', {}, el('div', { class: 'who', text: caption.speaker }), el('p', { text: caption.text.trim() }))));
+    }
+    page.append(script);
   }
   return page;
 }
@@ -648,7 +664,7 @@ function updateReaderLive() {
     meterBar('You', levels.tracks && levels.tracks.mic),
     meterBar('Others', levels.tracks && levels.tracks.system),
     (levels.warnings || []).map((w) => el('p', { class: 'rec-note warn', role: 'alert', text: w.text })),
-    el('p', { class: 'hint', text: 'The transcript appears here when the meeting ends. Meet\'s live captions are still captured for the live view (switch to Captions).' }),
+    el('p', { class: 'hint', text: 'The transcript made from this recording appears here a little after the meeting ends.' }),
   );
 }
 

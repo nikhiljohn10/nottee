@@ -7,6 +7,10 @@ saves them, with speaker names and timestamps, as a Markdown file per meeting.
 No bot joins the call, no audio is recorded, and nothing leaves your machine
 unless you choose to sync to Google Drive.
 
+That is **Captions** mode. There is a second mode, **Recording**, which records
+the call on your computer, transcribes it with Whisper and recognises speakers
+by voice. It is optional and described [further down](#recording-mode-v2).
+
 ```
  Chrome / Brave / Firefox                     your computer
 ┌──────────────────────────┐   127.0.0.1    ┌───────────────────────────────┐
@@ -104,48 +108,121 @@ If the hub is not running during a meeting you lose nothing: the extension
 keeps the meeting in the browser and hands it over the next time the hub is up.
 The extension popup can also download any recent transcript directly.
 
-## Run the pre-flight (v2, optional)
+## Recording mode (v2)
 
-nottee v2 will record your microphone and the computer's sound itself,
-transcribe with Whisper on the graphics card, and recognise speakers. It is
-not built yet. The pre-flight is a one-time test that shows whether this PC
-can do it. It changes nothing in the nottee described above, which keeps
-working whether or not you run it.
+Captions mode, described above, reads what Meet's captions show. Recording
+mode does not depend on them: nottee records the call on this computer,
+transcribes it with Whisper, and learns to recognise the people in it by
+voice. Both modes live in the same window. The switch is at the top left
+(**Captions | Recording**), you can flip it at any time, and neither mode loses
+anything: a meeting keeps its captions and its recording side by side.
+
+What Recording mode does:
+
+- **Records both sides** as two separate tracks: your microphone, and
+  everything the computer plays (the other people). A track that is missing,
+  silent or lost is shown as a warning at once, in red, never passed over.
+- **Transcribes when the meeting ends**, on your graphics card. By default the
+  whole transcript is written **in English, whatever was spoken**, which suits
+  meetings that mix English and Malayalam. Settings has the alternative ("as
+  spoken") and a fixed language.
+- **Removes loudspeaker echo.** If you listen through loudspeakers, your
+  microphone also hears the others. nottee subtracts them from your track so
+  nobody's words appear twice.
+- **Splits the others into speakers** ("Speaker 1", "Speaker 2") and shows
+  them on a two-lane waveform: you on top, the others below, coloured by
+  speaker. Click anywhere to listen.
+- **Learns voices.** Click a speaker, give a name once, and that person is
+  recognised in later meetings. You confirm or reject what nottee proposes
+  with one click, and each answer makes the next result better. The names
+  Meet's captions showed are offered as hints.
+
+### Set it up (once)
 
 You need Windows 10 or 11, an NVIDIA graphics card with a current driver, and
 [Python 3.11 (64-bit)](https://www.python.org/downloads/release/python-3119/).
-Other Python versions are not used.
+Without a usable NVIDIA card it still works, but Whisper then runs on the
+processor and is much slower.
 
-1. **Set up.** Double-click `engine\setup.cmd`. It creates a Python
-   environment in `engine\.venv` and downloads the pinned packages into it:
-   about 1.5 GB of downloads, about 3 GB on disk. It stops with a message if
-   Python 3.11 or the NVIDIA driver is missing. Nothing is installed outside
-   the `engine` folder.
-2. **Prepare.** Have something ready that plays speech on this PC (a video or
-   a podcast in a language you use in meetings), and your usual microphone
-   and headphones or loudspeakers connected.
-3. **Run.** Double-click `engine\preflight.cmd` and follow the prompts. It
-   - lists your microphones and output devices,
-   - records 30 seconds from the default microphone and the default output
-     at the same time, plays both recordings back and asks whether you could
-     hear each one,
-   - tells you the size of the models (1.53 GB for Whisper medium, 33 MB for
-     the speaker models) and asks before downloading them to `data\models`,
-   - runs Whisper on the graphics card in two modes and the speaker models
-     on the processor, and measures how fast they are.
-4. **Read the result.** Everything is in `engine\preflight-report.md`. The
-   summary at the top marks each check OK, PROBLEM or NOT RUN. Read the
-   transcripts in it: whether the text is good enough is your call.
+1. Double-click `engine\setup.cmd`. It creates a Python environment in
+   `engine\.venv`, downloads the pinned packages (about 1.5 GB, about 3 GB on
+   disk) and then tells you the size of the models (1.53 GB for Whisper
+   medium, 33 MB for the speaker models) and asks before downloading them to
+   `data\models`. It stops with a message if Python 3.11 or the NVIDIA driver
+   is missing. Nothing is installed outside the nottee folder.
+2. Start nottee and click **Recording** at the top left. The recording engine
+   starts by itself; the Setup page shows whether it found the graphics card
+   and the models.
+3. On the Setup page, pick your microphone and output device (or leave the
+   Windows defaults), press **Show live levels** and talk, and make a
+   **Test recording** to hear both tracks.
 
-The whole run takes about ten minutes plus the download time. The test
-recordings stay in `engine\preflight-out` and are never uploaded; delete the
-folder when you are done. To force a language instead of automatic detection,
-run `engine\preflight.cmd --language en` (or `hi`, `ml`, ...) from a terminal.
-`engine\preflight.cmd --help` lists the other options, for example
-`--skip-audio` to reuse the last recording.
+To check the PC in detail first, `engine\preflight.cmd` runs a one-time test
+of capture, Whisper and the speaker models and writes
+`engine\preflight-report.md`. `engine\preflight.cmd --help` lists its options.
 
-To remove everything the pre-flight installed, delete `engine\.venv`,
-`engine\preflight-out` and `data\models`.
+### Use it
+
+- **Google Meet:** join as usual. Recording starts when you join and stops
+  when you leave; the red dot, the timer and the two level meters at the top
+  left show it. The browser tab is titled "● REC nottee" while it runs.
+  Meet's live captions stay the live view during the call.
+- **Any other call:** press **Record now**, give it a name, and press **Stop
+  recording** at the end.
+- **Afterwards:** the transcript appears a little after the meeting ends
+  (on the test PC a one-minute meeting takes about 15 seconds and a
+  simulated one-hour meeting took 9 minutes; the progress is shown).
+  Open the meeting, click a speaker to name them, use **Correct** / **Not
+  them** on what nottee recognised, and press **Finished labelling** when the
+  names are right.
+
+Keyboard in a recorded meeting: Space plays and pauses, the left and right
+arrows move 5 seconds, up and down jump between lines, N names the speaker of
+the current line.
+
+### Your audio and voiceprints
+
+- Recordings are in `data\audio`, one folder per meeting. Until you press
+  **Finished labelling** they are kept lossless and nothing is removed.
+- After that, Settings decides: **Keep all compressed** (default, about 15 MB
+  per hour), keep all lossless (about 115 MB per hour), or delete after 30 or
+  7 days. The transcript always stays.
+- A voiceprint is biometric data. It is stored in `data\people` on this
+  computer, is never part of the Google Drive upload or anything else that
+  leaves the machine, and **People → Delete person and voice data** removes
+  it completely.
+- Only the Markdown transcript is ever uploaded to Drive, as before.
+- Recording other people needs their knowledge, and in many places their
+  consent. Say that you are recording.
+
+### What has been tested, and what has not
+
+Tested on this project's target PC (Windows 10, GTX 1080 Ti):
+
+- Whisper medium runs on the graphics card with CUDA 12 and cuDNN 9.10.2.
+- Recording through the real Windows loopback device, and the whole chain
+  from recording to a labelled transcript, on **simulated meetings** made
+  from Windows' built-in voices: every sentence transcribed on the right
+  track, loudspeaker echo removed, two voices told apart and recognised in a
+  second meeting. `npm run test:v2-real` repeats this.
+
+Not tested yet, so treat as unknown until you have tried it:
+
+- A real Google Meet call recorded from start to end.
+- Your real microphone in your room, and echo removal with your real
+  loudspeakers (so far only a simulated room).
+- Malayalam in real meetings. One real 30-second sample was translated to
+  fluent English; that is encouraging, not a measurement.
+- Recognition of real people across real meetings, and long meetings (clock
+  drift between the two tracks over hours).
+- Several people sharing one remote microphone, and people talking over each
+  other: expect mistakes there, and correct them by hand.
+
+Everything the computer plays is recorded, including notification sounds and
+music. Recording only the browser's sound is not built.
+
+To remove Recording mode completely: switch to Captions, then delete
+`engine\.venv`, `data\models`, `data\audio` and `data\people`.
 
 ## What to know before relying on it
 
@@ -183,17 +260,21 @@ To remove everything the pre-flight installed, delete `engine\.venv`,
 
 ```
 npm run build:ext    # copy extension/src into extension/chromium and extension/firefox
-npm test             # hub, Drive flow (against a local stand-in), MCP server
+npm test             # hub, Drive flow (against a local stand-in), MCP server; and, when
+                     # engine\.venv exists, v2 with fake audio devices and stand-in models
+npm run test:v2-real # v2 end to end with the real Whisper and speaker models (needs the GPU setup)
 npm run test:e2e     # real Chromium + extension + hub against a simulated Meet page
                      # (needs: npm i -D playwright && npx playwright install chromium)
 ```
 
 ```
 server/      hub: index.js (HTTP + API), store.js (files), format.js, drive.js, public/ (web GUI)
+             v2.js and v2view.js are the Recording mode; public/v2.js is its GUI
 extension/   src/ (shared code), manifest.*.json, chromium/ and firefox/ (built, ready to load)
 mcp/         MCP server for Claude
 test/        hub tests and the end-to-end harness
-engine/      v2 pre-flight (Python): setup.cmd, preflight.cmd, preflight.py, pinned requirements
+engine/      v2 (Python): nottee_engine/ (recorder, Whisper, echo removal, speakers, voiceprints),
+             setup.cmd, preflight.cmd, preflight.py, pinned requirements
 docs/        RESEARCH.md: how Carly does it, the options, and why nottee is built this way
              PLAN-v2.md: the plan for local recording, Whisper and speaker recognition
 ```
