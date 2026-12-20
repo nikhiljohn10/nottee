@@ -619,7 +619,7 @@ def play_track(pa, pyaudio, data, rate: int, label: str) -> str | None:
     return None
 
 
-def stage_audio(report: Report, seconds: int, playback: bool) -> dict:
+def stage_audio(report: Report, seconds: int, playback: bool, use_mic: bool = True) -> dict:
     """Lists devices, records both sources at once, checks the levels, plays
     both tracks back and asks whether each was audible."""
     import numpy as np
@@ -660,7 +660,12 @@ def stage_audio(report: Report, seconds: int, playback: bool) -> dict:
 
         report.heading("Test recording")
         problems = []
-        if mic is None:
+        if not use_mic:
+            mic = None
+            say("The microphone is not recorded (--no-mic).")
+            report.add("The microphone was not recorded (`--no-mic`).")
+            report.add()
+        elif mic is None:
             problems.append("Windows reports no default microphone.")
         if loopback is None:
             problems.append(f"No loopback device for the default output: {found['loopback_error']}.")
@@ -731,8 +736,8 @@ def stage_audio(report: Report, seconds: int, playback: bool) -> dict:
             track: dict = {"present": False}
             result["tracks"][name] = track
             if capture is None:
-                track["verdict"] = "no device"
-                rows.append([name, "-", "no device", "-", "-", "-", "-"])
+                track["verdict"] = "skipped (--no-mic)" if name == "mic" and not use_mic else "no device"
+                rows.append([name, "-", track["verdict"], "-", "-", "-", "-"])
                 continue
             track["device"] = capture.device["name"]
             track["format"] = f"{capture.rate} Hz, {capture.channels} ch"
@@ -785,6 +790,8 @@ def stage_audio(report: Report, seconds: int, playback: bool) -> dict:
                 text = f"The {name} track is very quiet (peak {fmt_db(track['peak_db'])})."
             elif verdict == "failed to open":
                 text = f"The {name} source could not be opened: {track.get('error')}"
+            elif str(verdict).startswith("skipped"):
+                continue
             else:
                 text = f"The {name} source has no device."
             say(f"  WARNING: {text}")
@@ -1514,6 +1521,9 @@ def build_summary(state: dict) -> list[list]:
             if audio is not None and not audio.get("error"):
                 failed = (audio.get("tracks") or {}).get(name) or {}
                 detail = failed.get("verdict", "no recording")
+                if detail.startswith("skipped"):
+                    rows.append([label, "NOT RUN", detail])
+                    continue
                 if failed.get("error"):
                     detail += f": {failed['error']}"
                 rows.append([label, "PROBLEM", detail])
@@ -1611,7 +1621,7 @@ def main_preflight(args: argparse.Namespace) -> int:
                       if state["tracks"] else "No earlier recordings were found."))
     else:
         try:
-            state["audio"] = stage_audio(report, args.seconds, not args.no_playback)
+            state["audio"] = stage_audio(report, args.seconds, not args.no_playback, not args.no_mic)
         except Exception as error:
             state["audio"] = {"error": f"{type(error).__name__}: {error}", "tracks": {}}
             report.add(f"**PROBLEM:** the audio step stopped: {state['audio']['error']}")
@@ -1699,6 +1709,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--yes", action="store_true", help="download missing models without asking")
     parser.add_argument("--skip-audio", action="store_true",
                         help="do not record; reuse engine/preflight-out/*.wav from an earlier run")
+    parser.add_argument("--no-mic", action="store_true", help="record only the computer's output, not the microphone")
     parser.add_argument("--no-playback", action="store_true", help="do not play the tracks back or ask about them")
     parser.add_argument("--skip-whisper", action="store_true", help="skip the GPU and Whisper checks")
     parser.add_argument("--skip-speakers", action="store_true", help="skip the speaker models")

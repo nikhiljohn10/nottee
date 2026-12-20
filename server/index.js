@@ -13,6 +13,7 @@ const configFile = require('./config');
 const format = require('./format');
 const { Store } = require('./store');
 const { Drive } = require('./drive');
+const { createV2 } = require('./v2');
 
 const VERSION = require('../package.json').version;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -68,6 +69,19 @@ function createHub() {
       throw err;
     }
   }
+
+  const v2 = createV2({
+    getConfig,
+    saveConfig,
+    store,
+    broadcast,
+    send,
+    readJson,
+    // A finished Whisper transcript goes to Drive like a finished meeting.
+    onTranscribed: (id) => {
+      if (config.drive.enabled && config.drive.autoUpload && drive.isConnected()) scheduleUpload(id, 4000);
+    },
+  });
 
   const staleTimer = setInterval(() => {
     store.closeStale(Math.max(1, Number(config.staleMinutes) || 10) * 60000);
@@ -139,6 +153,7 @@ function createHub() {
   function status() {
     return {
       ok: true,
+      mode: config.mode === 'recording' ? 'recording' : 'captions',
       name: 'nottee',
       version: VERSION,
       meetings: store.index.size,
@@ -226,6 +241,9 @@ function createHub() {
 
     if (parts[0] === 'health' && method === 'GET') return send(res, 200, status());
 
+    // Everything v2 (recording, Whisper, speakers) lives behind /api/v2.
+    if (parts[0] === 'v2') return v2.api(req, res, url, parts.slice(1));
+
     if (parts[0] === 'events' && method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
       res.write('retry: 3000\n\n');
@@ -274,10 +292,12 @@ function createHub() {
       if (parts[2] === 'export' && method === 'GET') {
         const kind = url.searchParams.get('format') || 'md';
         const opts = { myName: config.myName };
-        const out = kind === 'txt' ? [format.toText(meeting, opts), 'text/plain', 'txt']
-          : kind === 'srt' ? [format.toSrt(meeting, opts), 'application/x-subrip', 'srt']
+        // Exports follow the v1 / v2 switch; the raw data always holds both.
+        const shown = store.effective(meeting);
+        const out = kind === 'txt' ? [format.toText(shown, opts), 'text/plain', 'txt']
+          : kind === 'srt' ? [format.toSrt(shown, opts), 'application/x-subrip', 'srt']
           : kind === 'json' ? [JSON.stringify(meeting, null, 2), 'application/json', 'json']
-          : [format.toMarkdown(meeting, opts), 'text/markdown', 'md'];
+          : [format.toMarkdown(shown, opts), 'text/markdown', 'md'];
         const name = `${format.fileBaseName(meeting)}.${out[2]}`;
         return send(res, 200, out[0], {
           'Content-Type': `${out[1]}; charset=utf-8`,
@@ -398,7 +418,14 @@ function createHub() {
     }
   });
 
-  return { server, store, drive, getConfig, close: () => { clearInterval(staleTimer); for (const res of streams) res.end(); server.close(); } };
+  const close = () => {
+    clearInterval(staleTimer);
+    for (const timer of uploadTimers.values()) clearTimeout(timer);
+    for (const res of streams) res.end();
+    server.close();
+    return v2.close();
+  };
+  return { server, store, drive, v2, getConfig, close };
 }
 
 function escapeHtml(s) {

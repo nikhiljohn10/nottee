@@ -1,0 +1,371 @@
+'use strict';
+// v2 tests: the hub together with the real Python engine process, recording
+// from fake audio devices (WAV files played as devices, 20 times faster than
+// real time) and with small stand-ins for Whisper and the speaker models.
+// No GPU, no microphone and no model files are needed.
+//
+// What is real here: the engine process and its HTTP API, the recorder, the
+// FLAC files, echo removal, the voiceprint library, and everything in the hub.
+// What is a stand-in: the words (Whisper) and the voice fingerprints.
+// The real models are covered by: npm run test:v2-real
+//
+// Skipped when engine\.venv does not exist (run engine\setup.cmd).
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+const PYTHON = process.env.NOTTEE_ENGINE_PYTHON || path.join(ROOT, 'engine', '.venv', 'Scripts', 'python.exe');
+const available = fs.existsSync(PYTHON) && process.platform === 'win32';
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nottee-v2-'));
+const PORT = 4397;
+const BASE = `http://127.0.0.1:${PORT}`;
+const fake = path.join(tmp, 'fake');
+
+process.env.NOTTEE_PORT = String(PORT);
+process.env.NOTTEE_DATA_DIR = path.join(tmp, 'data');
+process.env.NOTTEE_CONFIG = path.join(tmp, 'config.json');
+process.env.NOTTEE_ENGINE_PORT = '4398';
+process.env.NOTTEE_ENGINE_STUB = '1';
+process.env.NOTTEE_FAKE_AUDIO = fake;
+process.env.NOTTEE_FAKE_SPEED = '20';
+process.env.NOTTEE_V2_SETTLE_MS = '150';
+process.env.NOTTEE_V2_POLL_MS = '100';
+
+let hub;
+let fixture;
+
+async function call(method, pathname, body, headers = {}) {
+  const res = await fetch(`${BASE}${pathname}`, {
+    method,
+    headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const buffer = Buffer.from(await res.arrayBuffer());
+  let json = null;
+  try { json = JSON.parse(buffer.toString('utf8')); } catch { /* not JSON */ }
+  return { status: res.status, json, buffer, headers: res.headers };
+}
+
+async function waitFor(check, what, timeoutMs = 30000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  }
+}
+
+const view = async (id) => (await call('GET', `/api/v2/meetings/${id}`)).json;
+const stored = (id) => JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'meetings', `${id}.json`), 'utf8'));
+
+// A meeting as the extension reports it: live first, then ended, with the
+// captions Meet showed. Caption times are placed as if the fake recording had
+// run in real time.
+async function runMeeting(id, { captions = true, seconds = 60 } = {}) {
+  const startedAt = new Date().toISOString();
+  await call('PUT', `/api/ingest/${id}`, { code: 'abc-defg-hij', title: `Meeting ${id.slice(-4)}`, startedAt, status: 'live', entries: [] });
+  await waitFor(async () => {
+    const s = (await call('GET', '/api/v2/status')).json;
+    return s.recording && s.recording.meetingId === id && s.recording.status && s.recording.status.elapsedS >= seconds;
+  }, `the recording of ${id} to reach ${seconds} s`);
+  const audioStart = Date.parse(stored(id).audio.startedAt);
+  const names = { 'remote-a': 'Alice Example', 'remote-b': 'Bob Example', owner: 'You' };
+  const entries = !captions ? [] : fixture.lines.map((line, i) => ({
+    seq: i, speaker: names[line.who], text: `caption ${i}`,
+    at: new Date(audioStart + line.start * 1000 + 800).toISOString(),
+    end: new Date(audioStart + line.end * 1000 + 800).toISOString(),
+  }));
+  await call('PUT', `/api/ingest/${id}`, { code: 'abc-defg-hij', startedAt, status: 'ended', entries });
+  return waitFor(async () => {
+    const v = await view(id);
+    if (v.v2 && v.v2.state === 'error') throw new Error(`transcription failed: ${v.v2.error}`);
+    return v.v2 && v.v2.state === 'done' ? v : null;
+  }, `the transcript of ${id}`);
+}
+
+test.before(async () => {
+  if (!available) return;
+  const speech = path.join(tmp, 'speech');
+  const made = spawnSync('powershell', ['-NoProfile', '-Command', fs.readFileSync(path.join(__dirname, 'v2', 'make-speech.ps1'), 'utf8')], {
+    encoding: 'utf8',
+    env: { ...process.env, NOTTEE_SPEECH_OUT: speech },
+  });
+  assert.ok(fs.existsSync(path.join(speech, 'lines.json')), `no speech was made: ${made.stdout} ${made.stderr}`);
+  assert.equal(made.status, 0, made.stderr);
+  const built = spawnSync(PYTHON, [path.join(__dirname, 'v2', 'make_meeting.py'), speech, fake], { encoding: 'utf8' });
+  assert.equal(built.status, 0, built.stderr);
+  fixture = JSON.parse(fs.readFileSync(path.join(fake, 'meeting.json'), 'utf8'));
+  const { createHub } = require('../server/index.js');
+  hub = createHub();
+  await new Promise((resolve) => hub.server.listen(PORT, '127.0.0.1', resolve));
+});
+
+test.after(async () => {
+  if (hub) await hub.close();
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+});
+
+const v2test = (name, fn) => test(name, { skip: available ? false : 'engine\\.venv is not installed' }, fn);
+
+v2test('in captions mode (v1) the engine is off and nothing is recorded', async () => {
+  const status = (await call('GET', '/api/v2/status')).json;
+  assert.equal(status.mode, 'captions');
+  assert.equal(status.engine.state, 'off');
+  await call('PUT', '/api/ingest/20260302-0900-v1only-aaaa', { title: 'Captions only', startedAt: '2026-03-02T09:00:00.000Z', status: 'ended', entries: [{ seq: 0, speaker: 'Alice', text: 'Caption line', at: '2026-03-02T09:00:05.000Z' }] });
+  assert.equal(fs.existsSync(path.join(tmp, 'data', 'audio')), false);
+  assert.equal(hub.v2.engine.child, null);
+  const refused = await call('POST', '/api/v2/record/start', { title: 'x' });
+  assert.equal(refused.status, 409);
+});
+
+v2test('switching to recording starts the engine, which only the hub can talk to', async () => {
+  const res = await call('PUT', '/api/v2/mode', { mode: 'recording' });
+  assert.equal(res.status, 200);
+  const status = await waitFor(async () => {
+    const s = (await call('GET', '/api/v2/status')).json;
+    return s.engine.state === 'ready' ? s : null;
+  }, 'the engine');
+  assert.equal(status.engine.standIn, true);
+  const direct = await fetch('http://127.0.0.1:4398/health');
+  assert.equal(direct.status, 403, 'no token, no answer');
+  const wrong = await fetch('http://127.0.0.1:4398/health', { headers: { 'X-Nottee-Token': 'x'.repeat(48) } });
+  assert.equal(wrong.status, 403);
+  const devices = (await call('GET', '/api/v2/devices')).json;
+  assert.equal(devices.mic.length, 1);
+  assert.equal(devices.system.length, 1);
+});
+
+let first;
+
+v2test('a meeting is recorded on two tracks and transcribed when it ends', async () => {
+  const id = '20260302-1000-abc-defg-hij-m001';
+  first = await runMeeting(id);
+  const meeting = stored(id);
+  assert.equal(meeting.audio.mic, 'mic.flac');
+  assert.equal(meeting.audio.system, 'system.flac');
+  assert.ok(meeting.audio.durationMs >= 59000, `duration ${meeting.audio.durationMs}`);
+  assert.deepEqual(meeting.audio.warnings, []);
+  for (const track of ['mic', 'system']) assert.ok(fs.statSync(path.join(tmp, 'data', 'audio', id, `${track}.flac`)).size > 20000);
+  assert.equal(meeting.entries.length, fixture.lines.length, 'captions are still stored');
+  assert.equal(meeting.transcriptSource, 'whisper');
+
+  // Loudspeaker echo: the remote people are in the microphone track too, but
+  // only the owner's two sentences may come out of it.
+  assert.equal(meeting.echo.echo, true);
+  assert.ok(Math.abs(meeting.echo.delayMs - fixture.echoDelayMs) <= 30, `echo delay ${meeting.echo.delayMs} ms`);
+  const mine = first.lines.filter((l) => l.track === 'mic');
+  const owner = fixture.lines.filter((l) => l.who === 'owner');
+  assert.ok(mine.length >= owner.length && mine.length <= owner.length + 2, `${mine.length} lines on the microphone track`);
+  for (const line of mine) {
+    assert.ok(owner.some((o) => line.start < o.end + 0.5 && line.end > o.start - 0.5), `microphone line at ${line.start} s is not the owner`);
+    assert.equal(line.speaker, 'Me');
+    assert.equal(line.labelSource, 'self');
+  }
+  const theirs = first.lines.filter((l) => l.track === 'system');
+  assert.ok(theirs.length >= 6);
+  assert.ok(first.clusters.length >= 1);
+  assert.match(theirs[0].speaker, /^Speaker \d+$/);
+});
+
+v2test('the waveform and the audio can be fetched, with byte ranges', async () => {
+  const peaks = (await call('GET', `/api/v2/meetings/${first.id}/peaks`)).json;
+  assert.equal(peaks.perSecond, 25);
+  assert.ok(peaks.mic.length > 1400 && peaks.system.length === peaks.mic.length);
+  assert.ok(Math.max(...peaks.system) > 40);
+  const whole = await call('GET', `/api/v2/meetings/${first.id}/audio/system`);
+  assert.equal(whole.status, 200);
+  assert.equal(whole.headers.get('content-type'), 'audio/flac');
+  assert.equal(whole.buffer.subarray(0, 4).toString('latin1'), 'fLaC');
+  const part = await call('GET', `/api/v2/meetings/${first.id}/audio/system`, undefined, { Range: 'bytes=100-199' });
+  assert.equal(part.status, 206);
+  assert.equal(part.buffer.length, 100);
+  assert.equal(part.headers.get('content-range'), `bytes 100-199/${whole.buffer.length}`);
+  assert.deepEqual(part.buffer, whole.buffer.subarray(100, 200));
+  assert.equal((await call('GET', '/api/v2/meetings/..%2F..%2Fconfig/audio/mic')).status, 400);
+});
+
+v2test('the switch decides what is read; both transcripts stay stored', async () => {
+  const id = first.id;
+  const md = () => fs.readFileSync(path.join(tmp, 'data', 'transcripts', stored(id).mdFile), 'utf8');
+  assert.match(md(), /Recorded and transcribed on this computer by nottee/);
+  assert.match(md(), /english line 1/);
+  assert.doesNotMatch(md(), /caption 0/);
+  let list = (await call('GET', '/api/meetings')).json.meetings.find((m) => m.id === id);
+  assert.equal(list.source, 'recording');
+  assert.equal((await call('GET', '/api/meetings?q=english%20line')).json.meetings.some((m) => m.id === id), true);
+
+  assert.equal((await call('PUT', '/api/v2/mode', { mode: 'captions' })).status, 200);
+  assert.match(md(), /Google Meet live captions/);
+  assert.match(md(), /caption 0/);
+  assert.doesNotMatch(md(), /english line 1/);
+  list = (await call('GET', '/api/meetings')).json.meetings.find((m) => m.id === id);
+  assert.equal(list.source, 'captions');
+  assert.equal((await call('GET', '/api/meetings?q=english%20line')).json.meetings.length, 0);
+  assert.equal((await call('GET', '/api/meetings?q=caption%200')).json.meetings.some((m) => m.id === id), true);
+  const raw = stored(id);
+  assert.ok(raw.segments.length > 0 && raw.entries.length > 0, 'switching changes no stored data');
+  assert.equal(hub.v2.engine.child, null, 'the engine is stopped in captions mode');
+
+  assert.equal((await call('PUT', '/api/v2/mode', { mode: 'recording' })).status, 200);
+  await waitFor(async () => (await call('GET', '/api/v2/status')).json.engine.state === 'ready', 'the engine after switching back');
+  assert.match(md(), /english line 1/);
+  const exported = await call('GET', `/api/meetings/${id}/export?format=txt`);
+  assert.match(exported.buffer.toString('utf8'), /english line 1/);
+});
+
+let alice;
+
+v2test('naming a speaker creates a person; Meet caption names are offered as hints', async () => {
+  const cluster = first.clusters[0];
+  assert.ok(['Alice Example', 'Bob Example'].includes(cluster.captionHint), `hint "${cluster.captionHint}"`);
+  const res = await call('POST', `/api/v2/meetings/${first.id}/clusters/${cluster.id}/name`, { name: 'Alice Example' });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  alice = res.json.person;
+  assert.match(alice.id, /^p_[0-9a-f]{8}$/);
+  assert.ok(alice.sampleCount >= 1);
+  const after = await view(first.id);
+  const named = after.clusters.find((c) => c.id === cluster.id);
+  assert.equal(named.name, 'Alice Example');
+  assert.equal(named.labelSource, 'manual');
+  assert.ok(after.lines.some((l) => l.speaker === 'Alice Example'));
+  assert.match(fs.readFileSync(path.join(tmp, 'data', 'transcripts', stored(first.id).mdFile), 'utf8'), /\*\*Alice Example\*\*/);
+  assert.ok(fs.existsSync(path.join(tmp, 'data', 'people', `${alice.id}.npz`)));
+  const samples = (await call('GET', `/api/v2/people/${alice.id}/samples`)).json.samples;
+  assert.ok(samples.length >= 1 && samples[0].meeting === first.id && samples[0].playable);
+});
+
+let second;
+
+v2test('the next meeting recognises that person without input', async () => {
+  second = await runMeeting('20260303-1000-abc-defg-hij-m002', { captions: false });
+  const known = second.clusters.find((c) => c.personId === alice.id);
+  assert.ok(known, `clusters: ${JSON.stringify(second.clusters)}`);
+  assert.equal(known.labelSource, 'auto');
+  assert.ok(known.confidence > 0.6, `confidence ${known.confidence}`);
+  assert.ok(second.lines.some((l) => l.speaker === 'Alice Example' && l.labelSource === 'auto'));
+  // An automatic label is not a confirmation: it adds no samples by itself.
+  const person = (await call('GET', '/api/v2/people')).json.people.find((p) => p.id === alice.id);
+  assert.equal(person.sampleCount, alice.sampleCount);
+});
+
+v2test('rejecting a wrong label is remembered and makes matching stricter', async () => {
+  const before = (await call('GET', '/api/v2/people')).json.autoThreshold;
+  const cluster = second.clusters.find((c) => c.personId === alice.id);
+  const res = await call('POST', `/api/v2/meetings/${second.id}/clusters/${cluster.id}/reject`, { personId: alice.id });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  const after = await view(second.id);
+  const same = after.clusters.find((c) => c.id === cluster.id);
+  assert.equal(same.personId, null);
+  assert.equal(same.suggestion, null, 'the rejected person is not offered again');
+  assert.match(same.name, /^Speaker \d+$/);
+  const library = (await call('GET', '/api/v2/people')).json;
+  assert.ok(library.autoThreshold > before, `threshold ${before} -> ${library.autoThreshold}`);
+  assert.equal(library.people.find((p) => p.id === alice.id).rejected, 1);
+});
+
+v2test('rename, move one line, merge people, and delete a person with all voice data', async () => {
+  const cluster = second.clusters[0];
+  const bob = (await call('POST', `/api/v2/meetings/${second.id}/clusters/${cluster.id}/name`, { name: 'Bob Example' })).json.person;
+  assert.notEqual(bob.id, alice.id);
+  assert.equal((await call('PATCH', `/api/v2/people/${bob.id}`, { name: 'Robert Example' })).status, 200);
+  assert.ok((await view(second.id)).lines.some((l) => l.speaker === 'Robert Example'));
+
+  const line = (await view(second.id)).lines.find((l) => l.track === 'system');
+  const moved = await call('POST', `/api/v2/meetings/${second.id}/segments/${line.seq}/move`, { cluster: 'new' });
+  assert.equal(moved.status, 200);
+  const withNew = await view(second.id);
+  assert.equal(withNew.clusters.length, second.clusters.length + 1);
+  assert.match(withNew.lines.find((l) => l.seq === line.seq).speaker, /^Speaker \d+$/);
+  assert.equal((await call('POST', `/api/v2/meetings/${second.id}/segments/${line.seq}/move`, { cluster: cluster.id })).status, 200);
+  assert.equal((await view(second.id)).lines.find((l) => l.seq === line.seq).speaker, 'Robert Example');
+  const mic = withNew.lines.find((l) => l.track === 'mic');
+  assert.equal((await call('POST', `/api/v2/meetings/${second.id}/segments/${mic.seq}/move`, { cluster: 'new' })).status, 404, 'the owner\'s own lines cannot be moved');
+
+  const merged = await call('POST', '/api/v2/people/merge', { from: bob.id, to: alice.id });
+  assert.equal(merged.status, 200, JSON.stringify(merged.json));
+  assert.ok((await view(second.id)).lines.some((l) => l.speaker === 'Alice Example'));
+  assert.equal(fs.existsSync(path.join(tmp, 'data', 'people', `${bob.id}.npz`)), false);
+
+  assert.equal((await call('DELETE', `/api/v2/people/${alice.id}`)).status, 200);
+  assert.equal(fs.existsSync(path.join(tmp, 'data', 'people', `${alice.id}.npz`)), false);
+  assert.deepEqual((await call('GET', '/api/v2/people')).json.people, []);
+  for (const id of [first.id, second.id]) {
+    const v = await view(id);
+    assert.ok(v.lines.every((l) => l.speaker !== 'Alice Example'));
+    assert.ok(v.clusters.every((c) => c.personId === null));
+    assert.doesNotMatch(JSON.stringify(stored(id)), new RegExp(alice.id));
+  }
+});
+
+v2test('retention: audio stays lossless until labelled, then follows the setting', async () => {
+  const dir = path.join(tmp, 'data', 'audio', first.id);
+  assert.ok(fs.existsSync(path.join(dir, 'system.flac')), 'unlabelled meetings keep lossless audio');
+  const before = fs.statSync(path.join(dir, 'system.flac')).size;
+  assert.equal((await call('POST', `/api/v2/meetings/${first.id}/labelled`, { done: true })).status, 200);
+  await waitFor(() => stored(first.id).audio.format === 'opus', 'the audio to be compressed');
+  assert.equal(fs.existsSync(path.join(dir, 'system.flac')), false);
+  const after = fs.statSync(path.join(dir, 'system.opus')).size;
+  assert.ok(after < before / 2, `${before} -> ${after} bytes`);
+  const audio = await call('GET', `/api/v2/meetings/${first.id}/audio/system`);
+  assert.equal(audio.headers.get('content-type'), 'audio/ogg');
+  assert.equal(audio.buffer.subarray(0, 4).toString('latin1'), 'OggS');
+
+  // "Delete after 7 days": nothing happens before the seven days are over.
+  assert.equal((await call('PUT', '/api/v2/settings', { retention: '7d' })).status, 200);
+  await call('POST', `/api/v2/meetings/${second.id}/labelled`, { done: true });
+  await hub.v2.applyRetention();
+  assert.ok(fs.existsSync(path.join(tmp, 'data', 'audio', second.id, 'system.flac')));
+  hub.store.mutate(second.id, (m) => { m.v2.labelledAt = new Date(Date.now() - 8 * 86400000).toISOString(); });
+  await hub.v2.applyRetention();
+  assert.equal(fs.existsSync(path.join(tmp, 'data', 'audio', second.id, 'system.flac')), false);
+  const gone = stored(second.id);
+  assert.equal(gone.audio.system, null);
+  assert.ok(gone.segments.length > 0, 'the transcript stays');
+  await call('PUT', '/api/v2/settings', { retention: 'lossless' });
+});
+
+v2test('a manual recording works without a Meet tab and can be transcribed again', async () => {
+  const started = await call('POST', '/api/v2/record/start', { title: 'Phone call' });
+  assert.equal(started.status, 200, JSON.stringify(started.json));
+  const id = started.json.id;
+  assert.equal((await call('POST', '/api/v2/record/start', { title: 'Second' })).status, 409);
+  await waitFor(async () => {
+    const s = (await call('GET', '/api/v2/status')).json;
+    return s.recording && s.recording.status && s.recording.status.elapsedS >= 20;
+  }, 'the manual recording');
+  assert.equal((await call('POST', '/api/v2/record/stop', {})).status, 200);
+  const done = await waitFor(async () => { const v = await view(id); return v.v2 && v.v2.state === 'done' ? v : null; }, 'its transcript');
+  assert.equal(done.platform, 'manual');
+  assert.equal(done.title, 'Phone call');
+  assert.equal(done.whisper.task, 'translate');
+  assert.match(done.lines[0].text, /^english line/);
+
+  const again = await call('POST', `/api/v2/meetings/${id}/transcribe`, { task: 'transcribe', language: 'ml' });
+  assert.equal(again.status, 200, JSON.stringify(again.json));
+  const redone = await waitFor(async () => { const v = await view(id); return v.v2.state === 'done' && v.whisper.task === 'transcribe' ? v : null; }, 'the second transcript');
+  assert.match(redone.lines[0].text, /^spoken line/);
+  assert.equal(redone.whisper.language, 'ml');
+});
+
+v2test('deleting a meeting moves its audio to the trash folder too', async () => {
+  const dir = path.join(tmp, 'data', 'audio', first.id);
+  assert.ok(fs.existsSync(dir));
+  assert.equal((await call('DELETE', `/api/meetings/${first.id}`)).status, 200);
+  assert.equal(fs.existsSync(dir), false);
+  const trashed = fs.readdirSync(path.join(tmp, 'data', 'trash'));
+  assert.ok(trashed.some((name) => name.startsWith(first.id) && name.endsWith('.audio')), trashed.join(', '));
+});
+
+v2test('a broken engine does not break caption capture', async () => {
+  hub.v2.engine.child.kill();
+  await waitFor(() => hub.v2.engine.state !== 'ready', 'the engine to be gone');
+  const res = await call('PUT', '/api/ingest/20260304-1100-v1alive-bbbb', { title: 'Still works', startedAt: '2026-03-04T11:00:00.000Z', status: 'ended', entries: [{ seq: 0, speaker: 'Alice', text: 'Captions carry on', at: '2026-03-04T11:00:05.000Z' }] });
+  assert.equal(res.status, 200);
+  assert.equal((await call('GET', '/api/meetings?q=carry%20on')).json.meetings.length, 1);
+});

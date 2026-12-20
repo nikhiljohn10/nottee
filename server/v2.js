@@ -1,0 +1,1022 @@
+'use strict';
+// nottee v2 on the hub side: starts the Python engine, drives the recorder
+// from the meeting start and end the extension already reports, queues the
+// Whisper transcription, and keeps speaker labels and the voiceprint library
+// in step with the meeting records.
+//
+// Everything here is behind the switch `config.mode`. In 'captions' mode
+// (v1) the engine is not started and nothing is recorded. If the engine is
+// missing or broken, caption capture keeps working: nothing in v1 calls into
+// this file except through the hooks at the bottom of createV2().
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
+
+const configFile = require('./config');
+const v2view = require('./v2view');
+const { Store } = require('./store');
+
+const RETENTION = new Set(['compress', 'lossless', '30d', '7d']);
+const TASKS = new Set(['translate', 'transcribe']);
+const AUDIO_TYPES = { '.flac': 'audio/flac', '.opus': 'audio/ogg' };
+const SETTLE_MS = Number(process.env.NOTTEE_V2_SETTLE_MS || 20000);
+const POLL_MS = Number(process.env.NOTTEE_V2_POLL_MS || 1000);
+
+function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onTranscribed = () => {} }) {
+  const root = configFile.ROOT;
+  const python = process.env.NOTTEE_ENGINE_PYTHON || path.join(root, 'engine', '.venv', 'Scripts', 'python.exe');
+  const token = crypto.randomBytes(24).toString('hex');
+  const engine = { state: 'off', child: null, error: '', log: [], health: null, restarts: 0, stopping: false, starting: null };
+  const recording = { id: '', manual: false, status: null, starting: false, lastSound: 0, warnings: new Set() };
+  const monitor = { on: false, until: 0 };
+  const jobs = new Map(); // meeting id -> { jobId, progress, step, state }
+  const settleTimers = new Map();
+  let pollTimer = null;
+  let closed = false;
+
+  const mode = () => (getConfig().mode === 'recording' ? 'recording' : 'captions');
+  const engineConfig = () => ({ ...configFile.defaults().engine, ...(getConfig().engine || {}) });
+  const enginePort = () => Number(process.env.NOTTEE_ENGINE_PORT) || Number(engineConfig().port) || 4318;
+  const installed = () => fs.existsSync(python);
+  const audioDir = (id) => {
+    if (!Store.validId(id)) throw Object.assign(new Error('Invalid meeting id'), { status: 400 });
+    return path.join(store.dataDir, 'audio', id);
+  };
+  const fail = (status, message) => Object.assign(new Error(message), { status });
+
+  /* ---------- engine process ---------- */
+
+  async function call(method, pathname, body) {
+    const res = await fetch(`http://127.0.0.1:${enginePort()}${pathname}`, {
+      method,
+      headers: { 'X-Nottee-Token': token, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(method === 'GET' ? 8000 : 120000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw fail(res.status === 404 ? 404 : res.status === 400 ? 400 : 502, data.error || `The engine answered ${res.status}`);
+    return data;
+  }
+
+  function startEngine() {
+    if (engine.starting) return engine.starting;
+    if (engine.state === 'ready') return Promise.resolve();
+    if (!installed()) {
+      engine.state = 'missing';
+      engine.error = 'The recording engine is not installed. Run engine\\setup.cmd once.';
+      return Promise.reject(fail(503, engine.error));
+    }
+    engine.state = 'starting';
+    engine.error = '';
+    engine.stopping = false;
+    engine.starting = new Promise((resolve, reject) => {
+      const child = spawn(python, ['-m', 'nottee_engine', '--port', String(enginePort()), '--data', store.dataDir], {
+        cwd: path.join(root, 'engine'),
+        env: { ...process.env, NOTTEE_ENGINE_TOKEN: token, NOTTEE_ENGINE_WATCH_PARENT: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' },
+        stdio: ['ignore', 'ignore', 'pipe'],
+        windowsHide: true,
+      });
+      engine.child = child;
+      let settled = false;
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (text) => {
+        for (const line of String(text).split(/\r?\n/)) {
+          if (!line.trim()) continue;
+          engine.log.push(line);
+          if (engine.log.length > 60) engine.log.shift();
+          if (process.env.NOTTEE_ENGINE_LOG) console.error(line);
+        }
+      });
+      child.on('error', (err) => {
+        engine.state = 'failed';
+        engine.error = `The engine could not be started: ${err.message}`;
+        if (!settled) { settled = true; reject(fail(503, engine.error)); }
+      });
+      child.on('exit', (code) => {
+        const wasReady = engine.state === 'ready';
+        engine.child = null;
+        engine.health = null;
+        if (engine.stopping || closed) {
+          engine.state = 'off';
+        } else {
+          engine.state = 'failed';
+          engine.error = `The engine stopped (exit code ${code}). ${engine.log.slice(-3).join(' ')}`.trim();
+          console.error(`[nottee] ${engine.error}`);
+          onEngineLost(wasReady);
+        }
+        if (!settled) { settled = true; reject(fail(503, engine.error || 'The engine stopped while starting.')); }
+        broadcast({ type: 'v2:status' });
+      });
+      const deadline = Date.now() + 40000;
+      const probe = async () => {
+        if (settled) return;
+        try {
+          engine.health = await call('GET', '/health');
+          engine.state = 'ready';
+          engine.restarts = 0;
+          settled = true;
+          resolve();
+          broadcast({ type: 'v2:status' });
+          resumePending();
+        } catch {
+          if (Date.now() > deadline) {
+            engine.state = 'failed';
+            engine.error = 'The engine did not answer within 40 seconds.';
+            settled = true;
+            try { child.kill(); } catch { /* already gone */ }
+            reject(fail(503, engine.error));
+          } else {
+            setTimeout(probe, 300);
+          }
+        }
+      };
+      setTimeout(probe, 300);
+    }).finally(() => { engine.starting = null; });
+    engine.starting.catch(() => {});
+    return engine.starting;
+  }
+
+  async function stopEngine() {
+    const child = engine.child;
+    engine.stopping = true;
+    if (!child) { engine.state = 'off'; return; }
+    try { await call('POST', '/shutdown', {}); } catch { /* it may already be gone */ }
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } resolve(); }, 4000);
+      child.once('exit', () => { clearTimeout(timer); resolve(); });
+    });
+    engine.state = 'off';
+  }
+
+  // The engine died on its own. Say so on the meeting that was being
+  // recorded, start it again, and carry on recording as a new part.
+  function onEngineLost(wasReady) {
+    const id = recording.id;
+    for (const [meetingId, job] of jobs) {
+      if (job.state === 'running' || job.state === 'queued') {
+        jobs.delete(meetingId);
+        store.mutate(meetingId, (m) => { m.v2 = { ...(m.v2 || {}), state: 'recorded', error: 'The engine stopped during the transcription. It will be tried again.' }; });
+      }
+    }
+    if (id) {
+      recording.id = '';
+      recording.status = null;
+      store.mutate(id, (m) => {
+        m.v2 = { ...(m.v2 || {}), error: 'The recording engine stopped during this meeting. Part of the audio may be missing.' };
+        m.audio = { ...(m.audio || {}), warnings: [...new Set([...((m.audio && m.audio.warnings) || []), 'engine-lost'])] };
+      });
+    }
+    if (mode() !== 'recording' || closed || !wasReady) return;
+    engine.restarts += 1;
+    if (engine.restarts > 5) return;
+    setTimeout(() => {
+      if (closed || mode() !== 'recording') return;
+      startEngine().then(() => {
+        const meeting = id && store.get(id);
+        if (meeting && meeting.status === 'live') startRecording(id).catch(() => {});
+      }).catch(() => {});
+    }, 1500 * engine.restarts);
+  }
+
+  async function ready() {
+    if (mode() !== 'recording') throw fail(409, 'Recording (v2) is switched off. Switch to Recording first.');
+    await startEngine();
+  }
+
+  /* ---------- recording ---------- */
+
+  // Two things can ask for the same recording at the same moment (the
+  // meeting's change event and the Record button): both get the same promise.
+  const starting = new Map();
+  function startRecording(id) {
+    if (!starting.has(id)) starting.set(id, beginRecording(id).finally(() => starting.delete(id)));
+    return starting.get(id);
+  }
+
+  async function beginRecording(id) {
+    if (recording.id === id) return;
+    while (recording.starting) await new Promise((resolve) => setTimeout(resolve, 50));
+    if (recording.id === id) return;
+    if (recording.id) {
+      store.mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: (m.v2 && m.v2.state) || 'not-recorded', error: 'Not recorded: another meeting was being recorded at the same time.' }; });
+      return;
+    }
+    recording.starting = true;
+    clearTimeout(settleTimers.get(id));
+    settleTimers.delete(id);
+    try {
+      await ready();
+      if (monitor.on) monitor.on = false;
+      const meeting = store.get(id);
+      if (!meeting || meeting.status !== 'live') return;
+      const startedAt = (meeting.audio && meeting.audio.startedAt) || new Date().toISOString();
+      const cfg = engineConfig();
+      recording.status = await call('POST', '/record/start', { meetingId: id, dir: audioDir(id), mic: cfg.micDevice, system: cfg.systemDevice, startedAt });
+      recording.id = id;
+      recording.manual = meeting.platform === 'manual';
+      recording.lastSound = Date.now();
+      recording.warnings = new Set((meeting.audio && meeting.audio.warnings) || []);
+      store.mutate(id, (m) => {
+        m.audio = { ...(m.audio || {}), startedAt, sampleRate: 16000 };
+        m.v2 = { state: 'recording' };
+      });
+      schedulePoll();
+    } catch (err) {
+      store.mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: (m.v2 && m.v2.state) || 'not-recorded', error: `Not recorded: ${err.message}` }; });
+      console.error(`[nottee] Could not start recording ${id}: ${err.message}`);
+    } finally {
+      recording.starting = false;
+      broadcast({ type: 'v2:status' });
+    }
+  }
+
+  async function stopRecording(id, { transcribe = true } = {}) {
+    if (recording.id !== id) return;
+    recording.id = '';
+    const warnings = [...recording.warnings];
+    let result = null;
+    let error = '';
+    try {
+      result = await call('POST', '/record/stop', {});
+    } catch (err) {
+      error = `The recording could not be closed properly: ${err.message}`;
+    }
+    recording.status = null;
+    store.mutate(id, (m) => {
+      const tracks = (result && result.tracks) || {};
+      const present = new Set((result && result.present) || []);
+      const missing = ['mic', 'system'].filter((t) => !present.has(t));
+      m.audio = {
+        ...(m.audio || {}),
+        mic: present.has('mic') ? 'mic.flac' : null,
+        system: present.has('system') ? 'system.flac' : null,
+        format: 'flac',
+        durationMs: (result && result.durationMs) || 0,
+        sampleRate: 16000,
+        devices: { mic: (tracks.mic && tracks.mic.device) || '', system: (tracks.system && tracks.system.device) || '' },
+        warnings: [...new Set([...warnings, ...missing.map((t) => `${t}-absent`)])],
+      };
+      if (result && result.stopReason) m.audio.stopReason = result.stopReason;
+      m.v2 = { state: present.size ? 'recorded' : 'not-recorded', error: error || (present.size ? '' : 'Nothing was recorded: no audio source could be opened.') };
+    });
+    broadcast({ type: 'v2:status' });
+    if (transcribe && result && (result.present || []).length) scheduleTranscription(id);
+  }
+
+  // A meeting that is rejoined within moments continues the same recording,
+  // so wait a little before transcribing. Safe to call more than once.
+  function scheduleTranscription(id) {
+    if (settleTimers.has(id) || jobs.has(id) || closed) return;
+    settleTimers.set(id, setTimeout(() => {
+      settleTimers.delete(id);
+      const meeting = store.get(id);
+      if (meeting && meeting.status === 'ended' && recording.id !== id && meeting.v2 && meeting.v2.state === 'recorded') {
+        queueTranscription(id).catch((err) => console.error(`[nottee] ${id}: ${err.message}`));
+      }
+    }, SETTLE_MS));
+  }
+
+  function schedulePoll() {
+    if (pollTimer || closed) return;
+    pollTimer = setInterval(poll, POLL_MS);
+    pollTimer.unref();
+  }
+
+  async function poll() {
+    const active = recording.id || monitor.on || [...jobs.values()].some((j) => j.state === 'running' || j.state === 'queued');
+    if (!active || engine.state !== 'ready') {
+      if (!active) { clearInterval(pollTimer); pollTimer = null; }
+      return;
+    }
+    try {
+      if (recording.id || monitor.on) {
+        if (monitor.on && !recording.id && Date.now() > monitor.until) {
+          monitor.on = false;
+          await call('POST', '/monitor', { on: false });
+        }
+        const status = await call('GET', '/record/status');
+        recording.status = status;
+        if (recording.id) {
+          for (const w of status.warnings || []) recording.warnings.add(w.code);
+          const heard = Object.values(status.tracks || {}).some((t) => t.levelDb > -50);
+          if (heard) recording.lastSound = Date.now();
+          // Captions can be off or quiet for a long time while people still
+          // talk. As long as there is sound, the meeting stays open.
+          const idleLimit = Math.max(1, Number(getConfig().staleMinutes) || 10) * 60000;
+          if (recording.manual || Date.now() - recording.lastSound < idleLimit) store.touch(recording.id);
+          if (status.mode === 'idle') {
+            // The engine stopped the recording itself (disk full).
+            const id = recording.id;
+            recording.id = '';
+            store.mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), error: status.stopReason || 'The recording stopped.' }; });
+            store.update(id, { status: 'ended' });
+          }
+        }
+        broadcast({ type: 'v2:levels', meetingId: recording.id, status });
+      }
+      for (const [id, job] of jobs) {
+        if (job.state !== 'running' && job.state !== 'queued') continue;
+        const info = await call('GET', `/jobs/${job.jobId}`);
+        Object.assign(job, { state: info.state, progress: info.progress, step: info.step });
+        broadcast({ type: 'v2:job', id, state: info.state, progress: info.progress, step: info.step });
+        if (info.state === 'done') finishTranscription(id);
+        else if (info.state === 'error') {
+          jobs.delete(id);
+          store.mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: info.error || 'The transcription failed.' }; });
+        }
+      }
+    } catch (err) {
+      if (process.env.NOTTEE_ENGINE_LOG) console.error('[nottee] poll:', err.message);
+    }
+  }
+
+  /* ---------- transcription ---------- */
+
+  async function queueTranscription(id, options = {}) {
+    await ready();
+    const meeting = store.get(id);
+    if (!meeting) throw fail(404, 'Meeting not found');
+    if (!meeting.audio || !(meeting.audio.mic || meeting.audio.system)) throw fail(400, 'This meeting has no audio to transcribe.');
+    if (recording.id === id) throw fail(409, 'This meeting is still being recorded.');
+    const cfg = engineConfig();
+    const spec = {
+      meetingId: id,
+      dir: audioDir(id),
+      language: typeof options.language === 'string' && options.language ? options.language : (meeting.whisperOptions && meeting.whisperOptions.language) || cfg.language,
+      task: TASKS.has(options.task) ? options.task : (meeting.whisperOptions && meeting.whisperOptions.task) || cfg.task,
+      keepOriginal: typeof options.keepOriginal === 'boolean' ? options.keepOriginal : Boolean(cfg.keepOriginal),
+      model: cfg.model,
+      computeType: cfg.computeType,
+    };
+    const info = await call('POST', '/jobs', spec);
+    jobs.set(id, { jobId: info.id, state: info.state, progress: info.progress, step: info.step });
+    store.mutate(id, (m) => {
+      m.whisperOptions = { language: spec.language, task: spec.task };
+      m.v2 = { ...(m.v2 || {}), state: 'transcribing', error: '' };
+    });
+    schedulePoll();
+    return info;
+  }
+
+  function finishTranscription(id) {
+    jobs.delete(id);
+    let result;
+    try {
+      result = JSON.parse(fs.readFileSync(path.join(audioDir(id), 'result.json'), 'utf8'));
+    } catch (err) {
+      store.mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: `The transcription result could not be read: ${err.message}` }; });
+      return;
+    }
+    if (!result.ok) {
+      store.mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: result.error || 'The transcription failed.' }; });
+      return;
+    }
+    const rev = v2view.loadPeople(store.dataDir).rev;
+    store.mutate(id, (m) => {
+      m.segments = result.segments.map((s) => ({
+        id: s.id, track: s.track, start: s.start, end: s.end, text: s.text, words: s.words || [],
+        cluster: s.cluster == null ? null : s.cluster, personId: null,
+        labelSource: s.track === 'mic' ? 'self' : null,
+      }));
+      m.clusters = {};
+      for (const [key, c] of Object.entries(result.clusters || {})) {
+        m.clusters[key] = { seconds: c.seconds, samples: c.samples, personId: null, labelSource: null, confidence: 0, suggestion: null, rejected: [] };
+        applyMatch(m.clusters[key], c.match);
+      }
+      m.turns = result.turns || [];
+      m.original = result.original || [];
+      m.whisper = result.whisper;
+      m.echo = { ...result.echo, droppedLines: result.droppedEchoLines || 0 };
+      m.transcriptSource = 'whisper';
+      m.matchedRev = rev;
+      if (result.durationMs && m.audio) m.audio.durationMs = result.durationMs;
+      const hints = v2view.captionHints(m);
+      for (const [key, name] of Object.entries(hints)) if (m.clusters[key]) m.clusters[key].captionHint = name;
+      m.v2 = { state: 'done', error: '', notes: (result.whisper && result.whisper.notes) || [] };
+    });
+    onTranscribed(id);
+  }
+
+  // An automatic match labels the group; a middling one is only offered.
+  function applyMatch(cluster, match) {
+    if (cluster.personId && cluster.labelSource !== 'auto') return;
+    cluster.suggestion = null;
+    if (cluster.labelSource === 'auto') { cluster.personId = null; cluster.labelSource = null; cluster.confidence = 0; }
+    if (!match || !match.personId || (cluster.rejected || []).includes(match.personId)) return;
+    if (match.decision === 'auto') {
+      cluster.personId = match.personId;
+      cluster.labelSource = 'auto';
+      cluster.confidence = match.score;
+    } else if (match.decision === 'suggest') {
+      cluster.suggestion = { personId: match.personId, score: match.score };
+    }
+  }
+
+  // The library changed since this meeting was last compared with it.
+  async function rematch(id) {
+    const meeting = store.get(id);
+    if (!meeting || !v2view.hasTranscript(meeting) || engine.state !== 'ready') return;
+    const rev = v2view.loadPeople(store.dataDir).rev;
+    if (meeting.matchedRev === rev) return;
+    const open = Object.values(meeting.clusters || {}).some((c) => !c.personId || c.labelSource === 'auto');
+    if (!open) { store.mutate(id, (m) => { m.matchedRev = rev; }); return; }
+    const rejected = {};
+    for (const [key, c] of Object.entries(meeting.clusters || {})) rejected[key] = c.rejected || [];
+    let answer;
+    try {
+      answer = await call('POST', '/match', { dir: audioDir(id), rejected });
+    } catch { return; }
+    store.mutate(id, (m) => {
+      for (const [key, c] of Object.entries(m.clusters || {})) applyMatch(c, answer.matches[key]);
+      m.matchedRev = answer.rev;
+    });
+  }
+
+  // After the engine comes up: carry on with meetings that were recorded but
+  // never transcribed (the hub was closed, or v2 was switched off).
+  function resumePending() {
+    for (const summary of store.list()) {
+      if (!summary.v2 || jobs.has(summary.id) || summary.status === 'live') continue;
+      if (summary.v2.state === 'recorded' || summary.v2.state === 'transcribing') {
+        queueTranscription(summary.id).catch((err) => console.error(`[nottee] ${summary.id}: ${err.message}`));
+      } else if (summary.v2.state === 'recording') {
+        // The hub was closed during this recording.
+        store.mutate(summary.id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'recorded', error: 'nottee was closed during this recording. The audio up to then was kept.' }; });
+        recoverRecording(summary.id);
+      }
+    }
+  }
+
+  // Part files left by a recording that was never closed still hold the audio.
+  function recoverRecording(id) {
+    const dir = audioDir(id);
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch { return; }
+    const present = [];
+    for (const track of ['mic', 'system']) {
+      const part = names.filter((n) => n.startsWith(`${track}.part`)).sort().pop();
+      if (!names.includes(`${track}.flac`) && part) {
+        try { fs.renameSync(path.join(dir, part), path.join(dir, `${track}.flac`)); } catch { continue; }
+      }
+      if (names.includes(`${track}.flac`) || part) present.push(track);
+    }
+    store.mutate(id, (m) => {
+      m.audio = { ...(m.audio || {}), mic: present.includes('mic') ? 'mic.flac' : null, system: present.includes('system') ? 'system.flac' : null, format: 'flac', sampleRate: 16000 };
+      if (!present.length) m.v2 = { state: 'not-recorded', error: 'nottee was closed during this recording and no audio was found.' };
+    });
+    if (present.length) queueTranscription(id).catch(() => {});
+  }
+
+  /* ---------- labels ---------- */
+
+  function clusterOf(meeting, key) {
+    const cluster = meeting.clusters && meeting.clusters[String(key)];
+    if (!cluster) throw fail(404, 'No such speaker in this meeting');
+    return cluster;
+  }
+
+  // Name a speaker group. The group's voice samples join that person, so the
+  // next meeting recognises them. `kind` records how the label came about.
+  async function nameCluster(id, key, { personId, name, kind = 'manual' }) {
+    await ready();
+    const meeting = store.get(id);
+    if (!meeting) throw fail(404, 'Meeting not found');
+    const cluster = clusterOf(meeting, key);
+    const score = kind === 'suggestion' ? (cluster.suggestion && cluster.suggestion.score) : kind === 'auto' ? cluster.confidence : undefined;
+    const answer = await call('POST', '/label', {
+      dir: audioDir(id), meetingId: id, cluster: Number(key), personId, name,
+      previousPersonId: cluster.labelSource && cluster.labelSource !== 'auto' ? cluster.personId : undefined,
+      score, kind,
+    });
+    store.mutate(id, (m) => {
+      const c = m.clusters[String(key)];
+      c.personId = answer.person.id;
+      c.labelSource = 'manual';
+      c.confidence = 1;
+      c.suggestion = null;
+      c.rejected = (c.rejected || []).filter((p) => p !== answer.person.id);
+      markLabelled(m);
+    });
+    afterLibraryChange(id);
+    return answer.person;
+  }
+
+  // "This is not them": remembered for this group and in the library.
+  async function rejectCluster(id, key, personId) {
+    await ready();
+    const meeting = store.get(id);
+    if (!meeting) throw fail(404, 'Meeting not found');
+    const cluster = clusterOf(meeting, key);
+    const wasAuto = cluster.personId === personId && cluster.labelSource === 'auto';
+    const wasManual = cluster.personId === personId && cluster.labelSource === 'manual';
+    const score = wasAuto ? cluster.confidence : cluster.suggestion && cluster.suggestion.personId === personId ? cluster.suggestion.score : undefined;
+    await call('POST', '/reject', { dir: audioDir(id), meetingId: id, cluster: Number(key), personId, score, kind: wasAuto ? 'auto' : 'suggestion', wasLabelled: wasManual });
+    store.mutate(id, (m) => {
+      const c = m.clusters[String(key)];
+      c.rejected = [...new Set([...(c.rejected || []), personId])];
+      if (c.personId === personId) { c.personId = null; c.labelSource = null; c.confidence = 0; }
+      if (c.suggestion && c.suggestion.personId === personId) c.suggestion = null;
+      m.matchedRev = -1;
+    });
+    await rematch(id);
+  }
+
+  async function unnameCluster(id, key) {
+    await ready();
+    const meeting = store.get(id);
+    if (!meeting) throw fail(404, 'Meeting not found');
+    const cluster = clusterOf(meeting, key);
+    if (cluster.personId && cluster.labelSource !== 'auto') await call('POST', '/unlabel', { meetingId: id, cluster: Number(key), personId: cluster.personId });
+    store.mutate(id, (m) => {
+      const c = m.clusters[String(key)];
+      c.personId = null; c.labelSource = null; c.confidence = 0;
+      m.matchedRev = -1;
+      if (m.v2) delete m.v2.labelledAt;
+    });
+  }
+
+  // Two groups of one meeting are the same person.
+  async function mergeClusters(id, from, into) {
+    await ready();
+    const meeting = store.get(id);
+    if (!meeting) throw fail(404, 'Meeting not found');
+    const source = clusterOf(meeting, from);
+    clusterOf(meeting, into);
+    if (String(from) === String(into)) throw fail(400, 'Choose two different speakers.');
+    if (source.personId && source.labelSource !== 'auto') await call('POST', '/unlabel', { meetingId: id, cluster: Number(from), personId: source.personId });
+    await call('POST', '/clusters/merge', { dir: audioDir(id), from: Number(from), to: Number(into) });
+    const target = store.get(id).clusters[String(into)];
+    store.mutate(id, (m) => {
+      for (const seg of m.segments) if (seg.cluster === Number(from)) seg.cluster = Number(into);
+      for (const turn of m.turns || []) if (turn.cluster === Number(from)) turn.cluster = Number(into);
+      const a = m.clusters[String(from)];
+      const b = m.clusters[String(into)];
+      b.seconds = Math.round(((b.seconds || 0) + (a.seconds || 0)) * 10) / 10;
+      b.samples = (b.samples || 0) + (a.samples || 0);
+      delete m.clusters[String(from)];
+      m.matchedRev = -1;
+    });
+    // The merged group has more samples now: refresh them on the person.
+    if (target.personId && target.labelSource === 'manual') {
+      await call('POST', '/label', { dir: audioDir(id), meetingId: id, cluster: Number(into), personId: target.personId, kind: 'manual' });
+    }
+    await rematch(id);
+  }
+
+  // One line was put in the wrong group: move just that line.
+  function moveSegment(id, segmentId, target) {
+    const meeting = store.get(id);
+    if (!meeting) throw fail(404, 'Meeting not found');
+    const exists = (meeting.segments || []).some((s) => s.id === segmentId && s.track === 'system');
+    if (!exists) throw fail(404, 'No such line on the computer-sound track');
+    let created = null;
+    store.mutate(id, (m) => {
+      const seg = m.segments.find((s) => s.id === segmentId);
+      if (target === 'new') {
+        const next = Math.max(-1, ...Object.keys(m.clusters || {}).map(Number)) + 1;
+        m.clusters[String(next)] = { seconds: Math.round((seg.end - seg.start) * 10) / 10, samples: 0, personId: null, labelSource: null, confidence: 0, suggestion: null, rejected: [] };
+        seg.cluster = next;
+        created = next;
+      } else {
+        if (!m.clusters[String(target)]) throw fail(404, 'No such speaker in this meeting');
+        seg.cluster = Number(target);
+      }
+      seg.personId = null;
+      seg.labelSource = 'manual';
+    });
+    return created;
+  }
+
+  function markLabelled(m) {
+    const open = Object.values(m.clusters || {}).some((c) => !c.personId);
+    if (!open && m.v2 && !m.v2.labelledAt) m.v2.labelledAt = new Date().toISOString();
+  }
+
+  function afterLibraryChange(exceptId) {
+    // Other recent meetings may now have a match; they catch up when opened.
+    setImmediate(() => { applyRetention(exceptId).catch(() => {}); });
+  }
+
+  /* ---------- people ---------- */
+
+  async function deletePerson(personId) {
+    await ready();
+    await call('POST', `/people/${encodeURIComponent(personId)}/delete`, {});
+    scrubPerson(personId, null);
+  }
+
+  async function mergePeople(from, to) {
+    await ready();
+    const person = await call('POST', '/people/merge', { from, to });
+    scrubPerson(from, to);
+    return person;
+  }
+
+  // A person is gone (or became another one): update every meeting.
+  function scrubPerson(personId, replacement) {
+    for (const summary of store.list()) {
+      const meeting = store.get(summary.id);
+      if (!meeting || !meeting.clusters) continue;
+      const used = Object.values(meeting.clusters).some((c) => c.personId === personId || (c.suggestion && c.suggestion.personId === personId) || (c.rejected || []).includes(personId))
+        || (meeting.segments || []).some((s) => s.personId === personId);
+      if (!used) continue;
+      store.mutate(summary.id, (m) => {
+        for (const c of Object.values(m.clusters)) {
+          if (c.personId === personId) {
+            c.personId = replacement;
+            if (!replacement) { c.labelSource = null; c.confidence = 0; }
+          }
+          if (c.suggestion && c.suggestion.personId === personId) c.suggestion = replacement ? { ...c.suggestion, personId: replacement } : null;
+          c.rejected = (c.rejected || []).filter((p) => p !== personId);
+        }
+        for (const s of m.segments || []) if (s.personId === personId) s.personId = replacement;
+        m.matchedRev = -1;
+        if (!replacement && m.v2) delete m.v2.labelledAt;
+      });
+    }
+  }
+
+  /* ---------- retention ---------- */
+
+  // What happens to audio once a meeting is labelled is the owner's setting.
+  // Until a meeting is labelled its audio stays lossless and is never removed.
+  async function applyRetention(onlyId) {
+    if (mode() !== 'recording') return;
+    const policy = RETENTION.has(engineConfig().retention) ? engineConfig().retention : 'compress';
+    for (const summary of store.list()) {
+      if (onlyId && summary.id !== onlyId) continue;
+      if (!summary.hasAudio || summary.status === 'live') continue;
+      const meeting = store.get(summary.id);
+      if (!meeting || !meeting.v2 || !meeting.v2.labelledAt || meeting.v2.state !== 'done') continue;
+      if (policy === 'compress' && meeting.audio.format !== 'opus') {
+        if (engine.state !== 'ready') continue;
+        try {
+          const answer = await call('POST', '/compress', { dir: audioDir(summary.id) });
+          store.mutate(summary.id, (m) => { m.audio = { ...m.audio, mic: answer.files.mic, system: answer.files.system, format: 'opus', compressedAt: new Date().toISOString() }; });
+        } catch (err) {
+          console.error(`[nottee] Could not compress the audio of ${summary.id}: ${err.message}`);
+        }
+      } else if (policy === '30d' || policy === '7d') {
+        const days = policy === '30d' ? 30 : 7;
+        if (Date.now() - Date.parse(meeting.v2.labelledAt) < days * 86400000) continue;
+        const dir = audioDir(summary.id);
+        for (const name of safeList(dir)) {
+          if (/^(mic|system)\.(flac|opus)$/.test(name) || name === 'peaks.json') fs.rmSync(path.join(dir, name), { force: true });
+        }
+        store.mutate(summary.id, (m) => { m.audio = { ...m.audio, mic: null, system: null, deletedAt: new Date().toISOString(), deletedBy: `retention ${policy}` }; });
+      }
+    }
+  }
+
+  function safeList(dir) {
+    try { return fs.readdirSync(dir); } catch { return []; }
+  }
+
+  function audioBytes() {
+    let total = 0;
+    const base = path.join(store.dataDir, 'audio');
+    for (const id of safeList(base)) {
+      for (const name of safeList(path.join(base, id))) {
+        try { total += fs.statSync(path.join(base, id, name)).size; } catch { /* vanished */ }
+      }
+    }
+    return total;
+  }
+
+  const retentionTimer = setInterval(() => { applyRetention().catch(() => {}); }, 3600000);
+  retentionTimer.unref();
+
+  /* ---------- views ---------- */
+
+  function statusView() {
+    const live = recording.id ? store.index.get(recording.id) : null;
+    return {
+      mode: mode(),
+      engine: {
+        state: mode() === 'recording' ? engine.state : 'off',
+        installed: installed(),
+        error: engine.error,
+        gpu: engine.health && engine.health.gpu,
+        models: engine.health && engine.health.models,
+        standIn: Boolean(engine.health && engine.health.stub),
+      },
+      recording: recording.id ? { meetingId: recording.id, title: live ? live.title : '', manual: recording.manual, status: recording.status } : null,
+      monitor: monitor.on ? recording.status : null,
+      jobs: [...jobs].map(([id, job]) => ({ id, state: job.state, progress: job.progress, step: job.step })),
+      settings: engineConfig(),
+    };
+  }
+
+  function meetingView(meeting) {
+    const config = getConfig();
+    const library = v2view.loadPeople(store.dataDir);
+    const numbers = v2view.clusterNumbers(meeting);
+    const lines = v2view.lines(meeting, { myName: config.myName || '', dataDir: store.dataDir });
+    const person = (id) => (id && library.people.has(id) ? library.people.get(id) : null);
+    const clusters = Object.entries(meeting.clusters || {}).map(([key, c]) => {
+      const who = person(c.personId);
+      const offered = c.suggestion && person(c.suggestion.personId);
+      return {
+        id: Number(key),
+        name: who ? who.name : `Speaker ${numbers.get(Number(key)) || '?'}`,
+        number: numbers.get(Number(key)) || 0,
+        personId: who ? who.id : null,
+        color: who ? who.color : null,
+        labelSource: who ? c.labelSource : null,
+        confidence: who ? c.confidence : 0,
+        suggestion: offered ? { personId: offered.id, name: offered.name, score: c.suggestion.score } : null,
+        captionHint: c.captionHint || '',
+        seconds: c.seconds || 0,
+        samples: c.samples || 0,
+      };
+    }).sort((a, b) => a.number - b.number);
+    const job = jobs.get(meeting.id);
+    return {
+      id: meeting.id,
+      title: (meeting.title || '').trim() || (meeting.code ? `Meeting ${meeting.code}` : 'Untitled meeting'),
+      status: meeting.status,
+      platform: meeting.platform || 'google-meet',
+      startedAt: meeting.startedAt,
+      endedAt: meeting.endedAt || null,
+      url: meeting.url || '',
+      audio: meeting.audio || null,
+      whisper: meeting.whisper || null,
+      whisperOptions: meeting.whisperOptions || null,
+      echo: meeting.echo || null,
+      v2: meeting.v2 || null,
+      job: job ? { state: job.state, progress: job.progress, step: job.step } : null,
+      selfName: v2view.selfName(meeting, config.myName || ''),
+      lines,
+      clusters,
+      original: meeting.original || [],
+      captionCount: (meeting.entries || []).length,
+      people: [...library.people.values()].map((p) => ({ id: p.id, name: p.name, color: p.color })),
+      drive: meeting.drive || null,
+    };
+  }
+
+  /* ---------- HTTP ---------- */
+
+  function serveAudio(req, res, id, track) {
+    const dir = audioDir(id);
+    const file = ['flac', 'opus'].map((ext) => path.join(dir, `${track}.${ext}`)).find((f) => fs.existsSync(f));
+    if (!file) return send(res, 404, { error: 'This meeting has no audio for that track.' });
+    const size = fs.statSync(file).size;
+    const headers = { 'Content-Type': AUDIO_TYPES[path.extname(file)], 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+    if (range && (range[1] || range[2])) {
+      let start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+      let end = range[1] && range[2] ? Number(range[2]) : size - 1;
+      end = Math.min(end, size - 1);
+      if (start > end || start >= size) {
+        res.writeHead(416, { 'Content-Range': `bytes */${size}` });
+        return res.end();
+      }
+      res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
+      return fs.createReadStream(file, { start, end }).pipe(res);
+    }
+    res.writeHead(200, { ...headers, 'Content-Length': size });
+    return fs.createReadStream(file).pipe(res);
+  }
+
+  function applySettings(patch) {
+    const next = { ...getConfig(), engine: engineConfig() };
+    const e = next.engine;
+    if (typeof patch.language === 'string' && /^(auto|[a-z]{2,3})$/.test(patch.language.trim())) e.language = patch.language.trim();
+    if (TASKS.has(patch.task)) e.task = patch.task;
+    if (typeof patch.keepOriginal === 'boolean') e.keepOriginal = patch.keepOriginal;
+    if (RETENTION.has(patch.retention)) e.retention = patch.retention;
+    if (typeof patch.micDevice === 'string') e.micDevice = patch.micDevice.slice(0, 200);
+    if (typeof patch.systemDevice === 'string') e.systemDevice = patch.systemDevice.slice(0, 200);
+    if (['medium', 'large-v3'].includes(patch.model)) e.model = patch.model;
+    if (['int8', 'float32'].includes(patch.computeType)) e.computeType = patch.computeType;
+    saveConfig(next);
+  }
+
+  async function setMode(wanted) {
+    if (wanted !== 'captions' && wanted !== 'recording') throw fail(400, 'Mode must be "captions" or "recording".');
+    if (wanted === mode()) return;
+    if (wanted === 'captions' && recording.id) throw fail(409, 'A meeting is being recorded. Stop the recording before switching to Captions.');
+    saveConfig({ ...getConfig(), mode: wanted });
+    // Markdown files, the mirror folder and the list follow the switch.
+    store.rebuildAll();
+    if (wanted === 'recording') {
+      startEngine().catch(() => {});
+      for (const summary of store.list()) if (summary.status === 'live') startRecording(summary.id).catch(() => {});
+    } else {
+      monitor.on = false;
+      for (const timer of settleTimers.values()) clearTimeout(timer);
+      settleTimers.clear();
+      await stopEngine();
+    }
+    broadcast({ type: 'reloaded' });
+  }
+
+  async function api(req, res, url, parts) {
+    const method = req.method;
+    const body = async () => (method === 'GET' ? {} : readJson(req));
+
+    if (parts[0] === 'status' && method === 'GET') return send(res, 200, statusView());
+    if (parts[0] === 'mode' && method === 'PUT') {
+      await setMode((await body()).mode);
+      return send(res, 200, { ok: true, mode: mode() });
+    }
+    if (parts[0] === 'settings' && method === 'PUT') {
+      applySettings(await body());
+      applyRetention().catch(() => {});
+      return send(res, 200, { ok: true, settings: engineConfig() });
+    }
+    if (parts[0] === 'storage' && method === 'GET') return send(res, 200, { audioBytes: audioBytes() });
+
+    if (parts[0] === 'devices' && method === 'GET') {
+      await ready();
+      return send(res, 200, await call('GET', '/devices'));
+    }
+    if (parts[0] === 'monitor' && method === 'POST') {
+      const on = Boolean((await body()).on);
+      await ready();
+      if (recording.id) return send(res, 200, { ok: true, status: recording.status });
+      const cfg = engineConfig();
+      monitor.on = on;
+      monitor.until = Date.now() + 5 * 60000; // never left open by a forgotten tab
+      recording.status = await call('POST', '/monitor', { on, mic: cfg.micDevice, system: cfg.systemDevice });
+      if (on) schedulePoll();
+      return send(res, 200, { ok: true, status: recording.status });
+    }
+
+    if (parts[0] === 'record' && parts[1] === 'start' && method === 'POST') {
+      await ready();
+      if (recording.id) throw fail(409, 'A recording is already running.');
+      const title = String((await body()).title || '').trim().slice(0, 200) || 'Recording';
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      const id = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}-manual-${crypto.randomBytes(2).toString('hex')}`;
+      store.ingest({ id, title, startedAt: now.toISOString(), status: 'live', entries: [] });
+      store.mutate(id, (m) => { m.platform = 'manual'; m.titleEdited = true; });
+      await startRecording(id);
+      const meeting = store.get(id);
+      if (recording.id !== id) {
+        store.update(id, { status: 'ended' });
+        throw fail(502, (meeting.v2 && meeting.v2.error) || 'The recording could not be started.');
+      }
+      return send(res, 200, { ok: true, id });
+    }
+    if (parts[0] === 'record' && parts[1] === 'stop' && method === 'POST') {
+      const id = recording.id;
+      if (!id) throw fail(409, 'Nothing is being recorded.');
+      store.update(id, { status: 'ended' }); // the change event stops the recorder
+      return send(res, 200, { ok: true, id });
+    }
+
+    if (parts[0] === 'people') {
+      if (parts.length === 1 && method === 'GET') {
+        const library = v2view.loadPeople(store.dataDir);
+        return send(res, 200, { people: [...library.people.values()], autoThreshold: library.autoThreshold, suggestThreshold: library.suggestThreshold });
+      }
+      if (parts[1] === 'merge' && method === 'POST') {
+        const b = await body();
+        return send(res, 200, { ok: true, person: await mergePeople(String(b.from || ''), String(b.to || '')) });
+      }
+      if (parts[1] === 'thresholds' && method === 'PUT') {
+        await ready();
+        const b = await body();
+        return send(res, 200, await call('POST', '/thresholds', { auto: Number.isFinite(b.auto) ? b.auto : undefined, suggest: Number.isFinite(b.suggest) ? b.suggest : undefined }));
+      }
+      const personId = parts[1] || '';
+      if (!/^p_[0-9a-f]{8}$/.test(personId)) throw fail(400, 'Invalid person id');
+      if (parts.length === 2 && method === 'PATCH') {
+        await ready();
+        const b = await body();
+        const patch = {};
+        if (typeof b.name === 'string') patch.name = b.name;
+        if (b.threshold === null || Number.isFinite(b.threshold)) patch.threshold = b.threshold;
+        const person = await call('POST', `/people/${personId}`, patch);
+        if (typeof b.name === 'string') store.rebuildAll();
+        return send(res, 200, { ok: true, person });
+      }
+      if (parts.length === 2 && method === 'DELETE') {
+        await deletePerson(personId);
+        return send(res, 200, { ok: true, note: 'The person and all their voice data were deleted.' });
+      }
+      if (parts[2] === 'samples' && method === 'GET') {
+        await ready();
+        const answer = await call('GET', `/people/${personId}/samples`);
+        const samples = answer.samples.map((s) => {
+          const summary = store.index.get(s.meeting);
+          return { ...s, title: summary ? summary.title : '', startedAt: summary ? summary.startedAt : '', playable: Boolean(summary && summary.hasAudio) };
+        });
+        return send(res, 200, { samples });
+      }
+    }
+
+    if (parts[0] === 'meetings' && parts.length >= 2) {
+      const id = parts[1];
+      if (!Store.validId(id)) throw fail(400, 'Invalid meeting id');
+      const meeting = store.get(id);
+      if (!meeting) throw fail(404, 'Meeting not found');
+
+      if (parts.length === 2 && method === 'GET') {
+        await rematch(id).catch(() => {});
+        return send(res, 200, meetingView(store.get(id)));
+      }
+      if (parts[2] === 'audio' && method === 'GET' && (parts[3] === 'mic' || parts[3] === 'system')) return serveAudio(req, res, id, parts[3]);
+      if (parts[2] === 'peaks' && method === 'GET') {
+        try {
+          return send(res, 200, JSON.parse(fs.readFileSync(path.join(audioDir(id), 'peaks.json'), 'utf8')));
+        } catch {
+          return send(res, 404, { error: 'No waveform for this meeting.' });
+        }
+      }
+      if (parts[2] === 'transcribe' && method === 'POST') {
+        const b = await body();
+        const info = await queueTranscription(id, b);
+        return send(res, 200, { ok: true, job: info });
+      }
+      if (parts[2] === 'labelled' && method === 'POST') {
+        const done = (await body()).done !== false;
+        store.mutate(id, (m) => {
+          m.v2 = { ...(m.v2 || {}) };
+          if (done) m.v2.labelledAt = m.v2.labelledAt || new Date().toISOString();
+          else delete m.v2.labelledAt;
+        });
+        if (done) applyRetention(id).catch(() => {});
+        return send(res, 200, { ok: true });
+      }
+      if (parts[2] === 'clusters' && parts[3] !== undefined && method === 'POST') {
+        const key = parts[3];
+        if (!/^\d{1,4}$/.test(key)) throw fail(400, 'Invalid speaker');
+        const b = await body();
+        if (parts[4] === 'name') {
+          const name = typeof b.name === 'string' ? b.name.trim() : '';
+          const personId = typeof b.personId === 'string' ? b.personId : '';
+          if (!name && !personId) throw fail(400, 'Give a name or choose a person.');
+          const person = await nameCluster(id, key, { personId: personId || undefined, name: personId ? undefined : name, kind: ['suggestion', 'auto', 'caption'].includes(b.kind) ? b.kind : 'manual' });
+          return send(res, 200, { ok: true, person });
+        }
+        if (parts[4] === 'reject') {
+          await rejectCluster(id, key, String(b.personId || ''));
+          return send(res, 200, { ok: true });
+        }
+        if (parts[4] === 'unname') {
+          await unnameCluster(id, key);
+          return send(res, 200, { ok: true });
+        }
+        if (parts[4] === 'merge') {
+          await mergeClusters(id, key, String(b.into));
+          return send(res, 200, { ok: true });
+        }
+      }
+      if (parts[2] === 'segments' && parts[4] === 'move' && method === 'POST') {
+        const b = await body();
+        const created = moveSegment(id, Number(parts[3]), b.cluster === 'new' ? 'new' : String(b.cluster));
+        return send(res, 200, { ok: true, cluster: created });
+      }
+    }
+    return send(res, 404, { error: 'Not found' });
+  }
+
+  /* ---------- hooks into v1 events ---------- */
+
+  // D6: the extension already tells the hub when a meeting starts and ends.
+  // The recorder simply follows the meeting's status.
+  store.on('change', (event) => {
+    if (closed) return;
+    if (event.type === 'deleted') {
+      // The audio follows the meeting into the trash folder, in either mode.
+      const dir = path.join(store.dataDir, 'audio', event.id);
+      if (Store.validId(event.id) && fs.existsSync(dir)) {
+        try { fs.renameSync(dir, path.join(store.trashDir, `${event.id}.${Date.now()}.audio`)); } catch (err) { console.error(`[nottee] Could not move the audio of ${event.id} to the trash: ${err.message}`); }
+      }
+      return;
+    }
+    if (mode() !== 'recording') return;
+    if (event.status === 'live' && recording.id !== event.id) {
+      clearTimeout(settleTimers.get(event.id));
+      settleTimers.delete(event.id);
+      startRecording(event.id).catch(() => {});
+    } else if (event.status === 'ended' && recording.id === event.id) {
+      stopRecording(event.id).catch((err) => console.error(`[nottee] ${err.message}`));
+    } else if (event.status === 'ended') {
+      // Recorded earlier but closed only now (for example after a restart).
+      const summary = store.index.get(event.id);
+      if (summary && summary.v2 && summary.v2.state === 'recorded' && summary.hasAudio) scheduleTranscription(event.id);
+    }
+  });
+
+  if (mode() === 'recording') startEngine().catch((err) => console.error(`[nottee] ${err.message}`));
+
+  async function close() {
+    closed = true;
+    clearInterval(retentionTimer);
+    clearInterval(pollTimer);
+    for (const timer of settleTimers.values()) clearTimeout(timer);
+    if (recording.id) await stopRecording(recording.id, { transcribe: false }).catch(() => {});
+    await stopEngine();
+  }
+
+  return { api, close, statusView, queueTranscription, applyRetention, engine, recording };
+}
+
+module.exports = { createV2 };

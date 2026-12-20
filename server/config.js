@@ -20,6 +20,23 @@ function defaults() {
     myName: '',
     // Minutes without updates before a "live" meeting is closed automatically.
     staleMinutes: 10,
+    // The v1 / v2 switch. 'captions' is v1: Meet's live captions, no engine,
+    // nothing recorded. 'recording' is v2: the engine records both sides and
+    // transcribes with Whisper. Switching never changes stored meetings.
+    mode: 'captions',
+    engine: {
+      port: 4318,
+      language: 'auto', // or a Whisper language code such as 'en' or 'ml'
+      task: 'translate', // 'translate' = everything in English, 'transcribe' = as spoken
+      keepOriginal: false, // with 'translate': also keep the text as spoken
+      model: 'medium',
+      computeType: 'int8',
+      micDevice: '', // empty = the Windows default device
+      systemDevice: '',
+      // What happens to audio once a meeting is labelled:
+      // 'compress' | 'lossless' | '30d' | '7d'
+      retention: 'compress',
+    },
     drive: {
       enabled: false,
       autoUpload: true,
@@ -75,6 +92,8 @@ function publicView(config) {
     mirrorDir: config.mirrorDir,
     myName: config.myName,
     staleMinutes: config.staleMinutes,
+    mode: config.mode === 'recording' ? 'recording' : 'captions',
+    engine: { ...config.engine },
     drive: {
       enabled: config.drive.enabled,
       autoUpload: config.drive.autoUpload,

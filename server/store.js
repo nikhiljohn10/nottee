@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const format = require('./format');
+const v2view = require('./v2view');
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{5,99}$/;
 
@@ -32,7 +33,7 @@ class Store extends EventEmitter {
       if (!file.endsWith('.json')) continue;
       try {
         const meeting = JSON.parse(fs.readFileSync(path.join(this.meetingsDir, file), 'utf8'));
-        if (meeting && ID_PATTERN.test(meeting.id || '')) this.index.set(meeting.id, summarize(meeting, this.getConfig().myName || ''));
+        if (meeting && ID_PATTERN.test(meeting.id || '')) this.index.set(meeting.id, this.summarize(meeting));
       } catch (err) {
         console.error(`[nottee] Skipping unreadable ${file}: ${err.message}`);
       }
@@ -59,6 +60,37 @@ class Store extends EventEmitter {
 
   list() {
     return [...this.index.values()].sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
+  }
+
+  // The meeting as it should be read under the v1 / v2 switch. In captions
+  // mode, and for meetings without a Whisper transcript, that is the meeting
+  // itself. In recording mode the Whisper lines stand in for the captions.
+  // Always a copy: the stored record keeps both.
+  effective(meeting) {
+    const config = this.getConfig();
+    if (config.mode !== 'recording' || !v2view.hasTranscript(meeting)) return meeting;
+    return v2view.asCaptionShape(meeting, { myName: config.myName || '', dataDir: this.dataDir });
+  }
+
+  summarize(meeting) {
+    return summarize(this.effective(meeting), this.getConfig().myName || '', meeting);
+  }
+
+  // Change a stored meeting in place (v2 uses this for audio, segments and
+  // labels). `change` receives the record and may return false to skip saving.
+  mutate(id, change) {
+    const meeting = this.get(id);
+    if (!meeting) return null;
+    if (change(meeting) === false) return meeting;
+    this.write(meeting);
+    this.emit('change', { type: 'updated', id, status: meeting.status });
+    return meeting;
+  }
+
+  // Mark a live meeting as still active without rewriting its files.
+  touch(id) {
+    const summary = this.index.get(id);
+    if (summary) summary.updatedAt = new Date().toISOString();
   }
 
   // Merge a snapshot pushed by the extension into what we already have.
@@ -159,8 +191,9 @@ class Store extends EventEmitter {
     const myName = this.getConfig().myName || '';
     const results = [];
     for (const summary of this.list()) {
-      const meeting = this.get(summary.id);
-      if (!meeting) continue;
+      const stored = this.get(summary.id);
+      if (!stored) continue;
+      const meeting = this.effective(stored);
       const hits = [];
       for (const entry of meeting.entries) {
         const speaker = format.speakerName(meeting, entry.speaker, myName);
@@ -181,7 +214,7 @@ class Store extends EventEmitter {
   }
 
   markdown(meeting) {
-    return format.toMarkdown(meeting, { myName: this.getConfig().myName || '' });
+    return format.toMarkdown(this.effective(meeting), { myName: this.getConfig().myName || '' });
   }
 
   // Close meetings whose browser tab vanished without saying goodbye.
@@ -205,10 +238,10 @@ class Store extends EventEmitter {
     const mdName = `${format.fileBaseName(meeting)}.md`;
     if (meeting.mdFile && meeting.mdFile !== mdName) removeQuietly(path.join(this.transcriptsDir, meeting.mdFile));
     meeting.mdFile = mdName;
-    const markdown = format.toMarkdown(meeting, { myName });
+    const markdown = format.toMarkdown(this.effective(meeting), { myName });
     writeAtomic(path.join(this.transcriptsDir, mdName), markdown);
     writeAtomic(this.filePath(meeting.id), JSON.stringify(meeting, null, 1));
-    this.index.set(meeting.id, summarize(meeting, myName));
+    this.index.set(meeting.id, this.summarize(meeting));
     this.mirror(meeting, markdown);
   }
 
@@ -242,7 +275,9 @@ class Store extends EventEmitter {
   }
 }
 
-function summarize(meeting, myName = '') {
+// `meeting` is the record as it should be read; `stored` is the record on
+// disk, which also says whether there is audio and how far v2 got with it.
+function summarize(meeting, myName = '', stored = meeting) {
   const entries = meeting.entries || [];
   let words = 0;
   for (const e of entries) words += String(e.text || '').split(/\s+/).filter(Boolean).length;
@@ -261,6 +296,10 @@ function summarize(meeting, myName = '') {
     wordCount: words,
     speakers: format.speakers(meeting, myName),
     mdFile: meeting.mdFile || '',
+    platform: stored.platform || 'google-meet',
+    source: meeting === stored ? 'captions' : 'recording',
+    v2: stored.v2 ? { state: stored.v2.state || '', error: stored.v2.error || '' } : null,
+    hasAudio: Boolean(stored.audio && (stored.audio.mic || stored.audio.system)),
     drive: meeting.drive ? { link: meeting.drive.link || '', syncedAt: meeting.drive.syncedAt || '', error: meeting.drive.error || '' } : null,
   };
 }

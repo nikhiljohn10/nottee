@@ -56,13 +56,13 @@ function toMarkdown(meeting, { myName = '' } = {}) {
   if (meeting.url) lines.push(`- **Meeting:** ${meeting.url}`);
   if (who.length) lines.push(`- **Speakers:** ${who.join(', ')}`);
   if (meeting.status === 'live') lines.push('- **Status:** still in progress');
-  lines.push('- **Source:** Google Meet live captions, captured by nottee', '', '## Transcript', '');
+  lines.push(`- **Source:** ${meeting.sourceLine || 'Google Meet live captions, captured by nottee'}`, '', '## Transcript', '');
   for (const entry of meeting.entries || []) {
     const text = String(entry.text || '').trim();
     if (!text) continue;
     lines.push(`**${speakerName(meeting, entry.speaker, myName)}** (${clock(entry.at)})  `, text, '');
   }
-  if (!(meeting.entries || []).length) lines.push('_No captions were captured for this meeting._', '');
+  if (!(meeting.entries || []).length) lines.push(`_${meeting.emptyLine || 'No captions were captured for this meeting.'}_`, '');
   return lines.join('\n');
 }
 

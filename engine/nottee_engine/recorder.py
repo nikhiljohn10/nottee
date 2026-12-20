@@ -1,0 +1,462 @@
+"""Records the microphone and the computer's output as two separate tracks.
+
+Both tracks are placed on one clock, converted to 16 kHz mono and written as
+FLAC while the meeting runs. A source that is silent, missing or lost is
+reported as a warning in the status; the recorder never carries on silently.
+"""
+
+from __future__ import annotations
+
+import shutil
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+from .audio_io import MonoResampler, Source, get_backend
+from .common import TARGET_RATE, db, log, read_json, write_json_atomic
+
+PEAKS_PER_SECOND = 25
+PEAK_BLOCK = TARGET_RATE // PEAKS_PER_SECOND
+SIGNAL_DB = -50.0            # a block louder than this counts as sound
+SILENT_AFTER_S = 60.0        # warn when a track had no sound in its first minute
+MIC_LOST_AFTER_S = 3.0       # a microphone always delivers; this long without data means it is gone
+REOPEN_EVERY_S = 5.0
+LOW_DISK_BYTES = 2 * 1024 ** 3
+STOP_DISK_BYTES = 200 * 1024 ** 2
+TRACKS = ("mic", "system")
+
+
+class Track:
+    """One source, its place on the timeline, its file and its levels."""
+
+    def __init__(self, name: str, folder: Path | None, part: int):
+        self.name = name
+        self.folder = folder
+        self.source: Source | None = None
+        self.device = ""
+        self.resampler: MonoResampler | None = None
+        self.file = None
+        self.path = folder / f"{name}.part{part}.flac" if folder else None
+        self.pos = 0                 # frames placed so far, at the source rate
+        self.written = 0             # frames written, at 16 kHz
+        self.peaks: list[int] = []
+        self.remainder = np.zeros(0, dtype=np.int16)
+        self.level = 0.0             # loudest sample of the last moment, 0..1
+        self.heard_at: float | None = None
+        self.last_chunk_at: float | None = None
+        self.gaps = 0
+        self.state = "absent"        # ok | silent | lost | absent
+        self.open_error = ""
+        self.last_reopen = 0.0
+
+    def attach(self, source: Source, now: float, t0: float) -> None:
+        """Start using a (new) source. After a device change the timeline
+        continues at the current clock time."""
+        self.source = source
+        self.device = source.name
+        if self.resampler is not None:
+            self._write(self.resampler.flush())
+        self.resampler = MonoResampler(source.rate, source.channels)
+        self.pos = max(0, int((now - t0) * source.rate))
+        self.last_chunk_at = now
+        want = int((now - t0) * TARGET_RATE)
+        if want > self.written:
+            self._write(np.zeros(want - self.written, dtype=np.int16))
+
+    def _write(self, mono: np.ndarray) -> None:
+        if len(mono) == 0:
+            return
+        self.written += len(mono)
+        if self.file is not None:
+            self.file.write(mono)
+        data = np.concatenate([self.remainder, mono]) if len(self.remainder) else mono
+        usable = (len(data) // PEAK_BLOCK) * PEAK_BLOCK
+        if usable:
+            blocks = np.abs(data[:usable].astype(np.int32)).reshape(-1, PEAK_BLOCK).max(axis=1)
+            self.peaks.extend(int(v) for v in blocks)
+        self.remainder = data[usable:]
+
+    def _feed(self, block: np.ndarray) -> None:
+        self._write(self.resampler.process(block))
+
+    def pad(self, frames: int) -> None:
+        """Silence of `frames` at the source rate, in pieces to bound memory."""
+        channels = self.source.channels
+        while frames > 0:
+            n = min(frames, self.source.rate)
+            self._feed(np.zeros((n, channels), dtype=np.int16))
+            self.pos += n
+            frames -= n
+
+    def drain(self, now: float, t0: float, slack_s: float = 2.0) -> None:
+        """Place the chunks that arrived on the timeline. A loopback device
+        delivers nothing while nothing plays, and device clocks drift, so each
+        chunk is checked against the wall clock: missing time becomes silence,
+        surplus samples are dropped."""
+        source = self.source
+        if source is None:
+            return
+        rate, channels = source.rate, source.channels
+        tolerance = int(rate * 0.1)
+        loudest = 0
+        for arrived, data in source.take():
+            block = np.frombuffer(data, dtype=np.int16)
+            n = len(block) // channels
+            if n == 0:
+                continue
+            block = block[: n * channels].reshape(n, channels)
+            start_by_clock = int(round((arrived - t0) * rate)) - n
+            if start_by_clock - self.pos > tolerance:
+                self.pad(start_by_clock - self.pos)
+                self.gaps += 1
+            elif self.pos - start_by_clock > rate // 4:
+                surplus = min(n, self.pos - start_by_clock)
+                block = block[surplus:]
+                if len(block) == 0:
+                    continue
+            peak = int(np.max(np.abs(block.astype(np.int32))))
+            loudest = max(loudest, peak)
+            self._feed(block)
+            self.pos += len(block)
+            self.last_chunk_at = arrived
+        # Nothing arrived for a while: keep the file in step with the clock.
+        # The wait is generous, so a short stall of this program is never
+        # mistaken for silence (that would shift the track).
+        behind = int((now - t0 - slack_s) * rate) - self.pos
+        if behind > tolerance:
+            self.pad(behind)
+        self.level = loudest / 32768.0
+        if db(self.level) > SIGNAL_DB:
+            self.heard_at = now
+
+    def close(self) -> None:
+        if self.resampler is not None:
+            self._write(self.resampler.flush())
+        if self.file is not None:
+            self.file.close()
+            self.file = None
+
+
+class Recorder:
+    """At most one recording, or one monitor (levels only, nothing written)."""
+
+    def __init__(self):
+        self.backend = None
+        self.lock = threading.RLock()
+        self.thread: threading.Thread | None = None
+        self.running = False
+        self.mode = "idle"           # idle | recording | monitor
+        self.meeting_id = ""
+        self.folder: Path | None = None
+        self.tracks: dict[str, Track] = {}
+        self.wanted = {"mic": "", "system": ""}
+        self.t0 = 0.0
+        self.started_wall = ""
+        self.offset_s = 0.0
+        self.part = 1
+        self.stop_reason = ""
+        self.disk_warning = ""
+        self.last_disk_check = 0.0
+
+    def _backend(self):
+        if self.backend is None:
+            self.backend = get_backend()
+        return self.backend
+
+    def _speed(self) -> float:
+        """1 for real devices. The fake devices of the tests can run faster
+        than real time; waiting times are stretched to match."""
+        return max(1.0, float(getattr(self._backend(), "speed", 1.0)))
+
+    def devices(self) -> dict:
+        with self.lock:
+            backend = self._backend()
+            if self.mode == "idle":
+                backend.refresh()
+            return backend.devices()
+
+    # --- start and stop ---
+
+    def start(self, meeting_id: str, folder: Path | None, mic: str = "", system: str = "",
+              started_at: str = "", monitor: bool = False) -> dict:
+        with self.lock:
+            if self.mode == "recording":
+                if not monitor and self.meeting_id == meeting_id:
+                    return self.status()
+                raise RuntimeError(f"already recording meeting {self.meeting_id}")
+            if self.mode == "monitor":
+                self._stop_locked()
+            backend = self._backend()
+            backend.refresh()
+            self.mode = "monitor" if monitor else "recording"
+            self.meeting_id = "" if monitor else meeting_id
+            self.folder = None if monitor else Path(folder)
+            self.wanted = {"mic": mic, "system": system}
+            self.stop_reason = ""
+            self.disk_warning = ""
+            self.offset_s = 0.0
+            self.part = 1
+            meta = {}
+            if self.folder is not None:
+                self.folder.mkdir(parents=True, exist_ok=True)
+                meta = read_json(self.folder / "recording.json", {}) or {}
+                # A meeting that is joined again continues the same recording:
+                # the new part starts where the wall clock says it belongs.
+                if meta.get("startedAt") and meta.get("parts"):
+                    self.part = len(meta["parts"]) + 1
+                    began = _parse_time(meta["startedAt"])
+                    self.offset_s = max(0.0, time.time() - began) if began else 0.0
+                    self.started_wall = meta["startedAt"]
+                else:
+                    self.started_wall = started_at or _now_iso()
+                    meta = {"startedAt": self.started_wall, "parts": []}
+                meta["parts"].append({"part": self.part, "offsetS": round(self.offset_s, 3)})
+                write_json_atomic(self.folder / "recording.json", meta)
+            else:
+                self.started_wall = _now_iso()
+
+            self.t0 = backend.clock()
+            self.tracks = {}
+            for name in TRACKS:
+                track = Track(name, self.folder, self.part)
+                self.tracks[name] = track
+                self._open_source(track, first=True)
+                if track.path is not None:
+                    import soundfile as sf
+                    track.file = sf.SoundFile(str(track.path), mode="w", samplerate=TARGET_RATE, channels=1,
+                                              format="FLAC", subtype="PCM_16")
+            self.running = True
+            self.thread = threading.Thread(target=self._loop, daemon=True)
+            self.thread.start()
+            log(f"{self.mode} started", meeting_id, {n: t.device or t.open_error for n, t in self.tracks.items()})
+            return self.status()
+
+    def _open_source(self, track: Track, first: bool = False) -> None:
+        backend = self._backend()
+        now = backend.clock()
+        track.last_reopen = now
+        try:
+            source = backend.open(track.name, self.wanted[track.name])
+        except Exception as error:
+            source = None
+            track.open_error = f"{type(error).__name__}: {error}"
+        if source is None:
+            track.state = "absent" if first else "lost"
+            track.open_error = track.open_error or "no device"
+            return
+        source.start()
+        if source.error:
+            track.open_error = source.error
+            track.state = "absent" if first else "lost"
+            return
+        track.open_error = ""
+        track.attach(source, now if not first else self.t0, self.t0)
+        track.state = "ok"
+
+    def _loop(self) -> None:
+        backend = self._backend()
+        while self.running:
+            time.sleep(0.1 / max(1.0, getattr(backend, "speed", 1.0)))
+            with self.lock:
+                if not self.running:
+                    break
+                now = backend.clock()
+                for track in self.tracks.values():
+                    self._service(track, now)
+                self._check_disk(now)
+
+    def _service(self, track: Track, now: float) -> None:
+        source = track.source
+        if source is not None:
+            try:
+                track.drain(now, self.t0, 2.0 * self._speed())
+            except Exception as error:
+                log(f"{track.name}: {type(error).__name__}: {error}")
+                source.error = source.error or str(error)
+            lost = not source.alive()
+            if track.name == "mic" and track.last_chunk_at is not None and now - track.last_chunk_at > MIC_LOST_AFTER_S * self._speed():
+                lost = True
+            if lost:
+                source.stop()
+                track.source = None
+                track.state = "lost"
+                track.level = 0.0
+                log(f"{track.name} source lost: {track.device}")
+        if track.source is None:
+            # Keep the file in step with the clock while the source is away,
+            # and look for it (or the new default device) every few seconds.
+            if track.resampler is not None:
+                want = int((now - self.t0 - 2.0 * self._speed()) * TARGET_RATE)
+                if want > track.written:
+                    track._write(np.zeros(want - track.written, dtype=np.int16))
+            if now - track.last_reopen >= REOPEN_EVERY_S and self._backend().name != "fake":
+                self._open_source(track)
+            return
+        elapsed = now - self.t0
+        if track.heard_at is None and elapsed >= SILENT_AFTER_S:
+            track.state = "silent"
+        elif track.state in ("silent", "ok"):
+            track.state = "ok" if (track.heard_at is not None or elapsed < SILENT_AFTER_S) else "silent"
+
+    def _check_disk(self, now: float) -> None:
+        if self.folder is None or now - self.last_disk_check < 15:
+            return
+        self.last_disk_check = now
+        try:
+            free = shutil.disk_usage(self.folder).free
+        except OSError:
+            return
+        if free < STOP_DISK_BYTES:
+            self.stop_reason = "The disk is full. The recording was stopped to keep what was recorded."
+            self.running = False
+            threading.Thread(target=self.stop, daemon=True).start()
+        elif free < LOW_DISK_BYTES:
+            self.disk_warning = f"Only {free / 1024 ** 3:.1f} GB of disk space is left on the drive with the recordings."
+        else:
+            self.disk_warning = ""
+
+    def _stop_locked(self) -> dict:
+        self.running = False
+        result = {"meetingId": self.meeting_id, "tracks": {}}
+        backend = self._backend()
+        now = backend.clock()
+        for track in self.tracks.values():
+            if track.source is not None:
+                try:
+                    track.drain(now + 2.0 * self._speed(), self.t0, 2.0 * self._speed())
+                except Exception:
+                    pass
+                track.source.stop()
+            track.close()
+        duration = max([t.written for t in self.tracks.values()] or [0]) / TARGET_RATE
+        if self.mode == "recording" and self.folder is not None:
+            # Both files get the same length, so a position means the same
+            # moment in each of them.
+            import soundfile as sf
+            longest = max(t.written for t in self.tracks.values())
+            for track in self.tracks.values():
+                recorded = track.resampler is not None
+                result["tracks"][track.name] = {
+                    "recorded": recorded, "device": track.device, "gaps": track.gaps,
+                    "heard": track.heard_at is not None, "error": track.open_error,
+                }
+                if not recorded and track.path is not None:
+                    track.path.unlink(missing_ok=True)
+            result.update(merge_parts(self.folder, self.part, self.offset_s, longest,
+                                      {t.name: t.peaks for t in self.tracks.values() if t.resampler is not None}))
+            result["startedAt"] = self.started_wall
+            result["stopReason"] = self.stop_reason
+            log("recording stopped", self.meeting_id, f"{result.get('durationMs', 0) / 1000:.1f} s")
+        else:
+            result["durationMs"] = int(duration * 1000)
+        self.mode = "idle"
+        self.tracks = {}
+        self.meeting_id = ""
+        return result
+
+    def stop(self) -> dict:
+        thread = self.thread
+        with self.lock:
+            if self.mode == "idle":
+                return {"meetingId": "", "tracks": {}}
+            result = self._stop_locked()
+        if thread and thread is not threading.current_thread():
+            thread.join(timeout=3)
+        return result
+
+    # --- status ---
+
+    def status(self) -> dict:
+        with self.lock:
+            if self.mode == "idle":
+                return {"mode": "idle", "stopReason": self.stop_reason}
+            now = self._backend().clock()
+            elapsed = now - self.t0
+            tracks = {}
+            warnings = []
+            for name, track in self.tracks.items():
+                tracks[name] = {"state": track.state, "device": track.device,
+                                "level": round(track.level, 4), "levelDb": round(db(track.level), 1),
+                                "heard": track.heard_at is not None, "gaps": track.gaps}
+                label = "microphone" if name == "mic" else "computer sound"
+                if track.state == "absent":
+                    warnings.append({"code": f"{name}-absent", "text":
+                                     f"The {label} is NOT being recorded: {track.open_error or 'no device was found'}."})
+                elif track.state == "lost":
+                    warnings.append({"code": f"{name}-lost", "text":
+                                     f"The {label} device ({track.device}) disappeared. That track is silent until it comes back."})
+                elif track.state == "silent":
+                    warnings.append({"code": f"{name}-silent", "text":
+                                     f"No sound has come from the {label} ({track.device}) since the recording started."})
+            if self.disk_warning:
+                warnings.append({"code": "low-disk", "text": self.disk_warning})
+            return {"mode": self.mode, "meetingId": self.meeting_id,
+                    "elapsedS": round(elapsed + self.offset_s, 1), "tracks": tracks, "warnings": warnings}
+
+
+def merge_parts(folder: Path, last_part: int, last_offset_s: float, last_frames: int, last_peaks: dict) -> dict:
+    """Finish the files of a recording. With one part the part files are
+    simply renamed. A meeting that was left and joined again has several
+    parts: they are joined with silence for the time in between, so positions
+    in the file still match the wall clock."""
+    import soundfile as sf
+    meta = read_json(folder / "recording.json", {}) or {}
+    parts = meta.get("parts") or [{"part": 1, "offsetS": 0.0}]
+    present = []
+    peaks_out = {}
+    total_frames = 0
+    for name in TRACKS:
+        files = [(p, folder / f"{name}.part{p['part']}.flac") for p in parts]
+        if not any(path.is_file() for _, path in files) and not (folder / f"{name}.flac").is_file():
+            continue
+        final = folder / f"{name}.flac"
+        if len(parts) == 1 and files[0][1].is_file():
+            data, _ = sf.read(str(files[0][1]), dtype="int16")
+            if len(data) < last_frames:
+                data = np.concatenate([data, np.zeros(last_frames - len(data), dtype=np.int16)])
+            sf.write(str(final), data, TARGET_RATE, format="FLAC", subtype="PCM_16")
+            files[0][1].unlink()
+        else:
+            pieces = []
+            length = 0
+            if final.is_file():
+                earlier, _ = sf.read(str(final), dtype="int16")
+                pieces.append(earlier)
+                length = len(earlier)
+            for part, path in files:
+                if not path.is_file():
+                    continue
+                data, _ = sf.read(str(path), dtype="int16")
+                start = int(part["offsetS"] * TARGET_RATE)
+                if start > length:
+                    pieces.append(np.zeros(start - length, dtype=np.int16))
+                    length = start
+                pieces.append(data)
+                length += len(data)
+                path.unlink()
+            data = np.concatenate(pieces) if pieces else np.zeros(0, dtype=np.int16)
+            want = int(last_offset_s * TARGET_RATE) + last_frames
+            if len(data) < want:
+                data = np.concatenate([data, np.zeros(want - len(data), dtype=np.int16)])
+            sf.write(str(final), data, TARGET_RATE, format="FLAC", subtype="PCM_16")
+        usable = (len(data) // PEAK_BLOCK) * PEAK_BLOCK
+        blocks = np.abs(data[:usable].astype(np.int32)).reshape(-1, PEAK_BLOCK).max(axis=1) if usable else np.zeros(0)
+        peaks_out[name] = [int(v) >> 7 for v in blocks]      # 0..255
+        total_frames = max(total_frames, len(data))
+        present.append(name)
+    write_json_atomic(folder / "peaks.json", {"perSecond": PEAKS_PER_SECOND, "max": 255, **peaks_out})
+    return {"present": present, "durationMs": int(total_frames * 1000 / TARGET_RATE), "sampleRate": TARGET_RATE}
+
+
+def _now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + ".000Z"
+
+
+def _parse_time(text: str) -> float | None:
+    import calendar
+    try:
+        return calendar.timegm(time.strptime(text[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (ValueError, TypeError):
+        return None

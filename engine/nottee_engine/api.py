@@ -1,0 +1,381 @@
+"""The engine's HTTP API for the hub. Loopback only, token required.
+
+The hub starts the engine with NOTTEE_ENGINE_TOKEN in its environment and
+sends that token with every request. Nothing else may talk to the engine.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hmac
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import numpy as np
+
+from . import __version__
+from . import pipeline
+from .audio_io import compress_track, track_path
+from .common import ENGINE_DIR, log, models_present, query_gpu, stub_mode, write_json_atomic
+from .people import People
+from .recorder import Recorder
+
+MAX_BODY = 2 * 1024 * 1024
+
+
+class Jobs:
+    """Transcription jobs, one at a time, each in its own process."""
+
+    def __init__(self):
+        self.jobs: dict[str, dict] = {}
+        self.queue: list[str] = []
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+        self.child: subprocess.Popen | None = None
+        self.counter = 0
+        threading.Thread(target=self._worker, daemon=True).start()
+
+    def add(self, spec: dict) -> dict:
+        with self.lock:
+            # Asking again for a meeting that is waiting or running returns that job.
+            for job in self.jobs.values():
+                if job["meetingId"] == spec.get("meetingId") and job["state"] in ("queued", "running"):
+                    return self.public(job)
+            self.counter += 1
+            job = {"id": f"j{self.counter}", "meetingId": spec.get("meetingId", ""), "state": "queued",
+                   "progress": 0.0, "step": "Waiting", "error": "", "spec": spec, "createdAt": time.time()}
+            self.jobs[job["id"]] = job
+            self.queue.append(job["id"])
+        self.wake.set()
+        return self.public(job)
+
+    @staticmethod
+    def public(job: dict) -> dict:
+        return {k: job[k] for k in ("id", "meetingId", "state", "progress", "step", "error")}
+
+    def get(self, job_id: str) -> dict | None:
+        job = self.jobs.get(job_id)
+        return self.public(job) if job else None
+
+    def all(self) -> list[dict]:
+        return [self.public(j) for j in self.jobs.values() if j["state"] in ("queued", "running")]
+
+    def _worker(self) -> None:
+        while True:
+            self.wake.wait()
+            with self.lock:
+                if not self.queue:
+                    self.wake.clear()
+                    continue
+                job = self.jobs[self.queue.pop(0)]
+            self._run(job)
+            # Forget finished jobs after a while.
+            with self.lock:
+                old = [k for k, j in self.jobs.items()
+                       if j["state"] in ("done", "error") and time.time() - j["createdAt"] > 3600]
+                for key in old:
+                    del self.jobs[key]
+
+    def _run(self, job: dict) -> None:
+        job["state"] = "running"
+        folder = Path(job["spec"]["dir"])
+        job_file = folder / "job.json"
+        try:
+            write_json_atomic(job_file, job["spec"])
+            (folder / "result.json").unlink(missing_ok=True)
+            env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
+            self.child = subprocess.Popen(
+                [sys.executable, "-m", "nottee_engine.pipeline", str(job_file)],
+                cwd=str(ENGINE_DIR), stdout=subprocess.PIPE, stderr=None, text=True, encoding="utf-8",
+                errors="replace", env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            for line in self.child.stdout:
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    continue
+                if "progress" in message:
+                    job["progress"], job["step"] = message["progress"], message.get("step", "")
+                if "error" in message:
+                    job["error"] = message["error"]
+            code = self.child.wait()
+            if code == 0 and (folder / "result.json").is_file():
+                job["state"], job["progress"], job["step"] = "done", 1.0, "Done"
+            else:
+                job["state"] = "error"
+                job["error"] = job["error"] or (
+                    f"The transcription process ended unexpectedly (exit code {code}). "
+                    "This is what a missing or failing GPU library looks like.")
+        except Exception as error:
+            job["state"], job["error"] = "error", f"{type(error).__name__}: {error}"
+        finally:
+            self.child = None
+            job_file.unlink(missing_ok=True)
+
+    def shutdown(self) -> None:
+        child = self.child
+        if child is not None:
+            try:
+                child.kill()
+            except OSError:
+                pass
+
+
+class Engine:
+    def __init__(self, data_dir: Path, token: str):
+        self.data_dir = Path(data_dir)
+        self.token = token
+        self.recorder = Recorder()
+        self.people = People(self.data_dir / "people")
+        self.jobs = Jobs()
+        self.gpu = None
+        self.gpu_at = 0.0
+        self.started = time.time()
+
+    def inside_data(self, raw: str) -> Path:
+        """Only folders inside the data folder are accepted from the hub."""
+        path = Path(raw).resolve()
+        root = self.data_dir.resolve()
+        if root != path and root not in path.parents:
+            raise PermissionError("That folder is outside the nottee data folder.")
+        return path
+
+    def health(self) -> dict:
+        if time.time() - self.gpu_at > 30:
+            self.gpu, self.gpu_at = (None if stub_mode() else query_gpu()), time.time()
+        return {"ok": True, "name": "nottee-engine", "version": __version__, "stub": stub_mode(),
+                "gpu": self.gpu, "models": models_present(), "recorder": self.recorder.status(),
+                "jobs": self.jobs.all(), "uptimeS": int(time.time() - self.started)}
+
+    # Each handler takes the parsed JSON body and returns a JSON-able value.
+    def route(self, method: str, parts: list[str], body: dict):
+        recorder, people = self.recorder, self.people
+        if method == "GET":
+            if parts == ["health"]:
+                return self.health()
+            if parts == ["devices"]:
+                return recorder.devices()
+            if parts == ["record", "status"]:
+                return recorder.status()
+            if parts == ["people"]:
+                return people.summary()
+            if len(parts) == 3 and parts[0] == "people" and parts[2] == "samples":
+                return {"samples": people.samples(parts[1])}
+            if len(parts) == 2 and parts[0] == "jobs":
+                job = self.jobs.get(parts[1])
+                if job is None:
+                    raise KeyError("No such job")
+                return job
+            raise LookupError("Not found")
+
+        if parts == ["record", "start"]:
+            return recorder.start(str(body["meetingId"]), self.inside_data(body["dir"]), str(body.get("mic") or ""),
+                                  str(body.get("system") or ""), str(body.get("startedAt") or ""))
+        if parts == ["record", "stop"]:
+            return recorder.stop()
+        if parts == ["monitor"]:
+            if body.get("on"):
+                if recorder.mode == "recording":
+                    return recorder.status()
+                return recorder.start("", None, str(body.get("mic") or ""), str(body.get("system") or ""), monitor=True)
+            if recorder.mode == "monitor":
+                recorder.stop()
+            return recorder.status()
+        if parts == ["jobs"]:
+            spec = dict(body)
+            spec["dir"] = str(self.inside_data(body["dir"]))
+            spec["peopleDir"] = str(self.data_dir / "people")
+            return self.jobs.add(spec)
+
+        if parts == ["people"]:
+            return people.create(body.get("name", ""))
+        if parts == ["people", "merge"]:
+            return people.merge(str(body["from"]), str(body["to"]))
+        if parts == ["thresholds"]:
+            return people.set_thresholds(body.get("auto"), body.get("suggest"))
+        if len(parts) == 2 and parts[0] == "people":
+            kwargs = {}
+            if "threshold" in body:
+                kwargs["threshold"] = body["threshold"]
+            return people.update(parts[1], body.get("name"), **kwargs)
+        if len(parts) == 3 and parts[0] == "people" and parts[2] == "delete":
+            people.delete(parts[1])
+            return {"ok": True}
+
+        if parts == ["label"]:
+            # Name a speaker of a meeting: their voice samples join the person.
+            folder = self.inside_data(body["dir"])
+            cluster = int(body["cluster"])
+            person = people.create(body["name"]) if body.get("name") else people._find(people._load_index(), str(body["personId"]))
+            previous = body.get("previousPersonId")
+            if previous and previous != person["id"]:
+                people.remove_samples(str(previous), str(body["meetingId"]), cluster)
+            embeddings, refs = pipeline.load_cluster(folder, cluster)
+            if embeddings is not None and len(embeddings):
+                refs = [{"meeting": str(body["meetingId"]), "cluster": cluster, "start": r["start"], "end": r["end"]}
+                        for r in refs[: len(embeddings)]]
+                person = people.add_samples(person["id"], embeddings, refs, body.get("score"), body.get("kind") or "manual")
+            return {"person": person, "samplesAdded": 0 if embeddings is None else len(embeddings)}
+        if parts == ["unlabel"]:
+            people.remove_samples(str(body["personId"]), str(body["meetingId"]), int(body["cluster"]))
+            return {"ok": True}
+        if parts == ["reject"]:
+            folder = self.inside_data(body["dir"])
+            embeddings, _ = pipeline.load_cluster(folder, int(body["cluster"]))
+            if embeddings is not None and len(embeddings):
+                people.reject(str(body["personId"]), embeddings, body.get("score"), body.get("kind") or "suggestion")
+            if body.get("wasLabelled"):
+                people.remove_samples(str(body["personId"]), str(body["meetingId"]), int(body["cluster"]))
+            return {"ok": True}
+        if parts == ["clusters", "merge"]:
+            pipeline.merge_clusters(self.inside_data(body["dir"]), int(body["from"]), int(body["to"]))
+            return {"ok": True}
+        if parts == ["match"]:
+            return {"matches": pipeline.match_clusters(self.inside_data(body["dir"]), people, body.get("rejected")),
+                    "rev": people.summary()["rev"]}
+        if parts == ["compress"]:
+            folder = self.inside_data(body["dir"])
+            done = [r for r in (compress_track(folder, name) for name in ("mic", "system")) if r]
+            return {"compressed": done,
+                    "files": {name: (track_path(folder, name).name if track_path(folder, name) else None)
+                              for name in ("mic", "system")}}
+        raise LookupError("Not found")
+
+
+def make_handler(engine: Engine, port: int):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "nottee-engine"
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args) -> None:
+            pass
+
+        def _send(self, status: int, data) -> None:
+            payload = json.dumps(data, ensure_ascii=False, default=_plain).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def _handle(self, method: str) -> None:
+            host = (self.headers.get("Host") or "").lower()
+            if host not in (f"127.0.0.1:{port}", f"localhost:{port}"):
+                return self._send(403, {"error": "Unexpected Host header"})
+            # A browser always sends Origin on cross-site requests; the hub never does.
+            if self.headers.get("Origin"):
+                return self._send(403, {"error": "Browsers may not call the engine"})
+            given = self.headers.get("X-Nottee-Token") or ""
+            if not hmac.compare_digest(given, engine.token):
+                return self._send(403, {"error": "Wrong or missing token"})
+            body = {}
+            if method == "POST":
+                length = int(self.headers.get("Content-Length") or 0)
+                if length > MAX_BODY:
+                    return self._send(413, {"error": "Request too large"})
+                if length:
+                    try:
+                        body = json.loads(self.rfile.read(length).decode("utf-8"))
+                    except ValueError:
+                        return self._send(400, {"error": "Body is not valid JSON"})
+                if not isinstance(body, dict):
+                    return self._send(400, {"error": "Body must be a JSON object"})
+            parts = [p for p in self.path.split("?")[0].split("/") if p]
+            try:
+                if method == "POST" and parts == ["shutdown"]:
+                    self._send(200, {"ok": True})
+                    threading.Thread(target=_shutdown, args=(engine, self.server), daemon=True).start()
+                    return None
+                return self._send(200, engine.route(method, parts, body))
+            except LookupError as error:
+                return self._send(404, {"error": str(error).strip("'\"") or "Not found"})
+            except PermissionError as error:
+                return self._send(403, {"error": str(error)})
+            except (ValueError, TypeError) as error:
+                return self._send(400, {"error": str(error)})
+            except Exception as error:
+                log(f"{method} {self.path}: {type(error).__name__}: {error}")
+                return self._send(500, {"error": f"{type(error).__name__}: {error}"})
+
+        def do_GET(self) -> None:
+            self._handle("GET")
+
+        def do_POST(self) -> None:
+            self._handle("POST")
+
+    return Handler
+
+
+def _plain(value):
+    if isinstance(value, (np.floating, np.integer)):
+        return value.item()
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, Path):
+        return str(value)
+    raise TypeError(f"Cannot send {type(value).__name__}")
+
+
+def _shutdown(engine: Engine, server) -> None:
+    try:
+        engine.recorder.stop()
+    except Exception as error:
+        log(f"stopping the recorder: {error}")
+    engine.jobs.shutdown()
+    server.shutdown()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="nottee_engine")
+    parser.add_argument("--port", type=int, default=4318)
+    parser.add_argument("--data", required=True, help="the nottee data folder")
+    args = parser.parse_args(argv)
+    token = os.environ.get("NOTTEE_ENGINE_TOKEN") or ""
+    if len(token) < 16:
+        log("NOTTEE_ENGINE_TOKEN is missing. The engine is started by the nottee hub, not by hand.")
+        return 2
+    engine = Engine(Path(args.data), token)
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(engine, args.port))
+    server.daemon_threads = True
+    log(f"listening on 127.0.0.1:{args.port}{' (stand-in models)' if stub_mode() else ''}")
+    # If the hub goes away without saying goodbye, stop too: an engine nobody
+    # controls must not keep a recording running.
+    parent = os.getppid()
+
+    def watch_parent() -> None:
+        while True:
+            time.sleep(5)
+            if not _process_exists(parent):
+                log("the hub is gone; stopping")
+                _shutdown(engine, server)
+                return
+    if os.environ.get("NOTTEE_ENGINE_WATCH_PARENT") == "1":
+        threading.Thread(target=watch_parent, daemon=True).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        _shutdown(engine, server)
+    return 0
+
+
+def _process_exists(pid: int) -> bool:
+    if sys.platform == "win32":
+        import ctypes
+        handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        code = ctypes.c_ulong()
+        ok = ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        ctypes.windll.kernel32.CloseHandle(handle)
+        return bool(ok) and code.value == 259
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
