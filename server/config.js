@@ -31,6 +31,10 @@ function defaults() {
       keepOriginal: false, // with 'translate': also keep the text as spoken
       model: 'medium',
       computeType: 'int8',
+      // Names and words Whisper should know how to spell, separated by commas.
+      hints: '',
+      // Also give Whisper the names in People and in Meet's captions.
+      nameHints: true,
       micDevice: '', // empty = the Windows default device
       systemDevice: '',
       // What happens to audio once a meeting is labelled:

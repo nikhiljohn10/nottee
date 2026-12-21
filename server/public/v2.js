@@ -20,7 +20,7 @@ let ctx;
 let status = null;          // answer of /api/v2/status
 let levels = null;          // latest recorder status pushed by the hub
 const jobs = new Map();     // meeting id -> { progress, step, state }
-const reader = { id: '', view: null, peaks: null, audio: {}, playing: false, zoom: 1, hear: 'both', current: -1, editing: null, raf: 0, showOriginal: false, canvas: null, keyHandler: null };
+const reader = { id: '', view: null, peaks: null, audio: {}, playing: false, zoom: 1, hear: 'both', current: -1, editing: null, raf: 0, showOriginal: false, canvas: null, keyHandler: null, show: 'both', hasAudio: false };
 const setup = { devices: null, meters: false, test: null, testing: false };
 let people = { list: null, samples: new Map(), open: '' };
 
@@ -230,7 +230,7 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
   const wasPlaying = sameMeeting && reader.playing;
   const scroll = sameMeeting ? ctx.main.scrollTop : 0;
   const atBottom = sameMeeting && ctx.main.scrollHeight - ctx.main.scrollTop - ctx.main.clientHeight < 140;
-  if (!sameMeeting) { leaveReader(); reader.zoom = 1; reader.showOriginal = false; reader.current = -1; }
+  if (!sameMeeting) { leaveReader(); reader.zoom = 1; reader.showOriginal = false; reader.current = -1; reader.line = -1; }
   reader.id = id;
   reader.view = view;
   ctx.state.currentId = id;
@@ -354,19 +354,41 @@ function buildReader(view) {
     const script = el('section', { class: 'script', 'aria-label': 'Transcript' });
     const head = el('div', { class: 'script-head' },
       el('span', { text: view.whisper ? `Whisper ${view.whisper.model}, ${view.whisper.task === 'translate' ? 'written in English' : 'as spoken'}${view.whisper.detected ? `, heard ${view.whisper.detected}` : ''}${view.whisper.device === 'cpu' ? ', on the processor' : ''}.` : '' }),
+      view.whisper && view.whisper.hints && el('span', { title: view.whisper.hints, text: ` Given ${ctx.plural(view.whisper.hints.split(' ').length, 'word')} of name hints.` }),
       view.echo && view.echo.echo && el('span', { text: ` Loudspeaker echo removed from your track${view.echo.droppedLines ? ` (${ctx.plural(view.echo.droppedLines, 'repeated line')} dropped)` : ''}.` }),
-      view.captionCount > 0 && el('span', { text: ` ${ctx.plural(view.captionCount, 'caption line')} from Meet are kept as well (switch to Captions).` }),
       view.original.length > 0 && el('button', { class: 'linkish', type: 'button', text: showOriginal ? 'Show the English text' : 'Show the text as spoken', onclick: () => { reader.showOriginal = !reader.showOriginal; renderReader(id, null, true); } }),
     );
     script.append(head);
+    const captionLines = view.captionLines || [];
+    const show = captionLines.length ? reader.show : 'whisper';
+    reader.hasAudio = hasAudio;
+    if (captionLines.length && !showOriginal) {
+      const choice = (value, text, title) => el('button', { class: `btn small${show === value ? ' on' : ''}`, type: 'button', 'aria-pressed': String(show === value), title, text, onclick: () => { reader.show = value; renderReader(id, null, true); } });
+      script.append(el('div', { class: 'show-row', role: 'group', 'aria-label': 'What to show' },
+        choice('both', 'Transcript with Meet captions', 'Under each line, the caption Meet showed at that moment'),
+        choice('whisper', 'Transcript only', 'Only the transcript made from the recording'),
+        choice('captions', 'Meet captions only', `The ${ctx.plural(captionLines.length, 'caption line')} Meet showed, placed on the recording`)));
+    }
+    if (view.whisper && !showOriginal && show !== 'captions') {
+      script.append(el('p', { class: 'review-sum', id: 'review-sum', text: reviewSummary(view.review) }));
+    }
     if (showOriginal) {
       for (const line of view.original) {
         script.append(el('div', { class: 'line', style: { '--c': line.track === 'mic' ? SELF_COLOR : '#888' } },
           el('button', { class: 'tstamp', type: 'button', text: stamp(line.start), onclick: () => seek(line.start, true) }),
           el('div', {}, el('div', { class: 'who', text: line.track === 'mic' ? view.selfName : 'Others' }), el('p', { text: line.text }))));
       }
+    } else if (show === 'captions') {
+      for (const caption of captionLines) script.append(captionRow(view, caption, hasAudio));
     } else {
-      for (const line of lines) script.append(lineRow(view, line, hasAudio));
+      // Captions that fall between two lines of the transcript get a row of their own.
+      const loose = show === 'both' ? captionLines.filter((c) => c.line == null) : [];
+      let next = 0;
+      for (const line of lines) {
+        while (next < loose.length && loose[next].start < line.start) { script.append(captionRow(view, loose[next], hasAudio)); next += 1; }
+        script.append(lineRow(view, line, hasAudio));
+      }
+      for (; next < loose.length; next += 1) script.append(captionRow(view, loose[next], hasAudio));
     }
     page.append(script);
   } else if (state === 'done') {
@@ -388,14 +410,108 @@ function buildReader(view) {
   return page;
 }
 
+function reviewSummary(review) {
+  if (!review || !review.total) return '';
+  if (!review.checked) return `No line checked by ear yet (${review.total} in all). Listen to a line, then say which text is closer: W for Whisper, M for Meet, E to type it yourself.`;
+  return `Checked by ear: ${review.checked} of ${review.total} lines. Whisper closer: ${review.whisper}. Meet closer: ${review.captions}. Typed by you: ${review.edited}.`;
+}
+
+// A caption Meet showed, placed on the recording (about a second late).
+function captionRow(view, caption, hasAudio) {
+  return el('div', { class: 'line meet-row', id: `c${caption.seq}`, 'data-start': String(caption.start), 'data-end': String(caption.end), style: { '--c': caption.self ? SELF_COLOR : '#888' } },
+    hasAudio
+      ? el('button', { class: 'tstamp', type: 'button', title: 'Play from here', text: stamp(caption.start), onclick: () => seek(caption.start, true) })
+      : el('time', { text: stamp(caption.start) }),
+    el('div', {}, el('div', { class: 'who' }, el('span', { text: caption.speaker }), el('span', { class: 'tag', text: 'Meet caption' })), el('p', { text: caption.text })));
+}
+
+// Store the owner's verdict on one line and redraw just that line, so the
+// audio keeps playing.
+async function reviewLine(seq, choice, text) {
+  const view = reader.view;
+  if (!view) return;
+  try {
+    const answer = await ctx.api(`/api/v2/meetings/${view.id}/segments/${seq}/review`, { method: 'POST', body: { choice, text } });
+    if (reader.view !== view) return;
+    const index = view.lines.findIndex((l) => l.seq === seq);
+    if (index >= 0 && answer.line) view.lines[index] = answer.line;
+    view.review = answer.review;
+    if (reader.editing && reader.editing.kind === 'text' && reader.editing.seq === seq) reader.editing = null;
+    redrawLine(seq);
+    const sum = document.getElementById('review-sum');
+    if (sum) sum.textContent = reviewSummary(view.review);
+  } catch (err) { ctx.toast(err.message); }
+}
+
+function redrawLine(seq) {
+  const view = reader.view;
+  const node = document.getElementById(`l${seq}`);
+  const line = view && view.lines.find((l) => l.seq === seq);
+  if (!node || !line) return;
+  const wasNow = node.classList.contains('now');
+  const fresh = lineRow(view, line, reader.hasAudio);
+  if (wasNow) fresh.classList.add('now');
+  node.replaceWith(fresh);
+  const box = fresh.querySelector('textarea');
+  if (box) box.focus();
+}
+
+function editLine(seq) {
+  const previous = reader.editing && reader.editing.kind === 'text' ? reader.editing.seq : null;
+  reader.editing = previous === seq ? null : { kind: 'text', seq };
+  if (previous != null && previous !== seq) redrawLine(previous);
+  redrawLine(seq);
+}
+
+const VERDICT = { whisper: 'checked: Whisper closer', captions: 'checked: Meet closer', edited: 'checked: typed by you' };
+
+function reviewControls(view, line) {
+  if (!view.whisper || line.review === undefined) return null;
+  const button = (text, title, onclick) => el('button', { class: 'linkish small', type: 'button', title, text, onclick });
+  if (line.review) {
+    return el('div', { class: 'review done' },
+      el('span', { class: 'tag ok', text: VERDICT[line.review.choice] || 'checked' }),
+      button('change', 'Type the right text', () => editLine(line.seq)),
+      button('undo', 'Mark this line as not checked', () => reviewLine(line.seq, 'none')));
+  }
+  return el('div', { class: 'review' },
+    button('Whisper closer', 'The transcript line is what was said (W)', () => reviewLine(line.seq, 'whisper')),
+    line.caption && button('Meet closer', 'Meet\'s caption is closer to what was said (M)', () => reviewLine(line.seq, 'captions')),
+    button('edit', 'Type what was really said (E)', () => editLine(line.seq)));
+}
+
+function textForm(view, line) {
+  const box = el('textarea', { rows: '3', 'aria-label': 'What was said' });
+  box.value = line.text;
+  const save = () => reviewLine(line.seq, 'edited', box.value);
+  box.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); save(); }
+    if (event.key === 'Escape') { event.preventDefault(); editLine(line.seq); }
+  });
+  return el('div', { class: 'text-form' }, box,
+    el('div', { class: 'inline-form' },
+      el('button', { class: 'btn small primary', type: 'button', text: 'Save', title: 'Ctrl+Enter', onclick: save }),
+      line.whisperText !== line.text && el('button', { class: 'btn small', type: 'button', text: 'Start from Whisper\'s text', onclick: () => { box.value = line.whisperText; box.focus(); } }),
+      line.caption && el('button', { class: 'btn small', type: 'button', text: 'Start from Meet\'s text', onclick: () => { box.value = line.caption; box.focus(); } }),
+      el('button', { class: 'btn small', type: 'button', text: 'Cancel', onclick: () => editLine(line.seq) })));
+}
+
 function lineRow(view, line, hasAudio) {
   const editing = reader.editing && reader.editing.kind === 'move' && reader.editing.seq === line.seq;
+  const typing = reader.editing && reader.editing.kind === 'text' && reader.editing.seq === line.seq;
+  const both = reader.show === 'both' && (view.captionLines || []).length > 0;
   const who = el('div', { class: 'who' },
     el('span', { text: line.speaker }),
     line.labelSource === 'auto' && el('span', { class: 'tag', title: 'Recognised by voice. Confirm or correct it in the speaker list above.', text: `voice match ${percent(line.confidence)}` }),
     line.track === 'system' && el('button', { class: 'linkish small', type: 'button', title: 'This line belongs to someone else', text: 'not them', onclick: () => { reader.editing = editing ? null : { kind: 'move', seq: line.seq }; renderReader(view.id, null, true); } }),
   );
   const body = el('div', {}, who, el('p', {}, ctx.highlight(line.text, ctx.state.query)));
+  // What the other source said: Meet's caption, and Whisper's own text when
+  // the line now reads differently.
+  if (line.review && line.whisperText && line.whisperText !== line.text) body.append(el('p', { class: 'alt' }, el('span', { class: 'alt-src', text: 'Whisper ' }), line.whisperText));
+  if (both && line.caption && line.caption !== line.text) body.append(el('p', { class: 'alt' }, el('span', { class: 'alt-src', text: 'Meet ' }), line.caption));
+  if (typing) body.append(textForm(view, line));
+  else { const controls = reviewControls(view, line); if (controls) body.append(controls); }
   if (editing) {
     const select = el('select', { class: 'btn', 'aria-label': 'Move this line to' },
       el('option', { value: '', text: 'Move this line to…' }),
@@ -463,8 +579,9 @@ function wavePanel(view, seconds) {
   return el('section', { class: 'wavepanel', 'aria-label': 'Recording' },
     el('div', { class: 'wave-lanes' }, el('span', { text: view.selfName }), el('span', { text: 'Others' })),
     scroller,
+    el('div', { class: 'wave-now', id: 'wave-now', 'aria-live': 'off' }),
     el('div', { class: 'wave-controls' }, play, el('span', { class: 'wave-time', id: 'wave-time', text: `${stamp(0)} / ${stamp(seconds)}` }), hear, zoom,
-      el('span', { class: 'hint', text: 'Space plays, arrows move 5 s, up and down jump between lines, N names the speaker.' })),
+      el('span', { class: 'hint', text: 'Space plays, arrows move 5 s, up and down jump between lines, N names the speaker, W, M and E check the line being played.' })),
   );
 }
 
@@ -529,11 +646,29 @@ function tick(force) {
   for (let i = 0; i < lines.length; i += 1) {
     if (now >= lines[i].start - 0.05 && now <= lines[i].end + 0.25) { index = i; break; }
   }
-  if (index !== reader.current || force) {
+  // In the captions-only view the caption being said is marked instead.
+  const captionsOnly = reader.show === 'captions' && !document.getElementById('review-sum');
+  const captions = (reader.view && reader.view.captionLines) || [];
+  let spoken = -1;
+  for (let i = 0; i < captions.length; i += 1) {
+    if (now >= captions[i].start - 0.05 && now <= captions[i].end + 0.25) { spoken = i; break; }
+  }
+  const mark = `${index}:${spoken}`;
+  if (mark !== reader.current || force) {
     for (const node of document.querySelectorAll('.line.now')) node.classList.remove('now');
-    reader.current = index;
-    if (index >= 0) {
-      const node = document.getElementById(`l${lines[index].seq}`);
+    reader.current = mark;
+    reader.line = index;
+    const strip = document.getElementById('wave-now');
+    if (strip) {
+      const line = index >= 0 ? lines[index] : null;
+      const meet = line ? line.caption : (spoken >= 0 ? captions[spoken].text : '');
+      const said = [];
+      if (line) said.push(el('p', {}, el('span', { class: 'alt-src', text: `${line.speaker} ` }), line.text));
+      if (meet && (!line || meet !== line.text)) said.push(el('p', { class: 'alt' }, el('span', { class: 'alt-src', text: 'Meet ' }), meet));
+      strip.replaceChildren(...said);
+    }
+    if (index >= 0 || (captionsOnly && spoken >= 0)) {
+      const node = captionsOnly ? document.getElementById(`c${captions[spoken] ? captions[spoken].seq : ''}`) : document.getElementById(`l${lines[index].seq}`);
       if (node) {
         node.classList.add('now');
         if (reader.playing) {
@@ -643,12 +778,22 @@ function onKey(event) {
     seek(lines[index].start, reader.playing);
     jumpToLine(lines[index].seq);
   } else if (event.key.toLowerCase() === 'n') {
-    const line = lines[reader.current >= 0 ? reader.current : -1];
+    const line = lines[reader.line >= 0 ? reader.line : -1];
     if (line && line.track === 'system' && line.cluster != null) {
       event.preventDefault();
       reader.editing = { kind: 'name', cluster: line.cluster };
       renderReader(reader.id, null, true).then(() => { const input = document.getElementById('name-input'); if (input) input.focus(); });
     }
+  } else if (['w', 'm', 'e'].includes(event.key.toLowerCase()) && reader.view.whisper && document.getElementById('review-sum')) {
+    // Check the line being played (or the one last played).
+    const line = lines[reader.line >= 0 ? reader.line : -1];
+    if (!line) return;
+    event.preventDefault();
+    const key = event.key.toLowerCase();
+    if (key === 'e') editLine(line.seq);
+    else if (key === 'w') reviewLine(line.seq, 'whisper');
+    else if (line.caption) reviewLine(line.seq, 'captions');
+    else ctx.toast('Meet showed no caption for this line.');
   } else if (event.key === 'Escape' && reader.editing) {
     reader.editing = null;
     renderReader(reader.id, null, true);
@@ -970,6 +1115,8 @@ export function settingsSection() {
     el('option', { value: 'translate', text: 'Everything in English', selected: s.task === 'translate' }),
     el('option', { value: 'transcribe', text: 'As spoken, in the original languages', selected: s.task === 'transcribe' }));
   const keep = el('input', { id: 'v2-keep', type: 'checkbox', checked: Boolean(s.keepOriginal) });
+  const hints = el('input', { id: 'v2-hints', type: 'text', maxlength: '1000', value: s.hints || '', placeholder: 'For example: Kozhikode, Thrissur, invoice numbers' });
+  const nameHints = el('input', { id: 'v2-name-hints', type: 'checkbox', checked: s.nameHints !== false });
   const retention = el('select', { id: 'v2-retention' }, RETENTION.map(([value, label]) => el('option', { value, text: label, selected: value === s.retention })));
   const retentionHint = el('small', { text: (RETENTION.find(([value]) => value === s.retention) || RETENTION[0])[2] });
   retention.addEventListener('change', () => { retentionHint.textContent = RETENTION.find(([value]) => value === retention.value)[2]; });
@@ -980,7 +1127,7 @@ export function settingsSection() {
     el('form', { onsubmit: async (event) => {
       event.preventDefault();
       try {
-        await ctx.api('/api/v2/settings', { method: 'PUT', body: { language: language.value, task: task.value, keepOriginal: keep.checked, retention: retention.value } });
+        await ctx.api('/api/v2/settings', { method: 'PUT', body: { language: language.value, task: task.value, keepOriginal: keep.checked, retention: retention.value, hints: hints.value, nameHints: nameHints.checked } });
         await refresh();
         ctx.toast('Saved recording settings');
         ctx.rerenderSettings();
@@ -989,6 +1136,8 @@ export function settingsSection() {
       el('div', { class: 'field' }, el('label', { for: 'v2-language', text: 'Language spoken in your meetings' }), language, el('small', { text: 'With automatic detection the language is worked out again for every sentence, which is what meetings in mixed English and Malayalam need.' })),
       el('div', { class: 'field' }, el('label', { for: 'v2-task', text: 'Write the transcript' }), task, el('small', { text: 'In English: Whisper translates while it listens, so the whole transcript is English whatever was spoken.' })),
       el('label', { class: 'check' }, keep, 'Also keep the text as spoken (takes twice as long; Whisper medium is weak at written Malayalam)'),
+      el('div', { class: 'field' }, el('label', { for: 'v2-hints', text: 'Names and words Whisper should know' }), hints, el('small', { text: 'Separated by commas. Whisper then prefers these spellings when it hears them. Used the next time a meeting is transcribed.' })),
+      el('label', { class: 'check' }, nameHints, 'Also give Whisper the names in People and the names Meet showed in the captions'),
       el('div', { class: 'field' }, el('label', { for: 'v2-retention', text: 'Audio of labelled meetings' }), retention, retentionHint, el('small', { text: 'Until you mark a meeting as labelled, its audio is kept lossless and nothing is removed.' })),
       storage,
       el('div', { class: 'formrow' }, el('button', { class: 'btn primary', type: 'submit', text: 'Save recording settings' }))),

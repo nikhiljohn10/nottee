@@ -324,3 +324,20 @@ canvas.wave { display: block; cursor: pointer; }
 .v2-setup ul { list-style: none; padding: 0; }
 .setup-meters { display: grid; gap: 0.4rem; max-width: 34rem; margin-top: 0.9rem; }
 @media (max-width: 820px) { .tstamp { text-align: left; } .sp-ask { margin-left: 0; } }
+
+/* v2: Meet captions next to the transcript, and checking lines by ear */
+.show-row { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0 0 0.6rem; }
+.show-row .btn.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.review-sum { font-size: var(--s1); color: var(--muted); margin: 0 0 0.9rem; }
+.line p.alt, .wave-now p.alt { font: var(--s2)/1.5 var(--read); color: var(--muted); margin-top: 0.15rem; }
+.alt-src { font: 600 0.6875rem/1 inherit; font-family: inherit; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); margin-right: 0.25rem; }
+.line.meet-row p { font-size: var(--s2); color: var(--muted); }
+.review { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.9rem; margin-top: 0.2rem; min-height: 1.2rem; }
+.review .linkish { opacity: 0; }
+.line:hover .review .linkish, .line.now .review .linkish, .review .linkish:focus-visible, .review.done .linkish { opacity: 1; }
+.tag.ok { color: var(--ink); border-color: var(--ink); }
+.text-form { margin-top: 0.4rem; max-width: 68ch; }
+.text-form textarea { width: 100%; box-sizing: border-box; padding: 0.5rem 0.65rem; font: var(--s3)/1.5 var(--read); color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
+.wave-now { min-height: 3.4rem; margin-top: 0.5rem; }
+.wave-now p { margin: 0; font: var(--s3)/1.45 var(--read); max-width: 80ch; overflow-wrap: anywhere; }
+

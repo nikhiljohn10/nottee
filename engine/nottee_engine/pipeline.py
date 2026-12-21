@@ -173,6 +173,7 @@ def match_clusters(folder: Path, people: People, rejected: dict | None = None) -
 def process(job: dict) -> dict:
     folder = Path(job["dir"])
     language = None if job.get("language") in (None, "", "auto") else job["language"]
+    hints = " ".join(str(job.get("hints") or "").split())[:400]
     task = job.get("task") or "translate"
     emit(0.01, "Reading the recording")
     tracks = {}
@@ -205,7 +206,8 @@ def process(job: dict) -> dict:
         emit(low, f"Transcribing {label}")
         audio = mic_for_whisper if name == "mic" else tracks[name]
         raw[name], info = transcriber.transcribe(
-            audio, language, task, progress=lambda p, low=low, high=high, label=label: emit(low + (high - low) * p, f"Transcribing {label}"))
+            audio, language, task, progress=lambda p, low=low, high=high, label=label: emit(low + (high - low) * p, f"Transcribing {label}"),
+            hints=hints)
         detected[name] = info
 
     original = []
@@ -213,7 +215,7 @@ def process(job: dict) -> dict:
         emit(0.74, "Writing the text as spoken")
         for name in raw:
             audio = mic_for_whisper if name == "mic" else tracks[name]
-            lines, _ = transcriber.transcribe(audio, language, "transcribe")
+            lines, _ = transcriber.transcribe(audio, language, "transcribe", hints=hints)
             original += [{"track": name, "start": s["start"], "end": s["end"], "text": s["text"]} for s in lines]
         original.sort(key=lambda s: s["start"])
 
@@ -260,7 +262,7 @@ def process(job: dict) -> dict:
         "durationMs": int(duration * 1000),
         "whisper": {"model": transcriber.model_name, "language": job.get("language") or "auto",
                     "detected": main.get("language"), "task": task, "device": transcriber.device,
-                    "computeType": transcriber.compute_type, "notes": transcriber.notes,
+                    "computeType": transcriber.compute_type, "notes": transcriber.notes, "hints": hints,
                     "finishedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
         "echo": {k: echo_info.get(k) for k in ("echo", "delayMs", "correlation", "meanEchoShare")},
         "droppedEchoLines": dropped,

@@ -352,6 +352,59 @@ recorded in real time.
    developer ran it (without the microphone) with the owner's permission
    instead of waiting for the owner's report.
 
+### Added on 21 December 2026: captions in the reader, checking by ear, name hints
+
+Asked for by the owner after the first build.
+
+- **Meet's captions in the Recording reader.** A recorded meeting keeps its
+  caption `entries` next to the Whisper `segments`. The reader now shows them
+  together: under each transcript line the caption Meet showed at that moment,
+  a view with the captions alone, and the text being said under the waveform
+  during playback. `alignCaptions()` in `server/v2view.js` places each caption
+  on the recording's clock and gives it to the one line on its own track
+  ("You" captions to the microphone track, the others to the computer-sound
+  track) that it overlaps most. A caption carries the time it appeared on
+  screen, about a second after the words, so the placement is approximate.
+- **Checking a line by ear.** For each line the owner can say which text is
+  closer to what was said: Whisper's, Meet's, or a text they type (keys W, M
+  and E on the line being played). The answer is stored on the segment as
+  `review: { choice, text, whisper, captions, at }`, with `choice` one of
+  `whisper`, `captions`, `edited`. Whisper's own `text` and the caption
+  entries are not changed. The checked text is what the transcript, search,
+  exports, Drive and MCP show. Transcribing again keeps the checks: a check
+  moves to the new line at the same moment on the same track when the task
+  (English or as spoken) is the same, and otherwise goes to
+  `meeting.reviewArchive`.
+- **Name hints for Whisper.** The names in People, the names Meet's captions
+  showed, the owner's name and a free list in Settings are given to Whisper
+  as `hotwords` (at most 400 characters). Measured on synthetic speech with
+  eight Malayalam names: 4 of 8 spelled right without hints, 8 of 8 with
+  them; hints for names that were never spoken added nothing to the text.
+  Not measured on real voices. It can be switched off in Settings.
+- Verified by `npm test` (28 pass), `npm run test:v2-real`, and by hand in
+  the browser on a simulated meeting. Not verified on a real meeting.
+
+### Deferred to v3: training on the checked lines
+
+The owner's plan: listen to each line, choose whether Meet or Whisper was
+closer, and correct it where needed. That yields two things per line, both
+already stored by the review above:
+
+1. which source was closer (an accuracy score for Whisper and for Meet on
+   the owner's meetings), and
+2. the true text for that stretch of audio (start, end and track are on the
+   segment; the audio is in `data/audio/<id>/`).
+
+What v3 has to add: an export of (audio span, true text) pairs, a separate
+training environment (fine-tuning needs PyTorch, which the engine leaves out
+because of the GTX 1080 Ti), conversion of the tuned model back to
+CTranslate2, and a held-out set to measure whether it got better. Open
+points: Meet's captions are in the spoken language while the transcript is
+in English, so "Meet closer" on a Malayalam line gives Malayalam text, not
+the English target; a useful gain usually takes hours of checked audio; and
+the audio of a checked meeting must not be deleted by the retention setting
+before it is exported (today retention does not look at reviews).
+
 ### Not built
 
 - **Per-application capture** (only the browser's sound). Windows offers it

@@ -77,19 +77,71 @@ function speakerOf(meeting, seg, people, myName, numbers) {
   return { key: `c:${seg.cluster}`, name: `Speaker ${numbers.get(seg.cluster) || '?'}`, personId: null, labelSource: null, confidence: 0 };
 }
 
-function lines(meeting, { myName = '', dataDir = '' } = {}) {
+// What Meet calls the person at this computer, in the languages seen so far.
+const SELF_WORDS = new Set(['you', 'vous', 'usted', 'você', 'вы', 'あなた', '你', '您']);
+
+// Meet's captions placed on the recording's clock, each given to the one
+// transcript line it overlaps most. A caption carries the time it appeared on
+// screen, which is roughly a second after the words were spoken, so the
+// placement is approximate. Reads only; `entries` are not changed.
+function alignCaptions(meeting, myName = '') {
+  const base = Date.parse((meeting.audio && meeting.audio.startedAt) || meeting.startedAt);
+  const out = [];
+  if (Number.isNaN(base)) return out;
+  const mine = String(myName || '').trim().toLowerCase();
+  const segments = hasTranscript(meeting) ? meeting.segments : [];
+  for (const e of meeting.entries || []) {
+    const text = String(e.text || '').trim();
+    const shown = (Date.parse(e.at) - base) / 1000;
+    if (!text || !Number.isFinite(shown)) continue;
+    const until = (Date.parse(e.end || e.at) - base) / 1000;
+    const from = Math.max(0, shown - 1.5);
+    const to = Math.max(Number.isFinite(until) ? until : shown, shown + 1) - 0.3;
+    const name = String(e.speaker || '').trim();
+    const self = SELF_WORDS.has(name.toLowerCase()) || (mine !== '' && name.toLowerCase() === mine);
+    let best = null;
+    let bestScore = 0;
+    for (const seg of segments) {
+      // Your own captions belong to your track, everyone else's to the other.
+      if ((seg.track === 'mic') !== self) continue;
+      const overlap = Math.min(seg.end + 0.5, to) - Math.max(seg.start - 0.5, from);
+      if (overlap > bestScore) { bestScore = overlap; best = seg; }
+    }
+    out.push({ seq: e.seq, speaker: name, self, text, start: Math.round(from * 100) / 100, end: Math.round(Math.max(to, from) * 100) / 100, line: best ? best.id : null });
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+// `captions: true` also gives each line the text Meet showed for it. That
+// costs a pass over every caption, so only the reader asks for it.
+function lines(meeting, { myName = '', dataDir = '', captions = false } = {}) {
   if (!hasTranscript(meeting)) return [];
+  const shown = new Map();
+  if (captions) {
+    for (const c of alignCaptions(meeting, myName)) {
+      if (c.line != null) shown.set(c.line, shown.has(c.line) ? `${shown.get(c.line)} ${c.text}` : c.text);
+    }
+  }
   const { people } = dataDir ? loadPeople(dataDir) : { people: new Map() };
   const numbers = clusterNumbers(meeting);
   const base = Date.parse((meeting.audio && meeting.audio.startedAt) || meeting.startedAt);
   const at = (seconds) => (Number.isNaN(base) ? meeting.startedAt : new Date(base + Math.round(seconds * 1000)).toISOString());
   return meeting.segments.map((seg) => {
     const who = speakerOf(meeting, seg, people, myName, numbers);
-    return {
+    // A line the owner checked by ear reads as they left it. Whisper's own
+    // text stays on the segment.
+    const review = seg.review && typeof seg.review.text === 'string' ? seg.review : null;
+    const line = {
       seq: seg.id, track: seg.track, start: seg.start, end: seg.end, at: at(seg.start), endAt: at(seg.end),
-      text: seg.text, cluster: seg.cluster == null ? null : seg.cluster,
+      text: review ? review.text : seg.text, cluster: seg.cluster == null ? null : seg.cluster,
       speaker: who.name, speakerKey: who.key, personId: who.personId, labelSource: who.labelSource, confidence: who.confidence,
     };
+    if (captions) {
+      line.whisperText = seg.text;
+      line.caption = shown.get(seg.id) || '';
+      line.review = review ? { choice: review.choice, at: review.at } : null;
+    }
+    return line;
   });
 }
 
@@ -117,10 +169,9 @@ function captionHints(meeting) {
   if (!hasTranscript(meeting) || !(meeting.entries || []).length) return out;
   const base = Date.parse((meeting.audio && meeting.audio.startedAt) || meeting.startedAt);
   if (Number.isNaN(base)) return out;
-  const self = new Set(['you', 'vous', 'usted', 'você', 'вы', 'あなた', '你', '您']);
   const captions = meeting.entries
     .map((e) => ({ name: String(e.speaker || '').trim(), from: (Date.parse(e.at) - base) / 1000, to: (Date.parse(e.end || e.at) - base) / 1000 }))
-    .filter((c) => c.name && !self.has(c.name.toLowerCase()) && Number.isFinite(c.from));
+    .filter((c) => c.name && !SELF_WORDS.has(c.name.toLowerCase()) && Number.isFinite(c.from));
   const totals = new Map();
   for (const seg of meeting.segments) {
     if (seg.track !== 'system' || seg.cluster == null) continue;
@@ -146,4 +197,4 @@ function captionHints(meeting) {
   return out;
 }
 
-module.exports = { loadPeople, hasTranscript, lines, asCaptionShape, captionHints, clusterNumbers, selfName };
+module.exports = { loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, clusterNumbers, selfName };

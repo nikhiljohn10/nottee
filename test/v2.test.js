@@ -382,6 +382,66 @@ v2test('a manual recording works without a Meet tab and can be transcribed again
   assert.equal(redone.whisper.language, 'ml');
 });
 
+v2test('Meet captions are shown with the transcript, and a line can be checked by ear', async () => {
+  const id = first.id;
+  const before = await view(id);
+  // Every caption is placed on the recording's clock and most go with a line.
+  const captionCount = stored(id).entries.length;
+  assert.ok(captionCount >= fixture.lines.length);
+  assert.equal(before.captionLines.length, captionCount);
+  assert.ok(before.captionLines.every((c) => c.start >= 0 && c.end >= c.start));
+  const withCaption = before.lines.filter((l) => l.caption);
+  assert.ok(withCaption.length >= before.lines.length / 2, `${withCaption.length} of ${before.lines.length} lines have a caption`);
+  assert.ok(before.lines.every((l) => l.review === null && l.whisperText === l.text));
+  assert.deepEqual(before.review, { total: before.lines.length, checked: 0, whisper: 0, captions: 0, edited: 0 });
+  // Your own captions go with your track, the others' with the other track.
+  for (const c of before.captionLines.filter((x) => x.line != null)) {
+    const line = before.lines.find((l) => l.seq === c.line);
+    assert.equal(line.track === 'mic', c.self, `caption "${c.text}" on the ${line.track} track`);
+  }
+
+  const [a, b, c] = withCaption;
+  const review = (seq, body) => call('POST', `/api/v2/meetings/${id}/segments/${seq}/review`, body);
+  const meet = await review(a.seq, { choice: 'captions' });
+  assert.equal(meet.status, 200, JSON.stringify(meet.json));
+  assert.equal(meet.json.line.text, a.caption);
+  assert.equal(meet.json.line.whisperText, a.text);
+  assert.equal((await review(b.seq, { choice: 'whisper' })).json.line.text, b.text);
+  assert.equal((await review(c.seq, { choice: 'edited', text: '  What was   really said  ' })).json.line.text, 'What was really said');
+  // Typing exactly what Whisper wrote counts as "Whisper closer".
+  assert.equal((await review(b.seq, { choice: 'edited', text: b.text })).json.line.review.choice, 'whisper');
+  assert.equal((await review(a.seq, { choice: 'edited', text: '   ' })).status, 400);
+  assert.equal((await review(a.seq, { choice: 'nonsense' })).status, 400);
+  assert.equal((await review(99999, { choice: 'whisper' })).status, 404);
+  const bare = before.lines.find((l) => !l.caption);
+  if (bare) assert.equal((await review(bare.seq, { choice: 'captions' })).status, 400);
+
+  const after = await view(id);
+  assert.deepEqual(after.review, { total: before.lines.length, checked: 3, whisper: 1, captions: 1, edited: 1 });
+  // Both candidates stay on the record next to the owner's text.
+  const record = stored(id);
+  const seg = record.segments.find((s) => s.id === c.seq);
+  assert.equal(seg.text, c.text);
+  assert.deepEqual({ ...seg.review, at: '' }, { choice: 'edited', text: 'What was really said', whisper: c.text, captions: c.caption, at: '' });
+  assert.equal(record.entries.length, captionCount, 'caption entries are untouched');
+  // The checked text is what people read and search.
+  assert.match(fs.readFileSync(path.join(tmp, 'data', 'transcripts', record.mdFile), 'utf8'), /What was really said/);
+  assert.equal((await call('GET', '/api/meetings?q=really%20said')).json.meetings.length, 1);
+
+  // Undo, then transcribe again: the remaining checks move to the new lines.
+  assert.equal((await review(b.seq, { choice: 'none' })).json.line.review, null);
+  // Names from People, from Meet's captions and from Settings go to Whisper as hints.
+  assert.equal((await call('PUT', '/api/v2/settings', { hints: 'Kozhikode, Thrissur ,Kozhikode' })).status, 200);
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/transcribe`, {})).status, 200);
+  const redone = await waitFor(async () => { const v = await view(id); return v.v2.state === 'done' && !v.job ? v : null; }, 'the transcript to be made again');
+  assert.equal(redone.review.checked, 2);
+  assert.match(redone.whisper.hints, /^Kozhikode Thrissur /);
+  assert.match(redone.whisper.hints, /Alice Example/);
+  assert.match(redone.whisper.hints, /Bob Example/);
+  assert.doesNotMatch(redone.whisper.hints, /\bYou\b/);
+  assert.equal(redone.lines.find((l) => l.start === c.start && l.track === c.track).text, 'What was really said');
+});
+
 v2test('deleting a meeting moves its audio to the trash folder too', async () => {
   const dir = path.join(tmp, 'data', 'audio', first.id);
   assert.ok(fs.existsSync(dir));

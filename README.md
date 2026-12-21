@@ -176,9 +176,26 @@ of capture, Whisper and the speaker models and writes
   them** on what nottee recognised, and press **Finished labelling** when the
   names are right.
 
+- **Meet's captions next to the transcript:** when the meeting also had
+  captions, each transcript line shows the caption Meet displayed at that
+  moment, and the text being said appears under the waveform while it plays.
+  The buttons above the transcript switch between both, the transcript alone
+  and the captions alone. Captions are placed about a second late, because
+  Meet shows them after the words.
+- **Check a line by ear:** listen to a line and say which text is closer to
+  what was said: **Whisper closer**, **Meet closer**, or **edit** to type it
+  yourself. The count of each is shown above the transcript. Your text is
+  what the transcript, search and exports then show; Whisper's and Meet's
+  versions are kept with it. These checked lines are the material for
+  training the model on your voices later (planned as v3, not built).
+- **Names Whisper should know:** Settings has a list of names and words, and
+  the names in People and in Meet's captions are added on their own, so
+  Whisper spells them your way.
+
 Keyboard in a recorded meeting: Space plays and pauses, the left and right
 arrows move 5 seconds, up and down jump between lines, N names the speaker of
-the current line.
+the current line, W, M and E check the line being played (Whisper closer,
+Meet closer, edit).
 
 ### Your audio and voiceprints
 

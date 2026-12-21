@@ -57,9 +57,12 @@ class Transcriber:
                 log(f"Whisper failed on {device}/{compute}: {last}")
         raise RuntimeError(f"Whisper could not be loaded: {last}")
 
-    def transcribe(self, audio: np.ndarray, language: str | None, task: str, progress=None) -> tuple[list[dict], dict]:
+    def transcribe(self, audio: np.ndarray, language: str | None, task: str, progress=None,
+                   hints: str = "") -> tuple[list[dict], dict]:
         """audio: float32 mono at 16 kHz. Returns (segments, info). Each
-        segment has start, end, text and words (with their own times)."""
+        segment has start, end, text and words (with their own times).
+        hints: names and words likely to be said, separated by spaces; Whisper
+        then prefers those spellings when it hears them."""
         duration = len(audio) / TARGET_RATE
         if stub_mode():
             return _stub_transcribe(audio, task), {"language": language or "en", "languageProbability": 1.0,
@@ -74,6 +77,7 @@ class Transcriber:
             vad_filter=True,                   # skip silence, where Whisper invents text
             condition_on_previous_text=False,  # no carry-over of earlier text
             word_timestamps=True,
+            hotwords=hints or None,
         )
         out = []
         for segment in segments:

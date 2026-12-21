@@ -208,6 +208,14 @@ data/               the owner's transcripts (gitignored)
   moves its audio folder to `data/trash/` with it.
 - **Labels** live on `meeting.clusters`; `denormalize()` in `server/v2.js`
   copies them onto the segments. Change labels only through `mutate()` there.
+- **Checked lines.** The owner's verdict on a line is `segment.review`
+  (`choice`, `text`, `whisper`, `captions`, `at`), written only by
+  `reviewSegment()` in `server/v2.js`. Whisper's `segment.text` is never
+  overwritten by it, and a re-transcription must keep the checks (moved to
+  the new line or to `meeting.reviewArchive`). They are the training data
+  planned for v3.
+- **Captions in the reader** come from `alignCaptions()` in
+  `server/v2view.js`, which only reads `entries`.
 - Transcription runs in its own process (`python -m nottee_engine.pipeline`).
   Keep GPU work out of the API process, which also runs the recorder.
 - Stand-in mode (`NOTTEE_ENGINE_STUB=1`) must keep working without any model

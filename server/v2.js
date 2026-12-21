@@ -374,6 +374,30 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   /* ---------- transcription ---------- */
 
+  // Names and words Whisper is told to expect in this meeting, so it spells
+  // them the way the owner does: the owner's own list, and (unless switched
+  // off) the names in People and the names Meet's captions showed.
+  function hintsFor(meeting) {
+    const cfg = engineConfig();
+    const words = String(cfg.hints || '').split(/[,;\n]+/);
+    if (cfg.nameHints !== false) {
+      if (getConfig().myName) words.push(getConfig().myName);
+      for (const person of v2view.loadPeople(store.dataDir).people.values()) words.push(person.name);
+      for (const c of v2view.alignCaptions(meeting, getConfig().myName || '')) if (!c.self) words.push(c.speaker);
+    }
+    const seen = new Set();
+    let out = '';
+    for (const raw of words) {
+      const word = String(raw || '').replace(/\s+/g, ' ').trim();
+      if (!word || seen.has(word.toLowerCase())) continue;
+      // Whisper has room for about 200 word pieces of hints.
+      if (out.length + word.length + 1 > 400) break;
+      seen.add(word.toLowerCase());
+      out += (out ? ' ' : '') + word;
+    }
+    return out;
+  }
+
   async function queueTranscription(id, options = {}) {
     await ready();
     const meeting = store.get(id);
@@ -389,6 +413,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       keepOriginal: typeof options.keepOriginal === 'boolean' ? options.keepOriginal : Boolean(cfg.keepOriginal),
       model: cfg.model,
       computeType: cfg.computeType,
+      hints: hintsFor(meeting),
     };
     const info = await call('POST', '/jobs', spec);
     jobs.set(id, { jobId: info.id, state: info.state, progress: info.progress, step: info.step });
@@ -415,11 +440,21 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     }
     const rev = v2view.loadPeople(store.dataDir).rev;
     mutate(id, (m) => {
+      // Lines the owner checked by ear are not lost when a meeting is
+      // transcribed again: a check moves to the new line that covers the same
+      // moment on the same track, and the rest are kept in reviewArchive.
+      const checked = (m.segments || []).filter((s) => s.review);
+      const sameTask = !m.whisper || !result.whisper || m.whisper.task === result.whisper.task;
       m.segments = result.segments.map((s) => ({
         id: s.id, track: s.track, start: s.start, end: s.end, text: s.text, words: s.words || [],
         cluster: s.cluster == null ? null : s.cluster, personId: null,
         labelSource: s.track === 'mic' ? 'self' : null,
       }));
+      for (const old of checked) {
+        const heir = sameTask && m.segments.find((s) => !s.review && s.track === old.track && Math.abs(s.start - old.start) <= 0.5 && Math.abs(s.end - old.end) <= 0.5);
+        if (heir) heir.review = old.review;
+        else (m.reviewArchive = m.reviewArchive || []).push({ track: old.track, start: old.start, end: old.end, ...old.review });
+      }
       m.clusters = {};
       for (const [key, c] of Object.entries(result.clusters || {})) {
         m.clusters[key] = { seconds: c.seconds, samples: c.samples, personId: null, labelSource: null, confidence: 0, suggestion: null, rejected: [] };
@@ -507,6 +542,48 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       if (!present.length) m.v2 = { state: 'not-recorded', error: 'nottee was closed during this recording and no audio was found.' };
     });
     if (present.length) queueTranscription(id).catch(() => {});
+  }
+
+  /* ---------- checking lines by ear ---------- */
+
+  // The owner listened to a line and says which text is closer to what was
+  // said: Whisper's, Meet's caption, or a text they typed. The answer is kept
+  // on the line with both candidates, so it can serve as training data later.
+  // Whisper's text (seg.text) and the caption entries are not changed.
+  function reviewSegment(id, segmentId, choice, text) {
+    const meeting = store.get(id);
+    if (!meeting || !v2view.hasTranscript(meeting)) throw fail(404, 'This meeting has no transcript yet.');
+    const seg = meeting.segments.find((s) => s.id === segmentId);
+    if (!seg) throw fail(404, 'No such line');
+    const caption = v2view.alignCaptions(meeting, getConfig().myName || '').filter((c) => c.line === segmentId).map((c) => c.text).join(' ');
+    let truth = '';
+    if (choice === 'none') truth = null;
+    else if (choice === 'whisper') truth = seg.text;
+    else if (choice === 'captions') {
+      if (!caption) throw fail(400, 'Meet showed no caption for this line.');
+      truth = caption;
+    } else if (choice === 'edited') {
+      truth = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, 4000) : '';
+      if (!truth) throw fail(400, 'The text is empty.');
+      if (truth === String(seg.text).trim()) choice = 'whisper';
+      else if (truth === caption) choice = 'captions';
+    } else throw fail(400, 'Choose "whisper", "captions", "edited" or "none".');
+    mutate(id, (m) => {
+      const target = m.segments.find((s) => s.id === segmentId);
+      if (truth === null) delete target.review;
+      else target.review = { choice, text: truth, whisper: target.text, captions: caption, at: new Date().toISOString() };
+    });
+  }
+
+  function reviewCounts(meeting) {
+    const counts = { total: 0, checked: 0, whisper: 0, captions: 0, edited: 0 };
+    for (const seg of meeting.segments || []) {
+      counts.total += 1;
+      if (!seg.review) continue;
+      counts.checked += 1;
+      if (counts[seg.review.choice] !== undefined) counts[seg.review.choice] += 1;
+    }
+    return counts;
   }
 
   /* ---------- labels ---------- */
@@ -752,7 +829,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const config = getConfig();
     const library = v2view.loadPeople(store.dataDir);
     const numbers = v2view.clusterNumbers(meeting);
-    const lines = v2view.lines(meeting, { myName: config.myName || '', dataDir: store.dataDir });
+    const lines = v2view.lines(meeting, { myName: config.myName || '', dataDir: store.dataDir, captions: true });
     const person = (id) => (id && library.people.has(id) ? library.people.get(id) : null);
     const clusters = Object.entries(meeting.clusters || {}).map(([key, c]) => {
       const who = person(c.personId);
@@ -794,6 +871,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       // Until the Whisper transcript exists, Meet's captions are the live view.
       captions: v2view.hasTranscript(meeting) ? [] : (meeting.entries || []).filter((e) => String(e.text || '').trim()).slice(-400)
         .map((e) => ({ seq: e.seq, at: e.at, speaker: format.speakerName(meeting, e.speaker, config.myName || ''), text: e.text })),
+      // Once it exists: every caption on the recording's clock, and the line it goes with.
+      captionLines: !v2view.hasTranscript(meeting) ? [] : v2view.alignCaptions(meeting, config.myName || '')
+        .map((c) => ({ seq: c.seq, start: c.start, end: c.end, self: c.self, line: c.line, text: c.text, speaker: format.speakerName(meeting, c.speaker, config.myName || '') })),
+      review: reviewCounts(meeting),
       people: [...library.people.values()].map((p) => ({ id: p.id, name: p.name, color: p.color })),
       drive: meeting.drive || null,
     };
@@ -828,6 +909,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (typeof patch.language === 'string' && /^(auto|[a-z]{2,3})$/.test(patch.language.trim())) e.language = patch.language.trim();
     if (TASKS.has(patch.task)) e.task = patch.task;
     if (typeof patch.keepOriginal === 'boolean') e.keepOriginal = patch.keepOriginal;
+    if (typeof patch.hints === 'string') e.hints = patch.hints.replace(/\s+/g, ' ').trim().slice(0, 1000);
+    if (typeof patch.nameHints === 'boolean') e.nameHints = patch.nameHints;
     if (RETENTION.has(patch.retention)) e.retention = patch.retention;
     if (typeof patch.micDevice === 'string') e.micDevice = patch.micDevice.slice(0, 200);
     if (typeof patch.systemDevice === 'string') e.systemDevice = patch.systemDevice.slice(0, 200);
@@ -1039,6 +1122,12 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
           await mergeClusters(id, key, String(b.into));
           return send(res, 200, { ok: true });
         }
+      }
+      if (parts[2] === 'segments' && parts[4] === 'review' && method === 'POST') {
+        const b = await body();
+        reviewSegment(id, Number(parts[3]), String(b.choice || ''), b.text);
+        const line = meetingView(store.get(id)).lines.find((l) => l.seq === Number(parts[3]));
+        return send(res, 200, { ok: true, line, review: reviewCounts(store.get(id)) });
       }
       if (parts[2] === 'segments' && parts[4] === 'move' && method === 'POST') {
         const b = await body();
