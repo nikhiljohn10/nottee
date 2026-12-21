@@ -403,6 +403,27 @@ v2test('deleting a meeting while it is recorded stops the recording first', asyn
   assert.equal((await call('GET', `/api/v2/meetings/${id}`)).status, 404);
 });
 
+v2test('a second live meeting during a recording is marked as not recorded and the hub carries on', async () => {
+  const started = await call('POST', '/api/v2/record/start', { title: 'First call' });
+  assert.equal(started.status, 200, JSON.stringify(started.json));
+  const firstId = started.json.id;
+  await waitFor(async () => { const s = (await call('GET', '/api/v2/status')).json; return s.recording && s.recording.meetingId === firstId && s.recording.status; }, 'the first recording');
+
+  const otherId = '20260305-1200-two-live-cccc';
+  const live = { title: 'Second call', startedAt: new Date().toISOString(), status: 'live', entries: [] };
+  for (let i = 0; i < 3; i += 1) assert.equal((await call('PUT', `/api/ingest/${otherId}`, live)).status, 200);
+  const other = await waitFor(async () => { const v = await view(otherId); return v.v2 && v.v2.error ? v : null; }, 'the second meeting to be marked');
+  assert.match(other.v2.error, /another meeting was being recorded/);
+  assert.equal(other.v2.state, 'not-recorded');
+
+  // The first recording is untouched and the hub still answers.
+  const status = (await call('GET', '/api/v2/status')).json;
+  assert.equal(status.recording.meetingId, firstId);
+  await call('PUT', `/api/ingest/${otherId}`, { ...live, status: 'ended' });
+  assert.equal((await call('POST', '/api/v2/record/stop', {})).status, 200);
+  await waitFor(async () => !(await call('GET', '/api/v2/status')).json.recording, 'the recorder to stop');
+});
+
 v2test('a broken engine does not break caption capture', async () => {
   hub.v2.engine.child.kill();
   await waitFor(() => hub.v2.engine.state !== 'ready', 'the engine to be gone');

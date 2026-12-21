@@ -213,9 +213,26 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   // Two things can ask for the same recording at the same moment (the
   // meeting's change event and the Record button): both get the same promise.
   const starting = new Map();
+  // The promise is registered before beginRecording runs: beginRecording
+  // changes the meeting, the change event asks for the recording again, and
+  // that second request must find the first instead of starting over.
   function startRecording(id) {
-    if (!starting.has(id)) starting.set(id, beginRecording(id).finally(() => starting.delete(id)));
+    if (!starting.has(id)) {
+      starting.set(id, Promise.resolve().then(() => beginRecording(id)).finally(() => starting.delete(id)));
+    }
     return starting.get(id);
+  }
+
+  // Note on the meeting why it was not recorded. Saves nothing when the same
+  // note is already there, so a meeting that keeps reporting in is not
+  // rewritten on every push.
+  function notRecorded(id, error) {
+    mutate(id, (m) => {
+      const state = (m.v2 && m.v2.state) || 'not-recorded';
+      if (m.v2 && m.v2.state === state && m.v2.error === error) return false;
+      m.v2 = { ...(m.v2 || {}), state, error };
+      return true;
+    });
   }
 
   async function beginRecording(id) {
@@ -223,7 +240,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     while (recording.starting || testing) await new Promise((resolve) => setTimeout(resolve, 50));
     if (recording.id === id) return;
     if (recording.id) {
-      mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: (m.v2 && m.v2.state) || 'not-recorded', error: 'Not recorded: another meeting was being recorded at the same time.' }; });
+      notRecorded(id, 'Not recorded: another meeting was being recorded at the same time.');
       return;
     }
     recording.starting = true;
@@ -247,7 +264,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       });
       schedulePoll();
     } catch (err) {
-      mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: (m.v2 && m.v2.state) || 'not-recorded', error: `Not recorded: ${err.message}` }; });
+      notRecorded(id, `Not recorded: ${err.message}`);
       console.error(`[nottee] Could not start recording ${id}: ${err.message}`);
     } finally {
       recording.starting = false;
