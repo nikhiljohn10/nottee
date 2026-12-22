@@ -40,7 +40,10 @@ engine\.venv\Scripts\python.exe -m unittest test.v2.engine_test   # engine unit 
 - v2 tests use `NOTTEE_ENGINE_PORT`, `NOTTEE_FAKE_AUDIO` (a folder with
   `mic.wav` and `system.wav` played as fake devices), `NOTTEE_FAKE_SPEED`,
   `NOTTEE_ENGINE_STUB=1` (stand-ins for Whisper and the speaker models),
-  `NOTTEE_MODELS_DIR`, `NOTTEE_V2_SETTLE_MS`, `NOTTEE_V2_POLL_MS`.
+  `NOTTEE_MODELS_DIR`, `NOTTEE_V2_SETTLE_MS`, `NOTTEE_V2_POLL_MS`,
+  `NOTTEE_JOB_STALL_S` and `NOTTEE_JOB_SILENT_S` (when a transcription counts
+  as stuck). In stand-in mode a file `hang.test` holding a number in a
+  meeting's audio folder makes that many transcription runs get stuck.
   `NOTTEE_ENGINE_LOG=1` prints the engine's log. Test audio is made from
   Windows' built-in voices by `test/v2/make-speech.ps1` and `make_meeting.py`.
 
@@ -70,7 +73,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, requirements.txt,
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (24 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (28 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz
 data/people/        people.json and one .npz of voice embeddings per person
@@ -215,9 +218,19 @@ data/               the owner's transcripts (gitignored)
   the new line or to `meeting.reviewArchive`). They are the training data
   planned for v3.
 - **Captions in the reader** come from `alignCaptions()` in
-  `server/v2view.js`, which only reads `entries`.
+  `server/v2view.js`, which only reads `entries`. Take caption times from
+  `captionSpans()`: the `end` Meet reports can be far too late.
+- **Speaker groups.** The splitter alone gives one real person many groups;
+  `Speakers.regroup()` joins them by voice. Its thresholds at the top of
+  `speakers.py` were measured on one real meeting (see the plan). Change them
+  only with a measurement, and prefer too many groups over too few.
 - Transcription runs in its own process (`python -m nottee_engine.pipeline`).
   Keep GPU work out of the API process, which also runs the recorder.
+- **A transcription must never be shown as running when it is not.** The
+  engine ends a process that stops getting anywhere (`Jobs._watch`), the hub
+  drops a job whenever its engine stops (`setMode`, `onEngineLost`,
+  `resumePending`), and every such case leaves a reason on `meeting.v2.error`.
+  Stopping or restarting a transcription never touches the audio.
 - Stand-in mode (`NOTTEE_ENGINE_STUB=1`) must keep working without any model
   file or GPU: `npm test` depends on it.
 - Python 3.11 in a virtual environment inside the repo (gitignored).

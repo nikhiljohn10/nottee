@@ -509,8 +509,9 @@ function listen() {
   source.onerror = () => {
     hubLine.classList.add('warn');
     hubLine.textContent = 'Lost contact with the nottee hub. Is it still running?';
+    v2.onHub(false); // v2 hook
   };
-  source.onopen = () => { if (state.status) renderHubLine(); };
+  source.onopen = () => { if (state.status) renderHubLine(); v2.onHub(true); /* v2 hook */ };
 }
 
 v2.init({ h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, reload: async () => { await Promise.all([loadList(), loadSettings()]); await route(); }, rerenderSettings: () => renderSettings(), rerenderSetup: () => renderSetup() });

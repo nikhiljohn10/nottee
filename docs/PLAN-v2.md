@@ -384,6 +384,86 @@ Asked for by the owner after the first build.
 - Verified by `npm test` (28 pass), `npm run test:v2-real`, and by hand in
   the browser on a simulated meeting. Not verified on a real meeting.
 
+### Added on 22 December 2026: stuck transcriptions
+
+The owner's first real recording (66 minutes, computer sound only) stayed at
+"Transcribing the computer's sound 27%". The file times point to the cause:
+the Captions / Recording switch was flipped to Captions about three minutes
+into the transcription. That stopped the engine and with it the
+transcription, but the hub kept the job in its list at its last percentage,
+and for that reason did not start it again when Recording was switched back
+on. The same recording, copied out of the data folder, went through Whisper
+without stopping (66 minutes of audio in about 6 minutes).
+
+What changed:
+
+- **Switching to Captions during a transcription** now says so: the job is
+  forgotten, the meeting notes that it was interrupted, and it starts again
+  from the recording when Recording is switched back on.
+- **A watchdog in the engine** (`Jobs._watch` in `api.py`). The transcription
+  process sends a sign of life every 10 seconds. It is ended when it sends
+  nothing for 3 minutes (`NOTTEE_JOB_SILENT_S`) or when its progress has not
+  moved for 20 minutes (`NOTTEE_JOB_STALL_S`). The hub then starts it once
+  more; a second failure leaves the meeting in the error state with the
+  reason. The recording is never touched by any of this.
+- **The hub** asks about each job separately, treats a job the engine no
+  longer knows as lost (one more try), and gives up on an engine that does
+  not answer for 2 minutes instead of showing a running job for ever.
+- **The reader** shows "No progress for N minutes" after 2 minutes, has
+  **Restart transcription** and **Stop** on a running transcription, and
+  says so when the page has lost the hub, instead of a frozen percentage.
+- Verified by three tests with a stand-in transcription that gets stuck
+  (`hang.test` in the audio folder, stand-in mode only), `npm test` (31
+  pass) and `npm run test:v2-real`. A real stuck Whisper run was not seen,
+  so the watchdog has only been exercised by the stand-in.
+
+Also seen in that meeting and not solved: the microphone track is missing
+(`mic-absent`). Windows listed no recording device at all on this PC when
+checked afterwards, so there was nothing for nottee to open.
+
+### Added on 22 December 2026: speaker grouping on a real meeting
+
+The first real recording (66 minutes, computer sound only, 9 people named by
+Meet's captions, two of them doing most of the talking) came out of the
+speaker splitter as 191 groups. On the simulated meetings it had found the
+right number, so this only shows on real voices.
+
+Measured on a copy of that recording, with Meet's caption names as the
+reference (each caption counted from when it appeared until the next one
+appeared). "Purity" is the share of speech in a group that belongs to the
+group's main person; "coverage" is the share of a person's speech that sits
+in that person's main group.
+
+| Grouping | Groups | Groups with 30 s or more | Purity | Coverage |
+| --- | --- | --- | --- | --- |
+| Splitter alone, as built | 191 | 25 | 0.87 | 0.27 |
+| With the regrouping step | 18 | 8 | 0.82 | 0.81 |
+
+The reference itself is rough (captions lag and overlap), which is why even
+191 groups reach only 0.87. The eight large groups after regrouping hold
+1386, 904, 297, 168, 147, 95, 77 and 45 seconds; the captions give 1369,
+879, 304, 123, 121, 81, 46, 30 and 24 seconds for the nine people.
+
+What was added: `Speakers.regroup()` and `regroup_labels()` in
+`engine/nottee_engine/speakers.py`. After the splitter, every turn of at
+least 1 second gets a voice embedding; groups whose voices are at least 0.6
+similar are joined; a leftover with less than 20 seconds of speech joins the
+nearest large group when at least 0.35 similar; a turn too short for an
+embedding goes with its neighbour in time. On this recording the two main
+speakers ran together at 0.45, so 0.6 errs towards too many groups, which
+can be merged by hand, rather than too few, which cannot be split. The step
+took about half a minute for the 66 minutes.
+
+Limits: the values come from one meeting. They were not checked on a second
+real meeting, on a meeting with two similar voices, or on the microphone
+track.
+
+Found on the way: the end time Meet gives a caption cannot be trusted (some
+captions "ended" half an hour after they began). `captionSpans()` in
+`server/v2view.js` now ends a caption when the next one starts, and no later
+than its words could take to say. This affects where captions are placed in
+the reader and which caption name is offered for a speaker group.
+
 ### Deferred to v3: training on the checked lines
 
 The owner's plan: listen to each line, choose whether Meet or Whisper was

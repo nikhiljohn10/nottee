@@ -35,6 +35,7 @@ process.env.NOTTEE_FAKE_AUDIO = fake;
 process.env.NOTTEE_FAKE_SPEED = '20';
 process.env.NOTTEE_V2_SETTLE_MS = '150';
 process.env.NOTTEE_V2_POLL_MS = '100';
+process.env.NOTTEE_JOB_STALL_S = '6'; // a transcription without progress for 6 s counts as stuck
 
 let hub;
 let fixture;
@@ -482,6 +483,76 @@ v2test('a second live meeting during a recording is marked as not recorded and t
   await call('PUT', `/api/ingest/${otherId}`, { ...live, status: 'ended' });
   assert.equal((await call('POST', '/api/v2/record/stop', {})).status, 200);
   await waitFor(async () => !(await call('GET', '/api/v2/status')).json.recording, 'the recorder to stop');
+});
+
+// Record a short manual meeting whose next `hangs` transcription runs get stuck at 27%.
+async function recordStuck(title, hangs) {
+  const started = await call('POST', '/api/v2/record/start', { title });
+  assert.equal(started.status, 200, JSON.stringify(started.json));
+  const id = started.json.id;
+  await waitFor(async () => { const s = (await call('GET', '/api/v2/status')).json; return s.recording && s.recording.status && s.recording.status.elapsedS >= 5; }, 'the recording');
+  fs.writeFileSync(path.join(tmp, 'data', 'audio', id, 'hang.test'), String(hangs));
+  assert.equal((await call('POST', '/api/v2/record/stop', {})).status, 200);
+  await waitFor(async () => { const v = await view(id); return v.job && v.job.progress === 0.27 ? v : null; }, `the transcription of "${title}" to get stuck`);
+  return id;
+}
+
+v2test('a transcription that stops getting anywhere is ended and tried once more', async () => {
+  const id = await recordStuck('Stuck once', 1);
+  // The reader is told how long nothing has moved.
+  await waitFor(async () => (await view(id)).job.stalledS >= 2, 'the stall to be reported');
+  // After the limit the engine ends the run and the hub starts a second one, which works.
+  const retried = await waitFor(async () => { const v = await view(id); return v.job && v.job.attempt === 2 ? v : (v.v2.state === 'done' ? v : null); }, 'the second try', 20000);
+  if (retried.v2.state !== 'done') assert.match(retried.v2.error, /made no progress .* trying once more/);
+  const done = await waitFor(async () => { const v = await view(id); return v.v2.state === 'done' ? v : null; }, 'the transcript after the second try');
+  assert.ok(done.lines.length > 0);
+  assert.equal(done.v2.error, '');
+});
+
+v2test('a transcription that is stuck twice stops with the reason, and can be stopped and restarted by hand', async () => {
+  const id = await recordStuck('Stuck for good', 2);
+  const failed = await waitFor(async () => { const v = await view(id); return v.v2.state === 'error' ? v : null; }, 'both tries to be given up', 30000);
+  assert.match(failed.v2.error, /made no progress/);
+  assert.match(failed.v2.error, /second try/);
+  assert.equal(failed.job, null);
+  const audio = path.join(tmp, 'data', 'audio', id);
+  assert.ok(fs.readdirSync(audio).some((name) => name.endsWith('.flac')), 'the recording is kept');
+
+  // Transcribe again, get stuck again, and stop it by hand.
+  fs.writeFileSync(path.join(audio, 'hang.test'), '2');
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/transcribe`, {})).status, 200);
+  await waitFor(async () => { const v = await view(id); return v.job && v.job.progress === 0.27; }, 'the third run to get stuck');
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/transcribe/stop`, {})).status, 200);
+  const stopped = await view(id);
+  assert.equal(stopped.v2.state, 'error');
+  assert.equal(stopped.v2.stopped, true);
+  assert.match(stopped.v2.error, /was stopped/);
+  assert.equal(stopped.job, null);
+  assert.equal((await call('GET', '/api/v2/status')).json.jobs.length, 0);
+  assert.ok(fs.readdirSync(audio).some((name) => name.endsWith('.flac')));
+
+  // Stuck once more; "Restart transcription" ends that run and the next one finishes.
+  fs.writeFileSync(path.join(audio, 'hang.test'), '1');
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/transcribe`, {})).status, 200);
+  await waitFor(async () => { const v = await view(id); return v.job && v.job.progress === 0.27; }, 'the fourth run to get stuck');
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/transcribe`, { restart: true })).status, 200);
+  const done = await waitFor(async () => { const v = await view(id); return v.v2.state === 'done' ? v : null; }, 'the restarted transcription');
+  assert.ok(done.lines.length > 0);
+  assert.equal(done.v2.stopped, undefined);
+});
+
+v2test('switching to Captions during a transcription interrupts it, and switching back finishes it', async () => {
+  const id = await recordStuck('Switched away', 1);
+  const away = await call('PUT', '/api/v2/mode', { mode: 'captions' });
+  assert.equal(away.status, 200);
+  assert.equal(away.json.paused, 1);
+  const paused = stored(id);
+  assert.equal(paused.v2.state, 'recorded');
+  assert.match(paused.v2.error, /interrupted when nottee was switched to Captions/);
+  assert.equal((await call('GET', '/api/v2/status')).json.jobs.length, 0, 'no job is left showing a frozen percentage');
+  assert.equal((await call('PUT', '/api/v2/mode', { mode: 'recording' })).status, 200);
+  const done = await waitFor(async () => { const v = await view(id); return v.v2.state === 'done' ? v : null; }, 'the transcript after switching back');
+  assert.ok(done.lines.length > 0);
 });
 
 v2test('a broken engine does not break caption capture', async () => {

@@ -13,6 +13,18 @@ MAX_SAMPLES_PER_CLUSTER = 8      # voice samples kept per speaker of one meeting
 SAMPLE_MIN_S = 1.5
 SAMPLE_MAX_S = 12.0
 
+# Regrouping after the speaker splitting (see regroup). Measured on the first
+# real meeting (66 minutes, 9 people named by Meet's captions): the splitter
+# alone made 191 groups; with these values 8 groups hold nearly all speech and
+# their sizes match the people. At 0.45 the two main speakers ran together,
+# so 0.6 leaves a margin on the side of too many groups, which the owner can
+# merge by hand, rather than too few, which cannot be split again.
+REGROUP_MERGE = 0.6      # groups whose voices are at least this similar are one person
+REGROUP_SMALL_S = 20.0   # a group with less speech than this is a leftover ...
+REGROUP_ATTACH = 0.35    # ... and joins the nearest large group when at least this similar
+REGROUP_GAP_S = 2.0      # a turn too short for a voice sample goes with its neighbour in time
+EMBED_MIN_S = 1.0
+
 
 def _threads() -> int:
     return max(1, min(4, os.cpu_count() or 1))
@@ -79,6 +91,21 @@ class Speakers:
         result = diarizer.process(audio, callback=callback).sort_by_start_time()
         return [{"start": float(s.start), "end": float(s.end), "speaker": int(s.speaker)} for s in result]
 
+    def regroup(self, audio: np.ndarray, turns: list[dict], progress=None) -> list[dict]:
+        """Put the splitter's groups back together by voice. On real meetings
+        the splitter gives one person many groups; a voice embedding per turn
+        shows which of them are the same voice."""
+        if stub_mode() or len(turns) < 2:
+            return turns
+        vectors = []
+        for index, turn in enumerate(turns):
+            piece = audio[int(turn["start"] * TARGET_RATE): int(turn["end"] * TARGET_RATE)]
+            vectors.append(self.embed(piece) if len(piece) >= int(EMBED_MIN_S * TARGET_RATE) else None)
+            if progress and index % 20 == 0:
+                progress(index / len(turns))
+        labels = regroup_labels(turns, vectors)
+        return [{**turn, "speaker": label} for turn, label in zip(turns, labels)]
+
     def cluster_samples(self, audio: np.ndarray, turns: list[dict]) -> dict[int, list[dict]]:
         """A few voice samples per speaker: the longest turns, each with its
         embedding and its place in the recording (so the GUI can play it)."""
@@ -105,6 +132,77 @@ class Speakers:
             if samples:
                 out[speaker] = samples
         return out
+
+
+def regroup_labels(turns: list[dict], vectors: list, merge: float = REGROUP_MERGE,
+                   small_s: float = REGROUP_SMALL_S, attach: float = REGROUP_ATTACH,
+                   gap_s: float = REGROUP_GAP_S) -> list[int]:
+    """New group numbers for the turns, numbered in the order the groups first
+    speak. vectors[i] is the unit voice embedding of turns[i], or None when
+    the turn was too short for one."""
+    count = len(turns)
+    labels = [int(t["speaker"]) for t in turns]
+    length = [max(0.0, float(t["end"]) - float(t["start"])) for t in turns]
+
+    def centres() -> dict[int, np.ndarray]:
+        sums: dict[int, np.ndarray] = {}
+        for i in range(count):
+            if vectors[i] is not None:
+                sums[labels[i]] = sums.get(labels[i], 0) + np.asarray(vectors[i], dtype=np.float64) * max(length[i], 1e-3)
+        return sums
+
+    def unit(rows: list[np.ndarray]) -> np.ndarray:
+        m = np.stack(rows)
+        return m / np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-9)
+
+    # 1. Join the two most similar groups until no two are similar enough.
+    sums = centres()
+    while len(sums) > 1:
+        keys = list(sums)
+        m = unit([sums[k] for k in keys])
+        sim = m @ m.T
+        np.fill_diagonal(sim, -1.0)
+        i, j = np.unravel_index(int(np.argmax(sim)), sim.shape)
+        if sim[i, j] < merge:
+            break
+        keep, gone = keys[i], keys[j]
+        sums[keep] = sums[keep] + sums.pop(gone)
+        labels = [keep if x == gone else x for x in labels]
+
+    # 2. Leftovers with little speech join the nearest large group, if close.
+    total: dict[int, float] = {}
+    for i in range(count):
+        total[labels[i]] = total.get(labels[i], 0.0) + length[i]
+    large = [k for k in sums if total[k] >= small_s]
+    if large:
+        big = unit([sums[k] for k in large])
+        for key in [k for k in sums if total[k] < small_s]:
+            scores = big @ (sums[key] / max(float(np.linalg.norm(sums[key])), 1e-9))
+            if float(scores.max()) >= attach:
+                target = large[int(np.argmax(scores))]
+                labels = [target if x == key else x for x in labels]
+
+    # 3. Groups without any voice sample go with the nearest turn in time.
+    known = set(centres())
+    order = sorted(range(count), key=lambda i: turns[i]["start"])
+    settled = list(labels)
+    for pos, i in enumerate(order):
+        if labels[i] in known:
+            continue
+        best = None
+        for other in (pos - 1, pos + 1):
+            if 0 <= other < count:
+                j = order[other]
+                gap = max(turns[i]["start"] - turns[j]["end"], turns[j]["start"] - turns[i]["end"], 0.0)
+                if labels[j] in known and gap <= gap_s and (best is None or gap < best[0]):
+                    best = (gap, labels[j])
+        if best:
+            settled[i] = best[1]
+
+    numbers: dict[int, int] = {}
+    for i in order:
+        numbers.setdefault(settled[i], len(numbers))
+    return [numbers[x] for x in settled]
 
 
 # --- stand-ins for tests ----------------------------------------------------

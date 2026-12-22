@@ -324,7 +324,15 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     pollTimer.unref();
   }
 
+  let polling = false;
   async function poll() {
+    // One round at a time: a slow answer must not let two rounds handle the same job.
+    if (polling) return;
+    polling = true;
+    try { await pollOnce(); } finally { polling = false; }
+  }
+
+  async function pollOnce() {
     const active = recording.id || monitor.on || [...jobs.values()].some((j) => j.state === 'running' || j.state === 'queued');
     if (!active || engine.state !== 'ready') {
       if (!active) { clearInterval(pollTimer); pollTimer = null; }
@@ -356,19 +364,32 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         }
         broadcast({ type: 'v2:levels', meetingId: recording.id, status });
       }
-      for (const [id, job] of jobs) {
-        if (job.state !== 'running' && job.state !== 'queued') continue;
-        const info = await call('GET', `/jobs/${job.jobId}`);
-        Object.assign(job, { state: info.state, progress: info.progress, step: info.step });
-        broadcast({ type: 'v2:job', id, state: info.state, progress: info.progress, step: info.step });
-        if (info.state === 'done') finishTranscription(id);
-        else if (info.state === 'error') {
-          jobs.delete(id);
-          mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: info.error || 'The transcription failed.' }; });
-        }
-      }
     } catch (err) {
       if (process.env.NOTTEE_ENGINE_LOG) console.error('[nottee] poll:', err.message);
+    }
+    // Each job on its own, so that one failing request cannot leave a
+    // transcription shown as running for ever.
+    for (const [id, job] of [...jobs]) {
+      if (job.state !== 'running' && job.state !== 'queued') continue;
+      let info;
+      try {
+        info = await call('GET', `/jobs/${job.jobId}`);
+      } catch (err) {
+        if (jobs.get(id) !== job) continue;
+        if (err.status === 404) {
+          transcriptionFailed(id, job, 'The engine lost track of the transcription.', true);
+        } else {
+          job.misses = (job.misses || 0) + 1;
+          if (job.misses * POLL_MS > 120000) transcriptionFailed(id, job, 'The engine stopped answering during the transcription.', false);
+        }
+        continue;
+      }
+      if (jobs.get(id) !== job) continue;
+      job.misses = 0;
+      Object.assign(job, { state: info.state, progress: info.progress, step: info.step, stalledS: info.stalledS || 0 });
+      broadcast({ type: 'v2:job', id, state: info.state, progress: info.progress, step: info.step, stalledS: job.stalledS });
+      if (info.state === 'done') finishTranscription(id);
+      else if (info.state === 'error') transcriptionFailed(id, job, info.error || 'The transcription failed.', info.reason === 'stalled');
     }
   }
 
@@ -416,13 +437,57 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       hints: hintsFor(meeting),
     };
     const info = await call('POST', '/jobs', spec);
-    jobs.set(id, { jobId: info.id, state: info.state, progress: info.progress, step: info.step });
+    jobs.set(id, { jobId: info.id, state: info.state, progress: info.progress, step: info.step, stalledS: 0, attempt: options.attempt || 1 });
     mutate(id, (m) => {
       m.whisperOptions = { language: spec.language, task: spec.task };
-      m.v2 = { ...(m.v2 || {}), state: 'transcribing', error: '' };
+      m.v2 = { ...(m.v2 || {}), state: 'transcribing', error: options.note || '' };
+      delete m.v2.stopped;
     });
     schedulePoll();
     return info;
+  }
+
+  // Stop the transcription of a meeting. The recording is not touched and can
+  // be transcribed again at any time.
+  async function stopTranscription(id, { quiet = false } = {}) {
+    clearTimeout(settleTimers.get(id));
+    settleTimers.delete(id);
+    const job = jobs.get(id);
+    jobs.delete(id);
+    if (job && engine.state === 'ready') {
+      try {
+        await call('POST', `/jobs/${job.jobId}/cancel`, {});
+        // The process is ended at once; wait until the engine has let go of it.
+        for (let i = 0; i < 40; i += 1) {
+          const info = await call('GET', `/jobs/${job.jobId}`);
+          if (info.state !== 'running' && info.state !== 'queued') break;
+          await new Promise((resolve) => setTimeout(resolve, 150));
+        }
+      } catch { /* the engine no longer knows the job: nothing to stop */ }
+    }
+    if (!quiet) {
+      mutate(id, (m) => {
+        if (!m.v2 || (m.v2.state !== 'transcribing' && m.v2.state !== 'recorded')) return false;
+        m.v2 = { ...m.v2, state: 'error', stopped: true, error: 'The transcription was stopped. The recording is kept: press "Transcribe again" to run it.' };
+        return true;
+      });
+    }
+    broadcast({ type: 'v2:status' });
+  }
+
+  // A transcription ended without a result. One that stopped getting anywhere,
+  // or that the engine lost, is started once more on its own; after that the
+  // meeting shows the reason and waits for the owner.
+  function transcriptionFailed(id, job, error, retry) {
+    jobs.delete(id);
+    if (retry && (job.attempt || 1) < 2 && !closed) {
+      console.error(`[nottee] ${id}: ${error} Trying once more.`);
+      queueTranscription(id, { attempt: 2, note: `${error} nottee is trying once more.` }).catch((err) => {
+        mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: `${error} The second try could not be started: ${err.message}` }; });
+      });
+      return;
+    }
+    mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: `${error}${retry ? ' That was the second try. The recording is kept: press "Transcribe again" to run it once more.' : ''}` }; });
   }
 
   function finishTranscription(id) {
@@ -513,7 +578,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   // never transcribed (the hub was closed, or v2 was switched off).
   function resumePending() {
     for (const summary of store.list()) {
-      if (!summary.v2 || jobs.has(summary.id) || summary.status === 'live') continue;
+      if (!summary.v2 || summary.status === 'live') continue;
+      // This runs when an engine has just started: it has no jobs yet, so
+      // anything still listed here belongs to an engine that is gone.
+      jobs.delete(summary.id);
       if (summary.v2.state === 'recorded' || summary.v2.state === 'transcribing') {
         queueTranscription(summary.id).catch((err) => console.error(`[nottee] ${summary.id}: ${err.message}`));
       } else if (summary.v2.state === 'recording') {
@@ -820,7 +888,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       },
       recording: recording.id ? { meetingId: recording.id, title: live ? live.title : '', manual: recording.manual, status: recording.status } : null,
       monitor: monitor.on ? recording.status : null,
-      jobs: [...jobs].map(([id, job]) => ({ id, state: job.state, progress: job.progress, step: job.step })),
+      jobs: [...jobs].map(([id, job]) => ({ id, state: job.state, progress: job.progress, step: job.step, stalledS: job.stalledS || 0 })),
       settings: engineConfig(),
     };
   }
@@ -862,7 +930,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       whisperOptions: meeting.whisperOptions || null,
       echo: meeting.echo || null,
       v2: meeting.v2 || null,
-      job: job ? { state: job.state, progress: job.progress, step: job.step } : null,
+      job: job ? { state: job.state, progress: job.progress, step: job.step, stalledS: job.stalledS || 0, attempt: job.attempt || 1 } : null,
       selfName: v2view.selfName(meeting, config.myName || ''),
       lines,
       clusters,
@@ -921,8 +989,9 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   async function setMode(wanted) {
     if (wanted !== 'captions' && wanted !== 'recording') throw fail(400, 'Mode must be "captions" or "recording".');
-    if (wanted === mode()) return;
+    if (wanted === mode()) return 0;
     if (wanted === 'captions' && recording.id) throw fail(409, 'A meeting is being recorded. Stop the recording before switching to Captions.');
+    let paused = 0;
     saveConfig({ ...getConfig(), mode: wanted });
     // Markdown files, the mirror folder and the list follow the switch.
     store.rebuildAll();
@@ -933,9 +1002,19 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       monitor.on = false;
       for (const timer of settleTimers.values()) clearTimeout(timer);
       settleTimers.clear();
+      // Captions mode runs no engine, so a transcription in progress ends
+      // here. Say so on the meeting and forget the job: it starts again from
+      // the recording when Recording is switched back on. (Left in the list,
+      // it would be shown at its last percentage for ever.)
+      paused = jobs.size;
+      for (const id of [...jobs.keys()]) {
+        jobs.delete(id);
+        mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'recorded', error: 'The transcription was interrupted when nottee was switched to Captions. It starts again by itself in Recording mode.' }; });
+      }
       await stopEngine();
     }
     broadcast({ type: 'reloaded' });
+    return paused;
   }
 
   async function api(req, res, url, parts) {
@@ -944,8 +1023,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
     if (parts[0] === 'status' && method === 'GET') return send(res, 200, statusView());
     if (parts[0] === 'mode' && method === 'PUT') {
-      await setMode((await body()).mode);
-      return send(res, 200, { ok: true, mode: mode() });
+      const paused = await setMode((await body()).mode);
+      return send(res, 200, { ok: true, mode: mode(), paused: paused || 0 });
     }
     if (parts[0] === 'settings' && method === 'PUT') {
       applySettings(await body());
@@ -1081,9 +1160,15 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
           return send(res, 404, { error: 'No waveform for this meeting.' });
         }
       }
+      if (parts[2] === 'transcribe' && parts[3] === 'stop' && method === 'POST') {
+        await stopTranscription(id);
+        return send(res, 200, { ok: true });
+      }
       if (parts[2] === 'transcribe' && method === 'POST') {
         const b = await body();
-        const info = await queueTranscription(id, b);
+        // Restart: end the run in progress first, then start from the beginning.
+        if (b.restart === true) await stopTranscription(id, { quiet: true });
+        const info = await queueTranscription(id, { language: b.language, task: b.task, keepOriginal: b.keepOriginal });
         return send(res, 200, { ok: true, job: info });
       }
       if (parts[2] === 'labelled' && method === 'POST') {

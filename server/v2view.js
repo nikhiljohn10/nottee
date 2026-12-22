@@ -80,24 +80,44 @@ function speakerOf(meeting, seg, people, myName, numbers) {
 // What Meet calls the person at this computer, in the languages seen so far.
 const SELF_WORDS = new Set(['you', 'vous', 'usted', 'você', 'вы', 'あなた', '你', '您']);
 
+// When each caption was on screen, in seconds from the start of the
+// recording, in time order. The end Meet reports cannot be trusted: in a real
+// meeting some captions "ended" half an hour after they began. So a caption
+// ends at the latest when the next one starts, and never lasts longer than
+// its words could take to say.
+function captionSpans(meeting) {
+  const base = Date.parse((meeting.audio && meeting.audio.startedAt) || meeting.startedAt);
+  if (Number.isNaN(base)) return [];
+  const spans = [];
+  for (const e of meeting.entries || []) {
+    const text = String(e.text || '').trim();
+    const from = (Date.parse(e.at) - base) / 1000;
+    if (!text || !Number.isFinite(from)) continue;
+    const until = (Date.parse(e.end || e.at) - base) / 1000;
+    const words = text.split(/\s+/).length;
+    spans.push({ entry: e, text, name: String(e.speaker || '').trim(), from, to: Math.min(Number.isFinite(until) ? until : from, from + words * 0.6 + 2) });
+  }
+  spans.sort((a, b) => a.from - b.from);
+  for (let i = 0; i < spans.length; i += 1) {
+    const next = i + 1 < spans.length ? spans[i + 1].from : Infinity;
+    spans[i].to = Math.max(spans[i].from, Math.min(spans[i].to, next));
+  }
+  return spans;
+}
+
 // Meet's captions placed on the recording's clock, each given to the one
 // transcript line it overlaps most. A caption carries the time it appeared on
 // screen, which is roughly a second after the words were spoken, so the
 // placement is approximate. Reads only; `entries` are not changed.
 function alignCaptions(meeting, myName = '') {
-  const base = Date.parse((meeting.audio && meeting.audio.startedAt) || meeting.startedAt);
   const out = [];
-  if (Number.isNaN(base)) return out;
   const mine = String(myName || '').trim().toLowerCase();
   const segments = hasTranscript(meeting) ? meeting.segments : [];
-  for (const e of meeting.entries || []) {
-    const text = String(e.text || '').trim();
-    const shown = (Date.parse(e.at) - base) / 1000;
-    if (!text || !Number.isFinite(shown)) continue;
-    const until = (Date.parse(e.end || e.at) - base) / 1000;
+  for (const span of captionSpans(meeting)) {
+    const { entry: e, text, name } = span;
+    const shown = span.from;
     const from = Math.max(0, shown - 1.5);
-    const to = Math.max(Number.isFinite(until) ? until : shown, shown + 1) - 0.3;
-    const name = String(e.speaker || '').trim();
+    const to = Math.max(span.to, shown + 1) - 0.3;
     const self = SELF_WORDS.has(name.toLowerCase()) || (mine !== '' && name.toLowerCase() === mine);
     let best = null;
     let bestScore = 0;
@@ -169,9 +189,7 @@ function captionHints(meeting) {
   if (!hasTranscript(meeting) || !(meeting.entries || []).length) return out;
   const base = Date.parse((meeting.audio && meeting.audio.startedAt) || meeting.startedAt);
   if (Number.isNaN(base)) return out;
-  const captions = meeting.entries
-    .map((e) => ({ name: String(e.speaker || '').trim(), from: (Date.parse(e.at) - base) / 1000, to: (Date.parse(e.end || e.at) - base) / 1000 }))
-    .filter((c) => c.name && !SELF_WORDS.has(c.name.toLowerCase()) && Number.isFinite(c.from));
+  const captions = captionSpans(meeting).filter((c) => c.name && !SELF_WORDS.has(c.name.toLowerCase()));
   const totals = new Map();
   for (const seg of meeting.segments) {
     if (seg.track !== 'system' || seg.cluster == null) continue;

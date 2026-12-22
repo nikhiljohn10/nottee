@@ -398,6 +398,69 @@ class PeopleTests(unittest.TestCase):
         self.assertEqual(reopened.match(voice(0, 0.9))["personId"], alice["id"])
 
 
+class RegroupTests(unittest.TestCase):
+    """Joining the splitter's many groups back into people, by voice."""
+
+    @staticmethod
+    def voice(seed: int, noise: float, rng) -> np.ndarray:
+        base = np.random.default_rng(seed).normal(size=256)
+        v = base / np.linalg.norm(base) + rng.normal(size=256) * noise / 16
+        return (v / np.linalg.norm(v)).astype(np.float32)
+
+    def meeting(self):
+        """Three people; the splitter gave every turn a group of its own."""
+        rng = np.random.default_rng(7)
+        turns, vectors, who = [], [], []
+        t = 0.0
+        for index in range(60):
+            person = (0, 0, 1, 0, 1, 2)[index % 6]
+            length = 4.0 if index % 5 else 0.6          # some turns are too short for a sample
+            turns.append({"start": t, "end": t + length, "speaker": index})
+            vectors.append(self.voice(person, 0.5, rng) if length >= 1.0 else None)
+            who.append(person)
+            t += length + 0.3
+        return turns, vectors, who
+
+    def test_fragments_of_one_voice_become_one_group(self):
+        from nottee_engine.speakers import regroup_labels
+        turns, vectors, who = self.meeting()
+        labels = regroup_labels(turns, vectors)
+        self.assertEqual(len(set(labels)), 3)
+        for person in range(3):
+            mine = {labels[i] for i in range(len(turns)) if who[i] == person and vectors[i] is not None}
+            self.assertEqual(len(mine), 1, f"person {person} is spread over {mine}")
+        self.assertEqual(labels[0], 0, "groups are numbered in the order they first speak")
+
+    def test_different_voices_stay_apart(self):
+        from nottee_engine.speakers import regroup_labels
+        rng = np.random.default_rng(3)
+        turns = [{"start": i * 5.0, "end": i * 5.0 + 4.0, "speaker": i % 2} for i in range(20)]
+        vectors = [self.voice(i % 2, 0.5, rng) for i in range(20)]
+        self.assertEqual(regroup_labels(turns, vectors), [i % 2 for i in range(20)])
+
+    def test_a_short_leftover_joins_the_nearest_voice_only_when_close(self):
+        from nottee_engine.speakers import regroup_labels
+        rng = np.random.default_rng(5)
+        turns = [{"start": i * 5.0, "end": i * 5.0 + 4.0, "speaker": 0} for i in range(10)]
+        vectors = [self.voice(0, 0.5, rng) for _ in range(10)]
+        # A noisy bit of the same voice, and a stranger who says one sentence.
+        turns += [{"start": 60.0, "end": 62.0, "speaker": 5}, {"start": 70.0, "end": 73.0, "speaker": 6}]
+        vectors += [self.voice(0, 1.6, rng), self.voice(9, 0.5, rng)]
+        labels = regroup_labels(turns, vectors)
+        self.assertEqual(labels[10], labels[0])
+        self.assertNotEqual(labels[11], labels[0])
+
+    def test_a_turn_without_a_sample_goes_with_its_neighbour(self):
+        from nottee_engine.speakers import regroup_labels
+        rng = np.random.default_rng(1)
+        turns = [{"start": 0.0, "end": 30.0, "speaker": 0}, {"start": 30.4, "end": 30.9, "speaker": 1},
+                 {"start": 100.0, "end": 100.5, "speaker": 2}, {"start": 200.0, "end": 230.0, "speaker": 3}]
+        vectors = [self.voice(0, 0.3, rng), None, None, self.voice(1, 0.3, rng)]
+        labels = regroup_labels(turns, vectors)
+        self.assertEqual(labels[1], labels[0])
+        self.assertNotIn(labels[2], (labels[0], labels[3]), "nobody spoke near it: it stays on its own")
+
+
 class PipelineTests(unittest.TestCase):
     def words(self, *pairs):
         return [{"start": s, "end": s + 0.4, "word": f" {w}"} for s, w in pairs]

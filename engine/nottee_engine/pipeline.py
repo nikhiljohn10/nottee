@@ -21,6 +21,7 @@ from __future__ import annotations
 import difflib
 import json
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -29,7 +30,7 @@ import numpy as np
 
 from . import echo as echo_mod
 from .audio_io import read_mono16k, track_path
-from .common import TARGET_RATE, log, read_json, write_json_atomic
+from .common import TARGET_RATE, log, read_json, stub_mode, write_json_atomic
 from .people import People
 from .speakers import Speakers
 from .transcriber import Transcriber
@@ -228,7 +229,11 @@ def process(job: dict) -> dict:
     samples: dict[int, list[dict]] = {}
     if "system" in tracks:
         emit(0.76, "Finding out who spoke when")
-        turns = speakers.diarize(tracks["system"], progress=lambda p: emit(0.76 + 0.16 * p, "Finding out who spoke when"))
+        turns = speakers.diarize(tracks["system"], progress=lambda p: emit(0.76 + 0.14 * p, "Finding out who spoke when"))
+        emit(0.90, "Grouping the voices")
+        found = len({t["speaker"] for t in turns})
+        turns = speakers.regroup(tracks["system"], turns, progress=lambda p: emit(0.90 + 0.02 * p, "Grouping the voices"))
+        log(f"speakers: {found} groups from the splitter, {len({t['speaker'] for t in turns})} after grouping by voice")
         emit(0.92, "Taking voice samples")
         samples = speakers.cluster_samples(tracks["system"], turns)
     save_clusters(folder, samples)
@@ -276,9 +281,39 @@ def process(job: dict) -> dict:
     return result
 
 
+def _signs_of_life() -> None:
+    """Tell the engine every 10 seconds that this process is still running.
+    (Whether the work is getting anywhere is judged from the progress.)"""
+    def beat() -> None:
+        while True:
+            time.sleep(10)
+            try:
+                print(json.dumps({"alive": True}), flush=True)
+            except (OSError, ValueError):
+                return
+    threading.Thread(target=beat, daemon=True).start()
+
+
+def _test_hang(folder: Path) -> None:
+    """Stand-in mode only: a file `hang.test` holding a number makes that many
+    runs for this meeting stop getting anywhere, to test the watchdog."""
+    marker = folder / "hang.test"
+    if not stub_mode() or not marker.is_file():
+        return
+    left = int(marker.read_text(encoding="utf-8").strip() or 0)
+    if left <= 0:
+        return
+    marker.write_text(str(left - 1), encoding="utf-8")
+    emit(0.27, "Transcribing the computer's sound")
+    while True:
+        time.sleep(3600)
+
+
 def main() -> int:
     job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    _signs_of_life()
     try:
+        _test_hang(Path(job["dir"]))
         process(job)
         return 0
     except Exception as error:

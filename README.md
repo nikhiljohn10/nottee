@@ -176,6 +176,13 @@ of capture, Whisper and the speaker models and writes
   them** on what nottee recognised, and press **Finished labelling** when the
   names are right.
 
+- **If a transcription stops moving:** the progress bar shows "No progress
+  for N minutes" after 2 minutes. **Restart transcription** ends that run and
+  starts from the beginning; **Stop** ends it and keeps the recording for
+  later. Left alone, nottee ends a run that has not moved for 20 minutes and
+  tries once more by itself. The recording is kept in every case. Switching
+  to Captions while a meeting is being transcribed interrupts it; it starts
+  again when you switch back to Recording.
 - **Meet's captions next to the transcript:** when the meeting also had
   captions, each transcript line shows the caption Meet displayed at that
   moment, and the text being said appears under the waveform while it plays.

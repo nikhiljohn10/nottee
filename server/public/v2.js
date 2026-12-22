@@ -38,8 +38,10 @@ export function init(context) {
 async function switchMode(wanted) {
   if (wanted === mode()) return;
   try {
-    await ctx.api('/api/v2/mode', { method: 'PUT', body: { mode: wanted } });
-    ctx.toast(wanted === 'recording' ? 'Recording is on: meetings are recorded and transcribed on this computer.' : 'Captions is on: nothing is recorded.');
+    const answer = await ctx.api('/api/v2/mode', { method: 'PUT', body: { mode: wanted } });
+    ctx.toast(wanted === 'recording' ? 'Recording is on: meetings are recorded and transcribed on this computer.'
+      : answer && answer.paused ? `Captions is on. The transcription of ${ctx.plural(answer.paused, 'meeting')} was interrupted; it starts again when you switch back to Recording.`
+        : 'Captions is on: nothing is recorded.');
     await ctx.reload();
   } catch (err) { ctx.toast(err.message); }
 }
@@ -318,11 +320,12 @@ function buildReader(view) {
     notes.append(el('div', { class: 'banner live', id: 'reader-live' }));
   } else if (state === 'transcribing' || state === 'recorded') {
     const job = view.job || jobs.get(id) || { progress: 0, step: 'Waiting to transcribe' };
-    notes.append(el('div', { class: 'banner', id: 'reader-job' },
-      el('span', { class: 'job-step', text: `${job.step || 'Transcribing'} ${percent(job.progress || 0)}` }),
-      el('span', { class: 'progress' }, el('span', { style: { width: percent(job.progress || 0) } }))));
+    const box = el('div', { class: 'banner', id: 'reader-job' });
+    notes.append(box);
+    fillJobBanner(box, id, job);
+    if (view.v2.error) notes.append(el('p', { class: 'banner warn', text: view.v2.error }));
   } else if (state === 'error') {
-    notes.append(el('p', { class: 'banner warn', role: 'alert', text: `The transcription failed: ${view.v2.error}` }));
+    notes.append(el('p', { class: 'banner warn', role: 'alert', text: view.v2.stopped ? view.v2.error : `The transcription failed: ${view.v2.error}` }));
   } else if (state === 'not-recorded') {
     notes.append(el('p', { class: 'banner warn', text: `${view.v2.error || 'This meeting was not recorded.'}${view.captionCount ? ' Its captions were captured: switch to Captions to read them.' : ''}` }));
   }
@@ -813,12 +816,54 @@ function updateReaderLive() {
   );
 }
 
+// The progress of a transcription, a plain warning when it has stopped
+// moving, and the two ways out: stop it, or start it again from the beginning.
+function fillJobBanner(box, id, job) {
+  const minutes = Math.floor((job.stalledS || 0) / 60);
+  const act = (path, body, done) => async () => {
+    try {
+      await ctx.api(`/api/v2/meetings/${id}/${path}`, { method: 'POST', body });
+      ctx.toast(done);
+      await refresh();
+      if (reader.id === id) await renderReader(id, null, true);
+    } catch (err) { ctx.toast(err.message); }
+  };
+  box.classList.toggle('warn', hubLost || minutes >= 2);
+  box.replaceChildren(...[
+    el('span', { class: 'job-step', text: `${job.step || 'Transcribing'} ${percent(job.progress || 0)}` }),
+    el('span', { class: 'progress' }, el('span', { style: { width: percent(job.progress || 0) } })),
+    hubLost
+      ? el('span', { role: 'alert', text: 'nottee has stopped answering, so this number is not moving. Start nottee again; the recording is kept and its transcription starts again by itself.' })
+      : minutes >= 2 && el('span', { role: 'alert', text: `No progress for ${minutes} minutes. If it stays like this, nottee stops this run and tries once more by itself; you can also restart it now. The recording is kept either way.` }),
+    !hubLost && el('span', { class: 'inline-form' },
+      el('button', { class: 'btn small', type: 'button', title: 'End this run and transcribe the recording from the beginning', text: 'Restart transcription', onclick: act('transcribe', { restart: true }, 'Transcription started again from the beginning.') }),
+      el('button', { class: 'btn small', type: 'button', title: 'End this run. The recording is kept and can be transcribed later.', text: 'Stop', onclick: act('transcribe/stop', {}, 'Transcription stopped. The recording is kept.') })),
+  ].filter(Boolean));
+}
+
 function updateReaderJob(job) {
   const box = document.getElementById('reader-job');
   if (!box) return;
-  box.replaceChildren(
-    el('span', { class: 'job-step', text: `${job.step || 'Transcribing'} ${percent(job.progress || 0)}` }),
-    el('span', { class: 'progress' }, el('span', { style: { width: percent(job.progress || 0) } })));
+  // Leave the buttons alone while one of them has the keyboard focus.
+  if (box.contains(document.activeElement) && document.activeElement.tagName === 'BUTTON') {
+    const step = box.querySelector('.job-step');
+    const bar = box.querySelector('.progress > span');
+    if (step) step.textContent = `${job.step || 'Transcribing'} ${percent(job.progress || 0)}`;
+    if (bar) bar.style.width = percent(job.progress || 0);
+    return;
+  }
+  fillJobBanner(box, reader.id, job);
+}
+
+// app.js tells us when the page loses or regains the hub, so that a frozen
+// percentage is not mistaken for a transcription that is still running.
+let hubLost = false;
+export function onHub(connected) {
+  if (hubLost === !connected) return;
+  hubLost = !connected;
+  const box = document.getElementById('reader-job');
+  if (box && reader.id) fillJobBanner(box, reader.id, jobs.get(reader.id) || (reader.view && reader.view.job) || { progress: 0, step: 'Transcribing' });
+  if (connected && reader.id) renderReader(reader.id, null, true);
 }
 
 /* ---------- speakers of one meeting ---------- */

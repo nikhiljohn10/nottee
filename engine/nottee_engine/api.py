@@ -27,6 +27,11 @@ from .people import People
 from .recorder import Recorder
 
 MAX_BODY = 2 * 1024 * 1024
+# A transcription process is ended when it sends nothing for this long (it
+# normally sends a sign of life every 10 seconds) ...
+SILENT_LIMIT_S = float(os.environ.get("NOTTEE_JOB_SILENT_S") or 180)
+# ... or when its progress has not moved for this long.
+STALL_LIMIT_S = float(os.environ.get("NOTTEE_JOB_STALL_S") or 1200)
 
 
 class Jobs:
@@ -49,7 +54,8 @@ class Jobs:
                     return self.public(job)
             self.counter += 1
             job = {"id": f"j{self.counter}", "meetingId": spec.get("meetingId", ""), "state": "queued",
-                   "progress": 0.0, "step": "Waiting", "error": "", "spec": spec, "createdAt": time.time()}
+                   "progress": 0.0, "step": "Waiting", "error": "", "reason": "", "spec": spec,
+                   "createdAt": time.time(), "progressAt": time.time(), "heardAt": time.time()}
             self.jobs[job["id"]] = job
             self.queue.append(job["id"])
         self.wake.set()
@@ -57,7 +63,46 @@ class Jobs:
 
     @staticmethod
     def public(job: dict) -> dict:
-        return {k: job[k] for k in ("id", "meetingId", "state", "progress", "step", "error")}
+        out = {k: job[k] for k in ("id", "meetingId", "state", "progress", "step", "error", "reason")}
+        # How long a running job has gone without getting further.
+        out["stalledS"] = int(time.time() - job["progressAt"]) if job["state"] == "running" else 0
+        return out
+
+    def cancel(self, job_id: str, reason: str = "cancelled", error: str = "The transcription was stopped.") -> dict | None:
+        """Stop a job that is waiting or running. The audio is not touched."""
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if job is None:
+                return None
+            if job["state"] == "queued":
+                self.queue = [k for k in self.queue if k != job_id]
+                job["state"], job["reason"], job["error"] = "error", reason, error
+            elif job["state"] == "running" and not job["reason"]:
+                job["reason"], job["error"] = reason, error
+                child = self.child
+                if child is not None:
+                    try:
+                        child.kill()
+                    except OSError:
+                        pass
+        return self.public(job)
+
+    def _watch(self, job: dict, child: subprocess.Popen) -> None:
+        """A transcription process that stops getting anywhere is ended, so
+        that it cannot sit at one percentage for ever. Two signs: the process
+        says nothing at all (it sends a sign of life every few seconds), or
+        its progress does not move for a long time."""
+        while child.poll() is None:
+            time.sleep(1.0)
+            now = time.time()
+            silent, stuck = now - job["heardAt"], now - job["progressAt"]
+            if silent > SILENT_LIMIT_S or stuck > STALL_LIMIT_S:
+                minutes = max(1, round(max(silent if silent > SILENT_LIMIT_S else 0, stuck) / 60))
+                log(f"job {job['id']} made no progress for {minutes} min at {job['progress']:.0%}: stopping it")
+                self.cancel(job["id"], "stalled",
+                            f"The transcription made no progress for {minutes} minutes "
+                            f"(it stood at {round(job['progress'] * 100)}%) and was stopped.")
+                return
 
     def get(self, job_id: str) -> dict | None:
         job = self.jobs.get(job_id)
@@ -84,6 +129,7 @@ class Jobs:
 
     def _run(self, job: dict) -> None:
         job["state"] = "running"
+        job["progressAt"] = job["heardAt"] = time.time()
         folder = Path(job["spec"]["dir"])
         job_file = folder / "job.json"
         try:
@@ -94,17 +140,24 @@ class Jobs:
                 [sys.executable, "-m", "nottee_engine.pipeline", str(job_file)],
                 cwd=str(ENGINE_DIR), stdout=subprocess.PIPE, stderr=None, text=True, encoding="utf-8",
                 errors="replace", env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            threading.Thread(target=self._watch, args=(job, self.child), daemon=True).start()
             for line in self.child.stdout:
                 try:
                     message = json.loads(line)
                 except ValueError:
                     continue
+                job["heardAt"] = time.time()
                 if "progress" in message:
+                    if message["progress"] != job["progress"] or message.get("step", "") != job["step"]:
+                        job["progressAt"] = time.time()
                     job["progress"], job["step"] = message["progress"], message.get("step", "")
                 if "error" in message:
                     job["error"] = message["error"]
             code = self.child.wait()
-            if code == 0 and (folder / "result.json").is_file():
+            if job["reason"]:
+                job["state"] = "error"      # stopped on request or by the watchdog; the error says which
+                (folder / "result.json").unlink(missing_ok=True)
+            elif code == 0 and (folder / "result.json").is_file():
                 job["state"], job["progress"], job["step"] = "done", 1.0, "Done"
             else:
                 job["state"] = "error"
@@ -186,6 +239,11 @@ class Engine:
             if recorder.mode == "monitor":
                 recorder.stop()
             return recorder.status()
+        if len(parts) == 3 and parts[0] == "jobs" and parts[2] == "cancel":
+            job = self.jobs.cancel(parts[1])
+            if job is None:
+                raise KeyError("No such job")
+            return job
         if parts == ["jobs"]:
             spec = dict(body)
             spec["dir"] = str(self.inside_data(body["dir"]))
