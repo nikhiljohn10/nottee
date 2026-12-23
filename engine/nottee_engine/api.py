@@ -136,10 +136,16 @@ class Jobs:
             write_json_atomic(job_file, job["spec"])
             (folder / "result.json").unlink(missing_ok=True)
             env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
-            self.child = subprocess.Popen(
-                [sys.executable, "-m", "nottee_engine.pipeline", str(job_file)],
-                cwd=str(ENGINE_DIR), stdout=subprocess.PIPE, stderr=None, text=True, encoding="utf-8",
-                errors="replace", env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            # What the process writes to its error output is kept next to the
+            # audio (transcribe.log, replaced on every run). When the process
+            # dies without a word, that file and the last step are all there
+            # is to say where it happened.
+            log_file = folder / "transcribe.log"
+            with open(log_file, "w", encoding="utf-8", errors="replace") as errors_out:
+                self.child = subprocess.Popen(
+                    [sys.executable, "-X", "faulthandler", "-m", "nottee_engine.pipeline", str(job_file)],
+                    cwd=str(ENGINE_DIR), stdout=subprocess.PIPE, stderr=errors_out, text=True, encoding="utf-8",
+                    errors="replace", env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             threading.Thread(target=self._watch, args=(job, self.child), daemon=True).start()
             for line in self.child.stdout:
                 try:
@@ -161,9 +167,17 @@ class Jobs:
                 job["state"], job["progress"], job["step"] = "done", 1.0, "Done"
             else:
                 job["state"] = "error"
-                job["error"] = job["error"] or (
-                    f"The transcription process ended unexpectedly (exit code {code}). "
-                    "This is what a missing or failing GPU library looks like.")
+                if not job["error"]:
+                    # The process died without reporting an error: a crash in
+                    # one of the native libraries (GPU, audio, speaker models).
+                    job["reason"] = "crashed"
+                    said = _last_lines(log_file)
+                    job["error"] = (
+                        f"The transcription process crashed at {round(job['progress'] * 100)}%"
+                        f"{' while: ' + job['step'] if job['step'] else ''} "
+                        f"(exit code {code & 0xFFFFFFFF:#010x})."
+                        f"{' Its last words: ' + said if said else ''}")
+                    log(f"job {job['id']}: {job['error']}")
         except Exception as error:
             job["state"], job["error"] = "error", f"{type(error).__name__}: {error}"
         finally:
@@ -177,6 +191,15 @@ class Jobs:
                 child.kill()
             except OSError:
                 pass
+
+
+def _last_lines(path: Path, count: int = 3, limit: int = 400) -> str:
+    """The end of a transcription's error output, on one line."""
+    try:
+        lines = [l.strip() for l in path.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+    except OSError:
+        return ""
+    return " | ".join(lines[-count:])[-limit:]
 
 
 class Engine:

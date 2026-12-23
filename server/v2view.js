@@ -132,10 +132,64 @@ function alignCaptions(meeting, myName = '') {
   return out.sort((a, b) => a.start - b.start);
 }
 
+/* ---------- trimming ---------- */
+
+// The owner can trim a recording: stretches of it (the wait before the
+// meeting, silence, small talk) are marked as cut. A cut is only a pair of
+// times on `meeting.cuts`, in seconds from the start of the recording. The
+// audio files, the Whisper segments and the caption entries are not changed
+// by it, so removing the cut brings everything back.
+
+// A list of cuts made safe to store: inside the recording, in time order,
+// overlapping ones joined. Throws on anything that is not a list of spans.
+function cleanCuts(list, totalSeconds) {
+  if (!Array.isArray(list)) throw new Error('The cuts must be a list.');
+  if (list.length > 2000) throw new Error('Too many cuts.');
+  const total = Math.max(0, Number(totalSeconds) || 0);
+  const spans = [];
+  for (const item of list) {
+    const start = Number(item && item.start);
+    const end = Number(item && item.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) throw new Error('A cut needs a start and an end in seconds.');
+    const from = Math.round(Math.max(0, Math.min(start, end)) * 100) / 100;
+    const to = Math.round(Math.min(total, Math.max(start, end)) * 100) / 100;
+    if (to - from >= 0.05) spans.push({ start: from, end: to });
+  }
+  spans.sort((a, b) => a.start - b.start);
+  const out = [];
+  for (const span of spans) {
+    const last = out[out.length - 1];
+    if (last && span.start <= last.end + 0.01) last.end = Math.max(last.end, span.end);
+    else out.push(span);
+  }
+  return out;
+}
+
+function cutsOf(meeting) {
+  return Array.isArray(meeting && meeting.cuts) ? meeting.cuts : [];
+}
+
+// How many seconds of the recording lie inside cuts.
+function cutSeconds(cuts, from = 0, to = Infinity) {
+  let sum = 0;
+  for (const cut of cuts) sum += Math.max(0, Math.min(cut.end, to) - Math.max(cut.start, from));
+  return sum;
+}
+
+// A line is trimmed away when more than half of it lies inside cuts.
+function isCut(cuts, start, end) {
+  if (!cuts.length) return false;
+  if (end - start < 0.02) return cuts.some((cut) => start >= cut.start && start < cut.end);
+  return cutSeconds(cuts, start, end) > (end - start) / 2;
+}
+
 // `captions: true` also gives each line the text Meet showed for it. That
 // costs a pass over every caption, so only the reader asks for it.
+// Every line says whether it is trimmed away (`cut`); the reader shows those
+// greyed out, everything else leaves them out (see asCaptionShape).
 function lines(meeting, { myName = '', dataDir = '', captions = false } = {}) {
   if (!hasTranscript(meeting)) return [];
+  const cuts = cutsOf(meeting);
   const shown = new Map();
   if (captions) {
     for (const c of alignCaptions(meeting, myName)) {
@@ -155,6 +209,7 @@ function lines(meeting, { myName = '', dataDir = '', captions = false } = {}) {
       seq: seg.id, track: seg.track, start: seg.start, end: seg.end, at: at(seg.start), endAt: at(seg.end),
       text: review ? review.text : seg.text, cluster: seg.cluster == null ? null : seg.cluster,
       speaker: who.name, speakerKey: who.key, personId: who.personId, labelSource: who.labelSource, confidence: who.confidence,
+      cut: isCut(cuts, seg.start, seg.end),
     };
     if (captions) {
       line.whisperText = seg.text;
@@ -166,9 +221,11 @@ function lines(meeting, { myName = '', dataDir = '', captions = false } = {}) {
 }
 
 // The meeting as v1 code expects it: `entries` holds the Whisper lines.
-// The stored meeting is not touched; this is a copy for reading.
+// The stored meeting is not touched; this is a copy for reading. Lines the
+// owner trimmed away are left out here, which keeps them out of the Markdown,
+// search, the exports, Drive and the MCP server.
 function asCaptionShape(meeting, options) {
-  const entries = lines(meeting, options).map((line) => ({ seq: line.seq, speaker: line.speaker, text: line.text, at: line.at, end: line.endAt }));
+  const entries = lines(meeting, options).filter((line) => !line.cut).map((line) => ({ seq: line.seq, speaker: line.speaker, text: line.text, at: line.at, end: line.endAt }));
   const whisper = meeting.whisper || {};
   const english = whisper.task === 'translate' ? ', written in English' : '';
   return {
@@ -215,4 +272,4 @@ function captionHints(meeting) {
   return out;
 }
 
-module.exports = { loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, clusterNumbers, selfName };
+module.exports = { loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, clusterNumbers, selfName, cleanCuts, cutsOf, cutSeconds, isCut };

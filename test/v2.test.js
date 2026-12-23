@@ -443,6 +443,85 @@ v2test('Meet captions are shown with the transcript, and a line can be checked b
   assert.equal(redone.lines.find((l) => l.start === c.start && l.track === c.track).text, 'What was really said');
 });
 
+v2test('a recording is trimmed by storing cuts: the audio and the lines stay, the cut lines leave what is read', async () => {
+  const id = first.id;
+  const crypto = require('node:crypto');
+  const folder = path.join(tmp, 'data', 'audio', id);
+  const audioHashes = () => fs.readdirSync(folder).filter((f) => /^(mic|system)\./.test(f)).sort()
+    .map((f) => `${f}:${crypto.createHash('sha1').update(fs.readFileSync(path.join(folder, f))).digest('hex')}`);
+  const md = () => fs.readFileSync(path.join(tmp, 'data', 'transcripts', stored(id).mdFile), 'utf8');
+  // The number of lines in an export, which is what people read.
+  const shown = async () => (await call('GET', `/api/meetings/${id}/export?format=srt`)).buffer.toString('utf8').split('-->').length - 1;
+  const cut = (cuts) => call('PUT', `/api/v2/meetings/${id}/cuts`, { cuts });
+
+  const before = await view(id);
+  const record = stored(id);
+  const hashes = audioHashes();
+  assert.ok(hashes.length >= 1);
+  assert.deepEqual(before.cuts, []);
+  assert.ok(before.lines.every((l) => l.cut === false));
+  assert.equal(await shown(), before.lines.length);
+  const total = record.audio.durationMs / 1000;
+
+  // Cut the stretch before the first line, one whole line in the middle, and
+  // the end. Sent out of order, overlapping and running past the end.
+  const victim = before.lines[Math.floor(before.lines.length / 2)];
+  const last = before.lines[before.lines.length - 1];
+  const lead = Math.round(before.lines[0].start / 2 * 100) / 100;
+  const saved = await cut([
+    { start: last.end + 0.2, end: total + 50 },
+    { start: victim.start - 0.1, end: victim.end - 0.3 },
+    { start: victim.end - 0.5, end: victim.end + 0.1 },
+    { start: lead, end: 0 },
+    { start: 3, end: 3.01 },
+  ]);
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  const round = (n) => Math.round(n * 100) / 100;
+  assert.deepEqual(saved.json.cuts, [
+    { start: 0, end: lead },
+    { start: round(victim.start - 0.1), end: round(victim.end + 0.1) },
+    { start: round(last.end + 0.2), end: round(total) },
+  ].filter((c) => c.end - c.start >= 0.05));
+  assert.ok(saved.json.cutSeconds > 0 && saved.json.cutSeconds < total);
+
+  const after = await view(id);
+  assert.deepEqual(after.cuts, saved.json.cuts);
+  assert.deepEqual(after.lines.filter((l) => l.cut).map((l) => l.seq), [victim.seq]);
+  assert.equal(after.lines.length, before.lines.length, 'the reader still gets every line');
+  assert.ok(after.captionLines.filter((c) => c.line === victim.seq).every((c) => c.cut));
+  // What people read, search and export no longer has the cut line.
+  assert.equal(await shown(), before.lines.length - 1);
+  assert.equal(md().split(victim.text).length, before.lines.filter((l) => l.text === victim.text).length);
+  // Nothing else changed: the audio byte for byte, the segments, the captions.
+  assert.deepEqual(audioHashes(), hashes);
+  const trimmed = stored(id);
+  assert.deepEqual(trimmed.segments, record.segments);
+  assert.deepEqual(trimmed.entries, record.entries);
+  assert.deepEqual(trimmed.audio, record.audio);
+
+  // Saving the same cuts again changes nothing.
+  const stamp = fs.statSync(path.join(tmp, 'data', 'meetings', `${id}.json`)).mtimeMs;
+  assert.deepEqual((await cut(saved.json.cuts)).json.cuts, saved.json.cuts);
+  assert.equal(fs.statSync(path.join(tmp, 'data', 'meetings', `${id}.json`)).mtimeMs, stamp);
+  // Captions mode reads the captions, which trimming does not touch.
+  assert.equal((await cut('everything')).status, 400);
+  assert.equal((await cut([{ start: 'a', end: 2 }])).status, 400);
+  assert.equal((await call('PUT', '/api/v2/meetings/20260101-0000-none/cuts', { cuts: [] })).status, 404);
+
+  // Transcribing again keeps the cuts.
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/transcribe`, {})).status, 200);
+  const redone = await waitFor(async () => { const v = await view(id); return v.v2.state === 'done' && !v.job ? v : null; }, 'the trimmed meeting to be transcribed again');
+  assert.deepEqual(redone.cuts, saved.json.cuts);
+  assert.equal(redone.lines.filter((l) => l.cut).length, 1);
+
+  // Removing the cuts brings every line back.
+  const restored = await cut([]);
+  assert.deepEqual(restored.json.cuts, []);
+  assert.equal('cuts' in stored(id), false);
+  assert.equal(await shown(), redone.lines.length);
+  assert.deepEqual(audioHashes(), hashes);
+});
+
 v2test('deleting a meeting moves its audio to the trash folder too', async () => {
   const dir = path.join(tmp, 'data', 'audio', first.id);
   assert.ok(fs.existsSync(dir));
@@ -507,6 +586,38 @@ v2test('a transcription that stops getting anywhere is ended and tried once more
   const done = await waitFor(async () => { const v = await view(id); return v.v2.state === 'done' ? v : null; }, 'the transcript after the second try');
   assert.ok(done.lines.length > 0);
   assert.equal(done.v2.error, '');
+});
+
+v2test('a transcription process that crashes is tried once more, and a second crash says where it died', async () => {
+  const record = async (title, crashes) => {
+    const started = await call('POST', '/api/v2/record/start', { title });
+    assert.equal(started.status, 200, JSON.stringify(started.json));
+    const id = started.json.id;
+    await waitFor(async () => { const s = (await call('GET', '/api/v2/status')).json; return s.recording && s.recording.status && s.recording.status.elapsedS >= 5; }, 'the recording');
+    fs.writeFileSync(path.join(tmp, 'data', 'audio', id, 'crash.test'), String(crashes));
+    assert.equal((await call('POST', '/api/v2/record/stop', {})).status, 200);
+    return id;
+  };
+  // One crash: the second try works and nothing is left of the error.
+  const once = await record('Crashes once', 1);
+  const done = await waitFor(async () => { const v = await view(once); return v.v2.state === 'done' ? v : null; }, 'the transcript after one crash');
+  assert.ok(done.lines.length > 0);
+  assert.equal(done.v2.error, '');
+  assert.equal(fs.readFileSync(path.join(tmp, 'data', 'audio', once, 'crash.test'), 'utf8'), '0');
+
+  // Two crashes: it stops, and the reason names the step, the percentage and
+  // what the process last wrote.
+  const twice = await record('Crashes twice', 2);
+  const failed = await waitFor(async () => { const v = await view(twice); return v.v2.state === 'error' ? v : null; }, 'the second crash');
+  assert.match(failed.v2.error, /crashed at 41% while: Transcribing your microphone \(exit code 0x[0-9a-f]{8}\)/);
+  assert.match(failed.v2.error, /stand-in crash/);
+  assert.match(failed.v2.error, /second try/);
+  assert.equal(failed.job, null);
+  assert.equal((await call('GET', '/api/v2/status')).json.jobs.length, 0);
+  // The recording is untouched and can be transcribed by hand.
+  assert.ok(fs.existsSync(path.join(tmp, 'data', 'audio', twice, 'system.flac')));
+  assert.equal((await call('POST', `/api/v2/meetings/${twice}/transcribe`, {})).status, 200);
+  await waitFor(async () => { const v = await view(twice); return v.v2.state === 'done' ? v : null; }, 'the transcript by hand');
 });
 
 v2test('a transcription that is stuck twice stops with the reason, and can be stopped and restarted by hand', async () => {

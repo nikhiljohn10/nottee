@@ -277,11 +277,32 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 .panel h2, .panel h3 { font: 700 var(--s3)/1.3 var(--ui); margin: 0.9rem 0 0.3rem; }
 .panel audio { height: 2rem; vertical-align: middle; max-width: 100%; }
 
-.wavepanel { margin-top: 1.75rem; position: relative; }
-.wave-lanes { position: absolute; left: 0.4rem; top: 0.2rem; height: 132px; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; font-size: 0.6875rem; color: var(--muted); z-index: 1; padding-bottom: 54px; }
-.wave-scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; }
-canvas.wave { display: block; cursor: pointer; }
-.wave-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin-top: 0.6rem; }
+.wavepanel { margin-top: 1.75rem; }
+.wave-stick { position: sticky; top: 0; z-index: 5; background: var(--paper); padding: 0.4rem 0 0.5rem; box-shadow: 0 6px 8px -8px color-mix(in srgb, var(--ink) 45%, transparent); }
+.wave-lane { position: absolute; left: 0.4rem; pointer-events: none; font-size: 0.6875rem; color: var(--muted); z-index: 1; }
+.wave-notes { margin-top: 0.4rem; }
+.line-side { display: flex; flex-direction: column; align-items: flex-end; gap: 0.2rem; }
+.line-side .tstamp { align-self: flex-end; }
+.line-play { width: 1.7rem; height: 1.5rem; padding: 0; font-size: 0.7rem; line-height: 1; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+.line-play:hover { color: var(--ink); border-color: var(--ink); }
+.line-play.on { color: var(--paper); background: var(--ink); border-color: var(--ink); }
+@media (max-width: 820px) { .line-side { flex-direction: row; align-items: center; gap: 0.5rem; } }
+.wave-box { position: relative; background: var(--surface); border: 1px solid var(--line); border-radius: 4px 4px 0 0; overflow: hidden; }
+canvas.wave { display: block; cursor: text; touch-action: none; user-select: none; }
+canvas.wave:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
+canvas.wave-over { display: block; width: 100%; height: 26px; background: var(--surface); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 4px 4px; cursor: grab; touch-action: none; }
+.trim-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; margin-bottom: 0.5rem; }
+.trim-group { display: inline-flex; flex-wrap: wrap; gap: 0.3rem; }
+.trim-group.trim-save { margin-left: auto; }
+.trim-bar .btn:disabled { opacity: 0.45; cursor: default; }
+.trim-bar .btn:disabled:hover { border-color: var(--line); }
+.trim-status { margin: 0; flex: 1 1 14rem; font-size: var(--s1); color: var(--muted); font-variant-numeric: tabular-nums; }
+.trim-status .unsaved { color: var(--ink); font-weight: 600; }
+.line.cut { opacity: 0.45; }
+.line.cut p { text-decoration: line-through; }
+.line.cut .who::after { content: "trimmed"; font-size: 0.6875rem; font-weight: 400; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 0.45rem; }
+.script.hide-cut .line.cut { display: none; }
+.wave-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin-top: 0.45rem; }
 .wave-time { font-variant-numeric: tabular-nums; font-size: var(--s1); color: var(--muted); min-width: 6.5rem; }
 
 .speakerpanel { margin-top: 1.75rem; }

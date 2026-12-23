@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
 import sys
 import threading
 import time
@@ -309,11 +310,30 @@ def _test_hang(folder: Path) -> None:
         time.sleep(3600)
 
 
+def _test_crash(folder: Path) -> None:
+    """Stand-in mode only: a file `crash.test` holding a number makes that
+    many runs for this meeting die the way a crash in a native library does:
+    at once, with an exit code and no error message."""
+    marker = folder / "crash.test"
+    if not stub_mode() or not marker.is_file():
+        return
+    left = int(marker.read_text(encoding="utf-8").strip() or 0)
+    if left <= 0:
+        return
+    marker.write_text(str(left - 1), encoding="utf-8")
+    emit(0.41, "Transcribing your microphone")
+    log("stand-in crash")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0xC0000409 & 0x7FFFFFFF)
+
+
 def main() -> int:
     job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     _signs_of_life()
     try:
         _test_hang(Path(job["dir"]))
+        _test_crash(Path(job["dir"]))
         process(job)
         return 0
     except Exception as error:
