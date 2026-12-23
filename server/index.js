@@ -463,11 +463,19 @@ if (require.main === module) {
   };
   process.on('SIGINT', leave);
   process.on('SIGTERM', leave);
+  // Started by the Windows app (--managed): the app holds our standard input
+  // open. When it closes, because the app quit or died, leave the same way as
+  // on Ctrl+C, so a running recording is closed properly.
+  if (process.argv.includes('--managed')) {
+    process.stdin.on('end', leave);
+    process.stdin.on('error', leave);
+    process.stdin.resume();
+  }
   hub.server.listen(port, '127.0.0.1', () => {
     console.log(`nottee ${VERSION} is running.`);
     console.log(`  Web GUI:      ${address}`);
     console.log(`  Transcripts:  ${hub.store.transcriptsDir}`);
-    console.log('Leave this window open while you are in meetings. Press Ctrl+C to stop.');
+    if (!process.argv.includes('--managed')) console.log('Leave this window open while you are in meetings. Press Ctrl+C to stop.');
     if (process.argv.includes('--open')) openBrowser(address);
   });
 }

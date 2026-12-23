@@ -262,3 +262,21 @@ test('MCP server lists, searches and returns transcripts', async () => {
   assert.match(replies.get(5).result.content[0].text, /^# Launch planning: April\?/);
   assert.equal(replies.get(6).result.isError, true);
 });
+
+test('a hub started by the Windows app (--managed) leaves when the app closes its input', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nottee-managed-'));
+  const port = 4394;
+  const env = { ...process.env, NOTTEE_PORT: String(port), NOTTEE_DATA_DIR: path.join(dir, 'data'), NOTTEE_CONFIG: path.join(dir, 'nottee.config.json') };
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js'), '--managed'], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const closed = new Promise((resolve) => child.on('close', (code) => resolve(code)));
+  let up = false;
+  for (let i = 0; i < 50 && !up; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    up = await fetch(`http://127.0.0.1:${port}/api/health`).then((res) => res.ok, () => false);
+  }
+  assert.equal(up, true, 'the hub answers while the input is held open');
+  child.stdin.end();
+  const code = await Promise.race([closed, new Promise((resolve) => setTimeout(() => resolve('still running'), 9000))]);
+  if (code === 'still running') child.kill();
+  assert.equal(code, 0, 'the hub leaves by itself once the input is closed');
+});

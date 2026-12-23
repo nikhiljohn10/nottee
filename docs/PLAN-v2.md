@@ -464,6 +464,126 @@ captions "ended" half an hour after they began). `captionSpans()` in
 than its words could take to say. This affects where captions are placed in
 the reader and which caption name is offered for a speaker group.
 
+### Added on 23 December 2026: trimming in a waveform editor
+
+The owner asked for a way to trim a recording: the wait at the start, the end,
+and silence or small talk in between, with the waveform behaving like the one
+in an audio editor, and without changing the recording.
+
+- **What a trim is.** `meeting.cuts` holds the cut stretches as
+  `{ start, end }` in seconds from the start of the recording. Nothing else is
+  written: the audio files, the Whisper `segments`, the caption `entries` and
+  the owner's checks stay as they are. Removing a cut brings everything back.
+  `PUT /api/v2/meetings/:id/cuts` stores the whole list (`setCuts()` in
+  `server/v2.js`); it is put in time order, kept inside the recording, and
+  overlapping cuts are joined. Storing the same list again changes nothing.
+- **What a trim does.** A line counts as trimmed away when more than half of
+  it lies inside cuts. Such lines are left out of everything that goes through
+  `store.effective()`: the Markdown copy, search, the downloads, the Drive
+  copy and the MCP server. The reader still gets them, marked, and shows them
+  struck through with a button to hide them. Playback skips the cuts, except
+  a cut that playback is started inside of, which is played so that it can be
+  checked by ear. Captions mode reads the captions and is not affected.
+- **The editor.** The waveform has a time ruler, zoom from the whole meeting
+  down to 4 seconds (buttons, plus and minus, Ctrl with the mouse wheel), an
+  overview strip of the whole meeting that shows the cuts and moves the view,
+  a selection made by dragging or with the I and O keys, and buttons to cut
+  the selection, keep only the selection, restore, and mark silences. The
+  edges of a cut and of the selection can be dragged. Changes are a draft with
+  undo and redo and are stored by "Save trim"; an unsaved draft survives
+  leaving and reopening the meeting, and the browser warns before the page is
+  closed with one.
+- **Silences.** "Cut silences" marks stretches where both tracks stay below
+  4% of their own loud level (the 95th percentile of the waveform) for at
+  least the chosen time, leaving half a second on each side. The 4% is a first
+  guess: it was tried only on the simulated meeting.
+- **Not done.** A trim does not make Whisper skip the cut parts (the whole
+  recording is still transcribed, which is what lets a cut be restored at
+  once), it does not produce a trimmed audio file, and speaker times and
+  voiceprint samples still count speech inside cuts.
+- **Checked.** A hub test stores, repeats, rejects and removes cuts and checks
+  that the audio files are byte for byte the same, that segments and captions
+  are unchanged and that the cut line leaves the export. By hand in the
+  browser on the simulated meeting: selecting, cutting, dragging a cut's edge,
+  restoring, undo and redo, saving with Ctrl+S, the draft surviving
+  navigation, discarding, zoom with the overview strip, and playback jumping
+  over a cut. Not checked: a recording longer than 21 seconds in the browser,
+  Firefox, a touch screen.
+
+### Added on 23 December 2026: a crashed transcription, the loop button, the sticky waveform
+
+**The crash.** The owner's third real meeting (88 minutes, both tracks) ended
+with "The transcription process ended unexpectedly (exit code 3221226505)".
+That number is 0xC0000409, which Windows gives when native code ends a
+process at once; nothing was logged, so the step is not known. What the files
+show: the owner left the call after 70 minutes and rejoined 7 minutes later.
+The first 70 minutes were transcribed while the rest was being recorded, and
+that run worked. The run over the whole recording, started when the meeting
+ended, is the one that crashed. The same job on a copy of the audio, with the
+real models and the owner's People library, ran to the end (647 lines over all
+88 minutes), so the crash did not repeat and its cause is not known.
+
+What changed because of it:
+
+- The process's error output is written to `transcribe.log` in the meeting's
+  audio folder (replaced on every run), and Python's fault handler is on.
+- A process that dies without reporting an error is reported as crashed, with
+  the step, the percentage, the exit code and its last lines of output. The
+  old message blamed a GPU library without evidence.
+- The hub gives a crashed run one more try, as it does for a stuck one.
+- Stand-in mode has `crash.test` (like `hang.test`), and a hub test covers
+  one crash (second try works) and two crashes (stops with the reason).
+
+**The reader.** Every line has a button that plays only that line in a loop
+(`playLoop()` in `server/public/v2.js`); moving the playhead ends the loop.
+Space plays and pauses from anywhere on the page except in a text field,
+also when a button has the focus. The waveform with the play controls is
+`position: sticky` at the top of the scrolling page; the trim tools above it
+and the notes below it scroll away. Checked by hand on the simulated meeting.
+
+### Added on 23 December 2026: the Windows app
+
+The owner asked for nottee as a Windows app that keeps recording meetings
+with no window open, with the extension left as it is.
+
+What was decided and why:
+
+- **A per-user app with a tray icon, not a Windows service.** A service runs
+  outside the user's session and cannot reach the microphone or the sound
+  output that nottee records.
+- **WinUI 3 (C#) as a shell around the existing hub and GUI.** The window
+  hosts the web GUI in WebView2. Rewriting the GUI in XAML would redo the
+  largest part of v2 for appearance only, and the hub is needed either way.
+- **Windows App SDK 1.8.260921001**, carried inside the app, with .NET 10
+  also carried inside. Version 2.x was not checked on Windows 10. The tray
+  icon uses H.NotifyIcon.WinUI 2.4.1 because WinUI 3 has none of its own.
+- **No Visual Studio and no Windows SDK are needed**: `dotnet publish` with
+  the .NET 10 SDK builds it. Checked on this PC.
+- **The hub leaves when the app closes its input** (`--managed`). This covers
+  Quit and an app that dies, and closes a running recording properly.
+
+How it was verified (23 December 2026), all on a temporary data folder with
+the stand-in engine and fake audio devices, through the app's self-test:
+
+- The app starts the hub, the GUI loads in the window (picture of the web
+  view checked), the tray icon is created.
+- A second start leaves at once and one app keeps running.
+- The window's close message hides the window and the app keeps running.
+- "Start at login" writes and removes the Run entry (under a test name).
+- Switching to Recording mode, starting and stopping a recording and the
+  following transcription each change the state, tooltip and menu, and the
+  start and stop notifications are sent.
+- Ending the hub's process: the app starts a new one within seconds.
+- Quit during a recording: the hub leaves with exit code 0 and both audio
+  tracks are on disk.
+- A hub that already runs is used and is still running after Quit.
+- `--background`: no window, tray icon, hub started, page loaded.
+- `npm test`: 34 of 34, including a new test for `--managed`.
+
+Not verified: the tray menu and notifications as a person sees them, a start
+at a real login, the app on the owner's real data, and another PC. An
+installer (Inno Setup, with Node carried along) is not built.
+
 ### Deferred to v3: training on the checked lines
 
 The owner's plan: listen to each line, choose whether Meet or Whisper was

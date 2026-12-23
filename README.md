@@ -99,10 +99,48 @@ not have to be running.
 - Copy, download as Markdown / text / SRT / JSON, send to Drive, delete
   (deleted meetings move to `data/trash/`, nothing is erased).
 
-## Start nottee with Windows
+## The Windows app
 
-Press `Win+R`, type `shell:startup`, and put a shortcut to `start-nottee.cmd`
-in the folder that opens. The hub then starts each time you sign in.
+`app\dist\nottee.exe` runs nottee without a terminal window. It starts the hub
+in the background, shows the same web GUI in its own window, and keeps an icon
+in the tray (next to the clock). Meetings are captured and recorded whether
+the window is open or not. The browser extension is unchanged.
+
+Build it once (needs the [.NET 10 SDK](https://dotnet.microsoft.com/download);
+the first build downloads about 1.2 GB of build packages from nuget.org into
+`app\.packages`):
+
+```
+app\build.cmd
+```
+
+Then start `app\dist\nottee.exe`. Stop a hub that runs in a terminal first:
+the app uses a hub that is already running, but then cannot restart it.
+
+- **Closing the window does not stop nottee.** It hides to the tray. Click the
+  tray icon to bring the window back.
+- **The tray icon shows the state** with a dot: red while recording, blue
+  while transcribing, green while capturing captions, amber when something
+  needs a look (a missing sound source, the recording engine not running),
+  grey when the hub is not running. No dot means ready. The tooltip says the
+  same in words, and a notification appears when a recording starts or stops.
+- **Right-click the tray icon** for: Open nottee, Stop the recording, Start at
+  login, Open the log folder, Quit.
+- **Start at login** is off until you tick it. It adds one entry for your
+  Windows user that starts nottee with only the tray icon. Untick it to remove
+  the entry.
+- **Quit** ends nottee. A running recording is closed properly first, and the
+  audio up to that moment is kept.
+- If the hub stops unexpectedly the app starts it again. After five stops in
+  five minutes it gives up and says why.
+- Links that leave nottee (the Google sign-in for Drive, a meeting link) open
+  in your normal browser.
+
+Logs and the window's browser cache are in `%LOCALAPPDATA%\nottee`. The app
+must stay inside the nottee folder: it looks for `server\index.js` above its
+own location. If you move the folder while "Start at login" is on, untick it
+and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
+`shell:startup` folder still starts the hub in a terminal window.
 
 If the hub is not running during a meeting you lose nothing: the extension
 keeps the meeting in the browser and hands it over the next time the hub is up.
@@ -198,11 +236,37 @@ of capture, Whisper and the speaker models and writes
 - **Names Whisper should know:** Settings has a list of names and words, and
   the names in People and in Meet's captions are added on their own, so
   Whisper spells them your way.
+- **Trim the meeting:** the waveform works like the one in an audio editor.
+  Drag over a part to select it, then **Cut selection** (or Delete) takes it
+  out, and **Keep only selection** takes out everything before and after it.
+  **Cut silences** marks every stretch where both tracks stay quiet. A cut
+  shows hatched in red; drag its edge to adjust it, or click it and press
+  **Restore** to bring it back. Undo and Redo work on all of this, and
+  nothing is stored until you press **Save trim**. Trimming never changes
+  the recording: a cut is only a pair of times kept with the meeting.
+  Playback skips the cuts, and the lines inside them leave the transcript,
+  search, the downloads, Drive and Claude. In the reader they stay visible,
+  struck through, until you hide them.
 
-Keyboard in a recorded meeting: Space plays and pauses, the left and right
-arrows move 5 seconds, up and down jump between lines, N names the speaker of
-the current line, W, M and E check the line being played (Whisper closer,
-Meet closer, edit).
+- **Hear one line again and again:** the round ▶ button next to every line
+  plays only that line, in a loop, until you press it again, press Space, or
+  move the playhead somewhere else. The time above it plays on from there.
+- **The waveform stays in view:** while you scroll through the transcript,
+  the waveform and the play controls stay at the top of the page.
+- **If the transcription process crashes:** nottee tries once more by
+  itself. If that fails too, the message says at which step and percentage
+  it died, and what the process last wrote is kept in `transcribe.log` in
+  the meeting's audio folder. The recording is not affected.
+
+Keyboard in a recorded meeting: Space plays and pauses from anywhere on the
+page, also when a button has the focus (with a selection it plays the
+selection), the left and right arrows move 5 seconds (1 second with
+Shift), up and down jump between lines, N names the speaker of the current
+line, W, M and E check the line being played (Whisper closer, Meet closer,
+edit). For trimming: I and O set the start and the end of the selection where
+the playhead is, Delete cuts the selection, Esc clears it, plus and minus
+zoom (or Ctrl with the mouse wheel; Shift with the wheel scrolls), Ctrl+Z and
+Ctrl+Y undo and redo, Ctrl+S saves the trim.
 
 ### Your audio and voiceprints
 

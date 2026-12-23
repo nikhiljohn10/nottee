@@ -1,0 +1,19 @@
+<Window x:Class="Nottee.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="nottee">
+  <Grid>
+    <WebView2 x:Name="Web" />
+    <!-- Shown instead of the GUI while the hub is starting or not running. -->
+    <Grid x:Name="Notice" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="560" Spacing="12">
+        <TextBlock x:Name="NoticeTitle" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
+        <TextBlock x:Name="NoticeText" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button x:Name="NoticeRetry" Content="Start again" Click="OnRetry" Visibility="Collapsed" />
+          <Button x:Name="NoticeLogs" Content="Open the log folder" Click="OnLogs" Visibility="Collapsed" />
+        </StackPanel>
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

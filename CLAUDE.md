@@ -24,6 +24,7 @@ npm run test:v2-real # v2 end to end with the real models and the GPU (about 1 m
 npm run build:ext    # copy extension/src into extension/chromium and extension/firefox
 npm run test:e2e     # real Chromium + extension + hub against test/e2e/mock-meet.html
 npm run mcp          # MCP server on stdio
+app\build.cmd        # the Windows app: app\dist\nottee.exe (needs the .NET 10 SDK)
 
 engine\setup.cmd                  # v2: Python 3.11 venv in engine/.venv, pinned packages, models
 engine\preflight.cmd              # v2: the pre-flight; writes engine/preflight-report.md
@@ -43,7 +44,8 @@ engine\.venv\Scripts\python.exe -m unittest test.v2.engine_test   # engine unit 
   `NOTTEE_MODELS_DIR`, `NOTTEE_V2_SETTLE_MS`, `NOTTEE_V2_POLL_MS`,
   `NOTTEE_JOB_STALL_S` and `NOTTEE_JOB_SILENT_S` (when a transcription counts
   as stuck). In stand-in mode a file `hang.test` holding a number in a
-  meeting's audio folder makes that many transcription runs get stuck.
+  meeting's audio folder makes that many transcription runs get stuck, and
+  `crash.test` makes that many die with an exit code and no message.
   `NOTTEE_ENGINE_LOG=1` prints the engine's log. Test audio is made from
   Windows' built-in voices by `test/v2/make-speech.ps1` and `make_meeting.py`.
 
@@ -75,10 +77,17 @@ engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
 test/engine.test.js runs test/v2/engine_test.py (28 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
-data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz
+data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
+                    transcribe.log (error output of the last transcription run)
 data/people/        people.json and one .npz of voice embeddings per person
 data/models/        Whisper and speaker models
 data/               the owner's transcripts (gitignored)
+app/                the Windows app (C#, WinUI 3): Program.cs (one app per port),
+                    Paths.cs, Hub.cs (hub child process, status, restart),
+                    App.xaml.cs (tray icon, menu, notifications, self-test),
+                    MainWindow.xaml(.cs) (the web GUI in WebView2), TrayIcons.cs,
+                    Autostart.cs, build.cmd, nuget.config
+app/.packages/, app/bin/, app/obj/, app/dist/   gitignored; dist holds nottee.exe
 ```
 
 ## Rules that must hold
@@ -130,7 +139,35 @@ data/               the owner's transcripts (gitignored)
 ### Windows
 - The owner runs Windows 10. `.cmd` files need CRLF line endings.
 - Do not add scripts that start nottee hidden at login or bypass PowerShell's
-  execution policy unless the owner asks for exactly that.
+  execution policy unless the owner asks for exactly that. The owner asked for
+  the Windows app on 23 December 2026: it may start at login, but only through
+  the "Start at login" item the owner ticks in the tray menu (`Autostart.cs`,
+  one value under the user's Run key). Nothing else may register a start.
+
+### Windows app (`app/`)
+- The app is a shell. It holds no meeting data and no rules: everything goes
+  through the hub's HTTP API, and the web GUI stays the only GUI. Do not
+  rebuild GUI screens in XAML.
+- The hub must keep working without the app (`npm start`, the tests). The only
+  hub code for the app is `--managed` in `server/index.js`: the hub leaves
+  cleanly when its standard input closes, so a recording is closed properly
+  when the app quits or dies.
+- Never record silently also holds with the window closed: the tray icon, its
+  tooltip and a notification show a recording, a missing source and an engine
+  that is not running. Keep that when changing `App.xaml.cs` or `Hub.cs`.
+- Closing the window hides it. Only "Quit" in the tray menu ends nottee.
+- The window shows only the hub's own address. Any other address opens in the
+  default browser (`MainWindow.xaml.cs`).
+- A hub that already answers on the port is used and never stopped by the app.
+- Package versions in `app/nottee.csproj` are pinned. Windows App SDK stays on
+  the 1.8 line until 2.x is checked on Windows 10. Packages are restored into
+  `app/.packages`, never into the user profile on drive C.
+- Test the app with `--selftest <folder>` and the env vars of the hub tests,
+  plus `NOTTEE_APP_STATE_DIR` (logs and browser cache) and
+  `NOTTEE_APP_RUN_NAME` (the name of the start-at-login entry), so a test
+  never touches the owner's data, `%LOCALAPPDATA%\nottee` or their real
+  start-at-login entry. Commands go in `<folder>\command.txt`, one at a time;
+  outcomes are appended to `<folder>\results.log`.
 
 ## Working here
 
@@ -159,6 +196,10 @@ data/               the owner's transcripts (gitignored)
   with Mozilla's add-on linter.
 - A real Google Drive upload (only the local stand-in).
 - `start-nottee.cmd` on Windows.
+- The Windows app in daily use. It was driven through its self-test on a
+  temporary data folder with the stand-in engine. Never done: a person
+  right-clicking the tray icon, reading a notification, a start at a real
+  login, the app on the owner's real data, or on another PC.
 - v2 on real meetings. Everything in v2 was verified on simulated meetings
   (Windows' built-in voices, a simulated room). Never run: a real Meet call
   recorded end to end, the real microphone, echo removal in the real room,
@@ -220,6 +261,14 @@ data/               the owner's transcripts (gitignored)
 - **Captions in the reader** come from `alignCaptions()` in
   `server/v2view.js`, which only reads `entries`. Take caption times from
   `captionSpans()`: the `end` Meet reports can be far too late.
+- **Trimming is non-destructive.** The owner's cuts are `meeting.cuts`, a
+  list of `{ start, end }` in seconds on the recording's clock, written only
+  by `setCuts()` in `server/v2.js` (cleaned by `cleanCuts()` in
+  `server/v2view.js`). A cut never changes the audio files, `segments`,
+  `entries` or the checks, and transcribing again keeps it. `lines()` marks a
+  line `cut` when more than half of it lies inside cuts; `asCaptionShape()`
+  leaves those lines out, the reader shows them struck through. The reader
+  edits cuts as a draft and stores them only on "Save trim".
 - **Speaker groups.** The splitter alone gives one real person many groups;
   `Speakers.regroup()` joins them by voice. Its thresholds at the top of
   `speakers.py` were measured on one real meeting (see the plan). Change them
