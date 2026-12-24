@@ -7,6 +7,8 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 
 const configFile = require('./config');
@@ -20,6 +22,11 @@ const backup = require('./backup');
 const VERSION = require('../package.json').version;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_BODY = 25 * 1024 * 1024;
+// What may come in through the one route that is open to browser extensions.
+// A real meeting of three hours is about 4 MB and a few thousand lines; the
+// extension keeps 40 meetings and hands them all over after the hub was away.
+const MAX_INGEST_BODY = 12 * 1024 * 1024;
+const NEW_MEETINGS_PER_HOUR = 80;
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -225,7 +232,7 @@ function createHub() {
     res.end(payload);
   }
 
-  function readJson(req) {
+  function readJson(req, limit = MAX_BODY) {
     return new Promise((resolve, reject) => {
       if (!/^application\/json/i.test(req.headers['content-type'] || '')) {
         reject(Object.assign(new Error('Send JSON (Content-Type: application/json)'), { status: 415 }));
@@ -235,7 +242,7 @@ function createHub() {
       let size = 0;
       req.on('data', (chunk) => {
         size += chunk.length;
-        if (size > MAX_BODY) {
+        if (size > limit) {
           reject(Object.assign(new Error('Request too large'), { status: 413 }));
           req.destroy();
           return;
@@ -251,6 +258,66 @@ function createHub() {
       });
       req.on('error', reject);
     });
+  }
+
+  const ingestLimit = { max: NEW_MEETINGS_PER_HOUR, times: [] };
+
+  /* ----- the hub's key -----
+     Everything a program on this PC can reach on 127.0.0.1 it can reach
+     whoever runs it, also another Windows account. So the API asks for a key
+     that only the owner's account can read: a file in the owner's own
+     profile (%LOCALAPPDATA%\nottee). The Windows app reads it and hands it to
+     its window; a browser gets it once as a cookie, through an address with
+     a code that works one time (see /enter). The two things a browser
+     extension may do (extensionMay) need no key: an extension has no way to
+     read the file. Tests keep the key next to their own settings file. */
+  const keyFile = process.env.NOTTEE_KEY_FILE
+    || (process.env.NOTTEE_CONFIG ? path.join(path.dirname(path.resolve(process.env.NOTTEE_CONFIG)), 'hub.key')
+      : process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'nottee', `hub-${config.port}.key`)
+        : path.join(os.homedir(), '.nottee', `hub-${config.port}.key`));
+  const key = (() => {
+    const read = () => { try { const k = fs.readFileSync(keyFile, 'utf8').trim(); return /^[0-9a-f]{64}$/.test(k) ? k : ''; } catch { return ''; } };
+    let found = read();
+    if (found) return found;
+    found = crypto.randomBytes(32).toString('hex');
+    try {
+      fs.mkdirSync(path.dirname(keyFile), { recursive: true });
+      fs.writeFileSync(keyFile, `${found}\n`, { flag: 'wx' });
+    } catch (err) {
+      // Another hub of this user wrote it in the same moment: use that one.
+      const theirs = read();
+      if (theirs) return theirs;
+      console.error(`[nottee] The key file could not be written (${err.message}). The window of this run works; a browser must be opened by nottee again after a restart.`);
+    }
+    return found;
+  })();
+  const keyCookie = `nottee_key_${config.port}`;
+  const sameText = (a, b) => typeof a === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  function hasKey(req) {
+    if (sameText(req.headers['x-nottee-key'], key)) return true;
+    for (const part of String(req.headers.cookie || '').split(';')) {
+      const at = part.indexOf('=');
+      if (at > 0 && part.slice(0, at).trim() === keyCookie && sameText(part.slice(at + 1).trim(), key)) return true;
+    }
+    return false;
+  }
+  // An address that lets one browser in, once, within two minutes.
+  const enterCodes = new Map();
+  function enterUrl() {
+    const now = Date.now();
+    for (const [code, until] of enterCodes) if (until < now) enterCodes.delete(code);
+    const code = crypto.randomBytes(24).toString('hex');
+    enterCodes.set(code, now + 120000);
+    return `http://127.0.0.1:${config.port}/enter?code=${code}`;
+  }
+  function enter(res, url) {
+    const code = url.searchParams.get('code') || '';
+    const until = enterCodes.get(code);
+    enterCodes.delete(code);
+    const headers = { Location: '/', 'Cache-Control': 'no-store' };
+    if (until && until >= Date.now()) headers['Set-Cookie'] = `${keyCookie}=${key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`;
+    res.writeHead(302, headers);
+    res.end();
   }
 
   function noteClient(req) {
@@ -363,10 +430,16 @@ function createHub() {
     noteClient(req);
 
     if (parts[0] === 'health' && method === 'GET') {
-      // An extension learns that the hub is there, not where its folders are.
+      // Without the key: that the hub is there, not where its folders are.
       const { transcriptsDir, mirrorError, ...open } = status();
-      return send(res, 200, /^(chrome|moz)-extension:\/\//.test(req.headers.origin || '') ? open : { ...open, transcriptsDir, mirrorError });
+      // Whoever holds the key can check that this is the hub that holds it
+      // too, and not another program that took the port.
+      const nonce = url.searchParams.get('nonce') || '';
+      if (/^[0-9a-f]{16,64}$/.test(nonce)) open.proof = crypto.createHmac('sha256', key).update(nonce).digest('hex');
+      return send(res, 200, hasKey(req) ? { ...open, transcriptsDir, mirrorError } : open);
     }
+    // The app asks for this to open nottee in the default browser.
+    if (parts[0] === 'enter-code' && method === 'POST') return send(res, 200, { url: enterUrl() });
 
     // Everything v2 (recording, Whisper, speakers) lives behind /api/v2.
     if (parts[0] === 'v2') return v2.api(req, res, url, parts.slice(1));
@@ -390,7 +463,17 @@ function createHub() {
 
     // The extension pushes full snapshots here; pushing twice is harmless.
     if (parts[0] === 'ingest' && parts.length === 2 && method === 'PUT') {
-      const body = await readJson(req);
+      // Anything that can reach this route can make new meetings; not
+      // without end.
+      if (Store.validId(parts[1]) && !store.index.has(parts[1])) {
+        const hourAgo = Date.now() - 3600000;
+        ingestLimit.times = ingestLimit.times.filter((t) => t > hourAgo);
+        if (ingestLimit.times.length >= ingestLimit.max) {
+          return send(res, 429, { error: 'Too many new meetings in one hour. Try again later.' });
+        }
+        ingestLimit.times.push(Date.now());
+      }
+      const body = await readJson(req, MAX_INGEST_BODY);
       const meeting = store.ingest({ ...body, id: parts[1] });
       return send(res, 200, { ok: true, id: meeting.id, entryCount: meeting.entries.length, status: meeting.status });
     }
@@ -551,8 +634,12 @@ function createHub() {
       const blocked = guard(req, url.pathname);
       if (url.pathname.startsWith('/api/')) {
         if (blocked) return send(res, 403, { error: blocked });
+        if (!extensionMay(req.method, url.pathname) && !hasKey(req)) {
+          return send(res, 401, { locked: true, error: 'This page was not opened by nottee. Open nottee from its icon next to the clock or from the Start menu.' });
+        }
         return await api(req, res, url);
       }
+      if (url.pathname === '/enter' && req.method === 'GET') return enter(res, url);
       if (url.pathname === '/oauth/callback' && req.method === 'GET') return await oauthCallback(res, url);
       if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed');
       return serveStatic(res, url.pathname);
@@ -571,7 +658,7 @@ function createHub() {
     server.close();
     return v2.close();
   };
-  return { server, store, drive, v2, getConfig, close };
+  return { server, store, drive, v2, getConfig, close, ingestLimit, key, keyFile, enterUrl };
 }
 
 function escapeHtml(s) {
@@ -593,8 +680,13 @@ if (require.main === module) {
   hub.server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {
       console.log(`nottee is already running at ${address} (port ${port} is in use).`);
-      if (process.argv.includes('--open')) openBrowser(address);
-      process.exit(0);
+      if (!process.argv.includes('--open')) process.exit(0);
+      // The hub that runs is this user's own: ask it for an address that
+      // lets the browser in.
+      fetch(`${address}/api/enter-code`, { method: 'POST', headers: { 'X-Nottee-Key': hub.key, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(4000) })
+        .then((res) => res.json()).then((answer) => openBrowser(/^http:\/\/127\.0\.0\.1:\d+\/enter\?code=[0-9a-f]+$/.test(answer.url || '') ? answer.url : address), () => openBrowser(address))
+        .finally(() => setTimeout(() => process.exit(0), 300));
+      return;
     }
     console.error(err);
     process.exit(1);
@@ -627,7 +719,7 @@ if (require.main === module) {
     console.log(`  Web GUI:      ${address}`);
     console.log(`  Transcripts:  ${hub.store.transcriptsDir}`);
     if (!process.argv.includes('--managed')) console.log('Leave this window open while you are in meetings. Press Ctrl+C to stop.');
-    if (process.argv.includes('--open')) openBrowser(address);
+    if (process.argv.includes('--open')) openBrowser(hub.enterUrl());
   });
 }
 

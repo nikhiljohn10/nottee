@@ -29,6 +29,13 @@ public static class Program
         // it by name and ask to quit nottee first, so program files are never
         // replaced under a running recording.
         using var running = new Mutex(false, "nottee-app-running");
+        // The same under a name every login session of the PC sees: with two
+        // people signed in, an update by one must not replace program files
+        // under the other's recording. Windows may refuse the name to a
+        // program with few rights; the local one above then still holds.
+        Mutex? everywhere = null;
+        try { everywhere = new Mutex(false, @"Global\nottee-app-running"); } catch { /* the local name is enough for one session */ }
+        using var keep = everywhere;
 
         Application.Start(start =>
         {

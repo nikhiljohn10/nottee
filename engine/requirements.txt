@@ -9,35 +9,35 @@
 #   pip install --only-binary=:all: -r requirements.txt
 
 # --- used directly by the engine ---------------------------------------
-faster-whisper==1.2.1        # Whisper on CTranslate2
-ctranslate2==4.9.4           # needs CUDA 12 and cuDNN 9 on the GPU
-sherpa-onnx==2.0.4           # speaker embedding and speaker splitting, CPU
-PyAudioWPatch==0.2.12.9      # WASAPI capture, including loopback of the output
-soundfile==0.14.0            # WAV and FLAC files
-numpy==2.4.6
-huggingface_hub==2.8.0       # downloads the Whisper model into data/models
-truststore==0.10.5           # checks download servers against the Windows certificate store
+faster-whisper==1.2.1 --hash=sha256:79a66ad50688c0b794dd501dc340a736992a6342f7f95e5811be60b5224a26a7  # Whisper on CTranslate2
+ctranslate2==4.9.4 --hash=sha256:db6ab30a7a1e4d89c65d1fb5f47be029e63b362266e1cdc0fc59149ec39cc735  # needs CUDA 12 and cuDNN 9 on the GPU
+sherpa-onnx==2.0.4 --hash=sha256:1c2299520ce51c73f6e3a3911837645dd43fd66cb2e13dbb2d4e4f90248861f4  # speaker embedding and speaker splitting, CPU
+PyAudioWPatch==0.2.12.9 --hash=sha256:46aacc940069157b80d5ba07159f2d86c3a560ae8c1878091802f8b223377f7a  # WASAPI capture, including loopback of the output
+soundfile==0.14.0 --hash=sha256:299491d3499460fb1b74bb4bd78b57ffc2d243a5fafa7b6ec1b264875c78453e  # WAV and FLAC files
+numpy==2.4.6 --hash=sha256:1e254a00cdf42b1e4d5b3d68d33af63268d41340d8885df2ab6470f2e1500147
+huggingface_hub==2.8.0 --hash=sha256:e70940e7dda7b2c49d5bfe521d380501322ba9b96c33745318ffd902793c5ad6  # downloads the Whisper model into data/models
+truststore==0.10.5 --hash=sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c  # checks download servers against the Windows certificate store
 
 # --- required by the packages above ------------------------------------
-anyio==4.16.0
-av==18.1.1
-cffi==2.1.1
-click==8.5.1
-colorama==0.4.6
-filelock==4.7.0
-flatbuffers==26.12.11
-fsspec==2026.9.0
-h11==0.16.0
-hf-xet==1.8.2
-httpcore2==2.18.1
-httpx2==2.18.1
-idna==3.22
-onnxruntime==1.32.0          # voice-activity detection inside faster-whisper, CPU
-packaging==26.4
-protobuf==7.37.1
-pycparser==3.12
-PyYAML==6.0.5
-sherpa-onnx-core==2.0.4
-tokenizers==0.23.3           # faster-whisper 1.2.1 requires a version below 1
-tqdm==4.70.2
-typing_extensions==4.16.0
+anyio==4.16.0 --hash=sha256:c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026
+av==18.1.1 --hash=sha256:2f93f859e0705abe2958889ef08699db44a3ff11964e1bbe2a6beb95a680e248
+cffi==2.1.1 --hash=sha256:42f6930c31dc7f50732c9ae793c2786c7b6b044195967bbdde40bb9be81c4cc0
+click==8.5.1 --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37
+colorama==0.4.6 --hash=sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6
+filelock==4.7.0 --hash=sha256:4683ff145006a0a568ae9ebcacedab5b7c36974ff1852beb8d24eb543b68769b
+flatbuffers==26.12.11 --hash=sha256:d66fbef33012bcb895eed8254f91ced8c3d5ef4ed6019ae3fe96195edd53e6b3
+fsspec==2026.9.0 --hash=sha256:8dd6e646e99ea382bd85f97a45e6b526a442d79423a7dc673f1e2756d05fcb5f
+h11==0.16.0 --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
+hf-xet==1.8.2 --hash=sha256:314b8ad7f03acfa754cbe42f4e3776da9b5f5e53ee833a5de529ed098cceaaa2
+httpcore2==2.18.1 --hash=sha256:7efa2a2bb6ee1c499859276252e65083b7ac434f9781a96c9a6d7178b9eec252
+httpx2==2.18.1 --hash=sha256:72412b3d2491b60287ed0d261b197e3b1b884212a2054925cc486a8f3d878372
+idna==3.22 --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4
+onnxruntime==1.32.0 --hash=sha256:d7e0c45cc5f456ad7805e6dd256a7662736cda9c2fd17becae194eb3c2f6df72  # voice-activity detection inside faster-whisper, CPU
+packaging==26.4 --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
+protobuf==7.37.1 --hash=sha256:95e9203bdda228df098d4edee78602d00d31939189cddebd488e2c3990834cc8
+pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
+PyYAML==6.0.5 --hash=sha256:7a96540ef91a14000deb0c261d0cd4e4c8c68615bcee32fbfbcdf3a61cee7b89
+sherpa-onnx-core==2.0.4 --hash=sha256:c4ae7a06bedc35b52f1278c2dbddd5d33758ae0573a11357bcf87577c8502574
+tokenizers==0.23.3 --hash=sha256:1f0823bb00c5fdc98e487354d54dd55a03848d61a1a0bf29a68c77f24f3b26c3  # faster-whisper 1.2.1 requires a version below 1
+tqdm==4.70.2 --hash=sha256:5420da0446299e28e4ffacbf567e78f76c304202c830ce2d8333284137ec592e
+typing_extensions==4.16.0 --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8

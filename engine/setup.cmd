@@ -37,8 +37,26 @@ echo.
 echo === nottee engine setup ===
 echo.
 
-> setup.unfinished echo The setup of the nottee engine was started and has not finished.
-if not exist setup.unfinished echo NOTE: this folder cannot be written to. The steps below will say more.
+rem Where the environment, the downloads and the setup's mark are kept.
+rem Normally this folder. When the file "per-user" lies here (an install made
+rem with administrator rights puts it there), the program folder is not
+rem writable and they go into the user's own profile: the file's first line
+rem is the folder below %LOCALAPPDATA%. Each Windows user then has their own.
+set "STATE=%~dp0"
+if not exist "%~dp0per-user" goto state_known
+set "REL="
+set /p REL=<"%~dp0per-user"
+if not defined REL goto state_known
+if not "%REL:..=%"=="%REL%" goto state_known
+if not "%REL::=%"=="%REL%" goto state_known
+if "%REL:~0,1%"=="\" goto state_known
+set "STATE=%LOCALAPPDATA%\%REL%\"
+if not exist "%STATE%" mkdir "%STATE%"
+:state_known
+set "NOTTEE_ENGINE_STATE=%STATE%"
+
+> "%STATE%setup.unfinished" echo The setup of the nottee engine was started and has not finished.
+if not exist "%STATE%setup.unfinished" echo NOTE: the folder %STATE% cannot be written to. The steps below will say more.
 
 rem --- 1. Python 3.11, 64-bit -------------------------------------------
 set "PYCHECK=import sys; sys.exit(0 if sys.version_info[:2]==(3,11) and sys.maxsize==2**63-1 else 1)"
@@ -69,57 +87,57 @@ if errorlevel 1 goto fail
 echo [2/6] NVIDIA driver found.
 
 rem --- 3. Virtual environment -------------------------------------------
-if exist ".venv\Scripts\python.exe" goto check_venv
-echo [3/6] Creating the environment in engine\.venv ...
-%PY% -m venv .venv
+if exist "%STATE%.venv\Scripts\python.exe" goto check_venv
+echo [3/6] Creating the environment in %STATE%.venv ...
+%PY% -m venv "%STATE%.venv"
 if errorlevel 1 goto venv_failed
-if not exist ".venv\Scripts\python.exe" goto venv_failed
+if not exist "%STATE%.venv\Scripts\python.exe" goto venv_failed
 goto have_venv
 
 :check_venv
 rem An environment whose creation was cut off has a python.exe but no pip.
-".venv\Scripts\python.exe" -c "%PYCHECK%" >nul 2>nul
+"%STATE%.venv\Scripts\python.exe" -c "%PYCHECK%" >nul 2>nul
 if errorlevel 1 goto broken_venv
-".venv\Scripts\python.exe" -m pip --version >nul 2>nul
+"%STATE%.venv\Scripts\python.exe" -m pip --version >nul 2>nul
 if errorlevel 1 goto broken_venv
 goto have_venv
 
 :broken_venv
 if defined AUTO goto rebuild_venv
-echo STOPPED: engine\.venv exists but is not a working Python 3.11 environment.
-echo Delete the folder engine\.venv and run this file again.
+echo STOPPED: %STATE%.venv exists but is not a working Python 3.11 environment.
+echo Delete that folder and run this file again.
 goto fail
 
 :rebuild_venv
-echo [3/6] The environment in engine\.venv is incomplete. Making it again ...
-rmdir /s /q ".venv"
-if exist ".venv" goto venv_locked
-%PY% -m venv .venv
+echo [3/6] The environment in %STATE%.venv is incomplete. Making it again ...
+rmdir /s /q "%STATE%.venv"
+if exist "%STATE%.venv" goto venv_locked
+%PY% -m venv "%STATE%.venv"
 if errorlevel 1 goto venv_failed
-if not exist ".venv\Scripts\python.exe" goto venv_failed
+if not exist "%STATE%.venv\Scripts\python.exe" goto venv_failed
 goto have_venv
 
 :venv_locked
-echo STOPPED: the incomplete environment in engine\.venv could not be removed.
+echo STOPPED: the incomplete environment in %STATE%.venv could not be removed.
 echo A program still uses a file in it. Quit nottee, start it again and
 echo continue the setup.
 goto fail
 
 :venv_failed
-echo STOPPED: the environment could not be created in engine\.venv.
+echo STOPPED: the environment could not be created in %STATE%.venv.
 echo Read the message above. A common cause is an antivirus program blocking
 echo new files in this folder.
 goto fail
 
 :have_venv
-echo [3/6] Environment ready: engine\.venv
+echo [3/6] Environment ready: %STATE%.venv
 
 rem --- 4. Packages ------------------------------------------------------
 echo.
 echo [4/6] About to download and install the pinned packages:
 echo         requirements.txt       about 150 MB  (Whisper, speaker models, audio)
 echo         requirements-gpu.txt   about 1.3 GB  (NVIDIA CUDA 12 and cuDNN 9 runtime)
-echo       They need about 3 GB of disk space inside engine\.venv.
+echo       They need about 3 GB of disk space in %STATE%.venv.
 echo       No models are downloaded by this step.
 echo.
 if defined AUTO goto install_packages
@@ -129,51 +147,51 @@ pause >nul
 :install_packages
 rem Download first, in a way that can be continued, then install from the
 rem folder without the network.
-".venv\Scripts\python.exe" fetch_wheels.py .wheels requirements-tools.txt requirements.txt requirements-gpu.txt
+"%STATE%.venv\Scripts\python.exe" fetch_wheels.py "%STATE%.wheels" requirements-tools.txt requirements.txt requirements-gpu.txt
 if errorlevel 1 goto pip_online
 echo       Installing the packages ...
 rem First pip and setuptools themselves: the ones Python 3.11 brings are old.
-".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --no-index --no-cache-dir --find-links .wheels --only-binary=:all: -r requirements-tools.txt
+"%STATE%.venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --no-index --no-cache-dir --find-links "%STATE%.wheels" --only-binary=:all: --require-hashes -r requirements-tools.txt
 if errorlevel 1 goto pip_online
-".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --no-index --no-cache-dir --find-links .wheels --only-binary=:all: -r requirements.txt
+"%STATE%.venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --no-index --no-cache-dir --find-links "%STATE%.wheels" --only-binary=:all: --require-hashes -r requirements.txt
 if errorlevel 1 goto pip_online
-".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --no-index --no-cache-dir --find-links .wheels --only-binary=:all: -r requirements-gpu.txt
+"%STATE%.venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --no-index --no-cache-dir --find-links "%STATE%.wheels" --only-binary=:all: --require-hashes -r requirements-gpu.txt
 if errorlevel 1 goto pip_online
 goto pip_check
 
 :pip_online
 echo.
 echo       That did not work. Letting pip download in its own way ...
-".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% %PIPNET% --only-binary=:all: -r requirements-tools.txt
+"%STATE%.venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% %PIPNET% --only-binary=:all: --require-hashes -r requirements-tools.txt
 if errorlevel 1 goto pip_failed
-".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% %PIPNET% --only-binary=:all: -r requirements.txt
+"%STATE%.venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% %PIPNET% --only-binary=:all: --require-hashes -r requirements.txt
 if errorlevel 1 goto pip_failed
-".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% %PIPNET% --only-binary=:all: -r requirements-gpu.txt
+"%STATE%.venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% %PIPNET% --only-binary=:all: --require-hashes -r requirements-gpu.txt
 if errorlevel 1 goto pip_failed
 
 :pip_check
-".venv\Scripts\python.exe" -m pip check
+"%STATE%.venv\Scripts\python.exe" -m pip check
 if errorlevel 1 goto pip_failed
 
 rem --- 5. Check that everything can be imported -------------------------
 echo.
 echo [5/6] Checking the installation ...
-".venv\Scripts\python.exe" preflight.py --check-install
+"%STATE%.venv\Scripts\python.exe" preflight.py --check-install
 if errorlevel 1 goto install_broken
 rem The packages are in and load: from here on the engine can be started.
-del /q setup.unfinished >nul 2>nul
+del /q "%STATE%setup.unfinished" >nul 2>nul
 rem The downloaded files are installed now and no longer needed.
-if exist ".wheels" rmdir /s /q ".wheels"
+if exist "%STATE%.wheels" rmdir /s /q "%STATE%.wheels"
 
 rem --- 6. Models ----------------------------------------------------------
 echo.
 echo [6/6] Models (Whisper medium and the speaker models) ...
 if "%MODELS%"=="no" goto models_skipped
 if "%MODELS%"=="yes" goto models_agreed
-".venv\Scripts\python.exe" preflight.py --download-models
+"%STATE%.venv\Scripts\python.exe" preflight.py --download-models
 goto models_done
 :models_agreed
-".venv\Scripts\python.exe" preflight.py --download-models --yes
+"%STATE%.venv\Scripts\python.exe" preflight.py --download-models --yes
 if errorlevel 1 goto models_failed
 goto models_done
 :models_skipped

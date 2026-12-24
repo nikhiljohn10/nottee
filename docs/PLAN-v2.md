@@ -873,6 +873,27 @@ one public file that names everything nottee downloads.
   all-users install, a download that fails half-way, and the app starting
   right after Node.js was installed for the first time.
 
+### Added on 25 December 2026: the open security points closed (version 1.4.0)
+
+The audit's open list was worked through one by one; the table with what
+was checked for each is in `docs/SECURITY-2026-12-24.md` under "Fixed in
+version 1.4.0". In short:
+
+- **The hub has a key.** It is a file in the owner's Windows profile. The
+  API answers only to who holds it; the app gives it to its window, and a
+  browser is let in through an address that works once. The two routes an
+  extension uses stay open and are limited in what they accept.
+- **The engine's environment is per user** in an install made with
+  administrator rights, so no program folder is writable by other accounts.
+- **Every Python package is pinned to one file by checksum**, and so is the
+  speaker-splitting model. A download without a fixed checksum is run only
+  with a valid signature of its maker.
+- **Not verified:** an install with administrator rights (the per-user
+  engine there, the write access taken back on an update); two Windows
+  accounts on one PC; a program really trying to pose as the hub; the
+  window of an installed copy after an update from a version without the
+  key.
+
 ### Deferred to v3: training on the checked lines
 
 The owner's plan: listen to each line, choose whether Meet or Whisper was

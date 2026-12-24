@@ -145,8 +145,32 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - `docs/SECURITY-2026-12-24.md` is the audit of 24 December 2026: what was
   checked, what was fixed and what is open. Read its "Open" list before
   changing the installer's rights, the hub's guard or the engine's token.
-- nottee assumes one user per PC. Do not describe it as safe on a PC shared
-  by accounts that do not trust each other.
+- **The hub's key.** Every `/api/` route needs the key (`X-Nottee-Key` or the
+  cookie `nottee_key_<port>`), except the two an extension may call
+  (`extensionMay()`). The key is a file only the owner's account reads:
+  `%LOCALAPPDATA%\nottee\hub-<port>.key`, or `NOTTEE_KEY_FILE`, or
+  `hub.key` next to the settings file when `NOTTEE_CONFIG` is set (every
+  test). `app/Paths.cs` follows the same rule. A browser is let in only
+  through `/enter?code=`, an address the hub gives out and that works once;
+  never put the key itself into an address, a page, a log or an answer.
+  `GET /api/health?nonce=` returns the nonce signed with the key; the app
+  uses a hub only when that proof is right. Test helpers send the key
+  (`hub.key`); a new route needs no extra code to be protected.
+- An all-users install shares one meetings folder by design. Do not
+  describe it as keeping its users' meetings apart.
+- **No folder of the program is writable by other accounts.** An install made
+  with administrator rights leaves `engine\per-user`; the hub
+  (`engineState()` in `server/v2.js`), `engine\setup.cmd` and
+  `engine\preflight.cmd` then keep `.venv`, `.wheels`, `setup.unfinished`
+  and the pre-flight's output in `%LOCALAPPDATA%\<first line of that file>`.
+  Never give `users-modify` on a program folder again.
+- **Every Python package is pinned to one file** by
+  `--hash=sha256:` next to its version. After changing a version run
+  `engine\.venv\Scripts\python.exe engine\fetch_wheels.py --pin` on the
+  requirement files. pip always runs with `--require-hashes`.
+- What comes in through `PUT /api/ingest` is limited (new meetings per hour,
+  lines per meeting, size). Keep the limits above what the extension sends
+  after the hub was away (it holds 40 meetings).
 - A path or file name that comes from a file somebody else may have written
   (`backup.json`, a restored meeting record) is checked before it is joined
   to a folder: `dataPath()` in `server/backup.js`, `plainName()` in
@@ -269,15 +293,16 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   current user (the default, no administrator rights) or for all users (the
   owner asked for that choice on 24 December 2026; Windows then asks for
   administrator rights). The installer itself asks for those rights in no other case. In an
-  all-users install only `engine` in the program folder is writable by the
-  PC's users (the engine's setup runs without administrator rights), and the
+  install made with administrator rights nothing in the program folder is
+  writable by the PC's users; the engine's environment is per user (see
+  "Security audit"). The
   app itself is started as the ordinary user, never elevated. The installer
   never writes or deletes the owner's folder, refuses a
   program folder that holds `data`, `.git` or `nottee.config.json` or that is
   not empty and not an earlier nottee install (`ProgramFolderProblem`), uses
   `SuppressibleMsgBox` so a silent install never waits for a click, and
   refuses to run while the app runs (the `nottee-app-running` mutex in
-  `Program.cs`). Uninstalling removes the start-at-login entry only when it
+  `Program.cs`, also held as `Global\nottee-app-running` for other login sessions). Uninstalling removes the start-at-login entry only when it
   points into that install. Try changes with `app\build-installer.cmd test`
   and `/DIR=` and `/HOME=` on a temporary folder, never on the real install.
 - Package versions in `app/nottee.csproj` are pinned. Windows App SDK stays on

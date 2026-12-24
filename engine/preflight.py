@@ -61,8 +61,12 @@ def _home_dir() -> Path:
 # The same rule as models_dir() in nottee_engine/common.py: NOTTEE_MODELS_DIR
 # wins, otherwise data\models in the home folder.
 MODELS_DIR = Path(os.environ.get("NOTTEE_MODELS_DIR") or _home_dir() / "data" / "models")
-OUT_DIR = ENGINE_DIR / "preflight-out"
-REPORT_PATH = ENGINE_DIR / "preflight-report.md"
+# What the pre-flight writes goes next to the environment: this folder, or
+# the user's own profile when the program folder is not writable (setup.cmd
+# and preflight.cmd work that out and pass it on).
+STATE_DIR = Path(os.environ.get("NOTTEE_ENGINE_STATE") or ENGINE_DIR)
+OUT_DIR = STATE_DIR / "preflight-out"
+REPORT_PATH = STATE_DIR / "preflight-report.md"
 
 RECORD_SECONDS = 30
 
@@ -88,7 +92,10 @@ SEGMENTATION = {
     "member": "sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
     "path": MODELS_DIR / "speaker" / "pyannote-segmentation-3-0.onnx",
     "size": 6_958_444,
-    "sha256": None,  # GitHub publishes no checksum for this file
+    # GitHub publishes no checksum for this file. This one was computed on
+    # 25 December 2026 from a download whose model was the same, byte for
+    # byte, as the one this project had used since 20 December.
+    "sha256": "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
 }
 EMBEDDING = {
     "name": "Voice embedding (wespeaker_en_voxceleb_resnet34_LM)",

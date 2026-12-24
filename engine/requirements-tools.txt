@@ -3,5 +3,5 @@
 # osv.dev on 24 December 2026). The setup brings them to these versions
 # first. Checked on pypi.org on 24 December 2026; both need Python 3.10 or
 # later.
-pip==26.3.1
-setuptools==84.2.1
+pip==26.3.1 --hash=sha256:5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb
+setuptools==84.2.1 --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2

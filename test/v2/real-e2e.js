@@ -42,8 +42,9 @@ delete process.env.NOTTEE_ENGINE_STUB;
 const failures = [];
 const check = (ok, what) => { console.log(`  ${ok ? 'ok    ' : 'FAILED'} ${what}`); if (!ok) failures.push(what); };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let hubKey = '';   // the hub answers only to who holds its key (set once the hub is made)
 const call = async (method, pathname, body) => {
-  const res = await fetch(`${BASE}${pathname}`, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const res = await fetch(`${BASE}${pathname}`, { method, headers: { 'X-Nottee-Key': hubKey, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`${method} ${pathname}: ${res.status} ${data.error || ''}`);
   return data;
@@ -119,6 +120,7 @@ const mainGroup = (map) => [...map.entries()].sort((a, b) => b[1] - a[1])[0];
   const first = build();
   const { createHub } = require(path.join(ROOT, 'server', 'index.js'));
   const hub = createHub();
+  hubKey = hub.key;
   await new Promise((resolve) => hub.server.listen(PORT, '127.0.0.1', resolve));
   try {
     for (;;) {

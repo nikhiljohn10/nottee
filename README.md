@@ -202,7 +202,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.3.7.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.4.0.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -238,9 +238,10 @@ app\build-installer.cmd
   room. Recording later adds about 2.3 GB of Python packages to that folder.
 - **An install for all users** still has one meetings folder, shared by every
   Windows user who starts nottee, and "Start at login" stays a choice of
-  each user. The `engine` folder inside the program folder is writable by
-  the PC's users, because the recording setup runs without administrator
-  rights and builds its Python environment there.
+  each user. Nothing in the program folder is writable. The recording
+  setup, which runs without administrator rights, builds its Python
+  environment in each user's own profile
+  (`%LOCALAPPDATA%\nottee\engine`, about 3 GB per user).
 - **An update does not ask again.** It installs the way, and into the folder,
   of the copy it finds. For a silent install, `/CURRENTUSER` or `/ALLUSERS`
   chooses; without either it is for the current user.
@@ -478,12 +479,15 @@ marks each one as not recorded. `data\audio` holds your recordings and
 - **Tell people.** Recording or transcribing a conversation without the other
   participants knowing is illegal in some places and unwelcome in most. Say
   that you are taking a transcript.
-- **One user per PC.** nottee is built for your own PC. Other Windows
-  accounts on the same PC are not kept out: a program of another account
-  could call the hub. An install "for all users" also lets every account
-  change the recording engine's files. Use that only where the accounts
-  trust each other. `docs/SECURITY-2026-12-24.md` has the audit and what is
-  open.
+- **Only a page nottee opened sees your meetings.** The hub keeps a key in
+  your Windows profile and answers only to who holds it: the nottee window,
+  and a browser that nottee opened itself (`npm start` and
+  `start-nottee.cmd` do that with an address that works once; the browser
+  remembers it). A page opened any other way says "Open this page through
+  nottee". This keeps other Windows accounts and other programs on the PC
+  out of your meetings. An install "for all users" is different by design:
+  its users share one meetings folder. `docs/SECURITY-2026-12-24.md` has
+  the audit and what is open.
 - **Local only.** The hub listens on 127.0.0.1 and refuses requests from other
   websites. Transcripts and settings (including a Google refresh token, if you
   connect Drive) are plain files in this folder; `.gitignore` keeps them out of

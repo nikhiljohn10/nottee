@@ -1,6 +1,6 @@
 {
   "about": "Everything nottee downloads or expects on the PC, in one place: what it is for, the lowest version that works, the version nottee recommends, where it comes from and how the file is checked. The installer's page \"Programs nottee needs\" is generated from this file (scripts/make-installer-deps.js), the hub reads the package mirror from it, and test/hub.test.js checks that the engine's own copies of these values say the same. Nothing is downloaded without a tick or a yes from the person at the PC.",
-  "checkedOn": "2026-12-24",
+  "checkedOn": "2026-12-25",
   "howToUpdate": "Change a version here together with its address, size and checksum, taken from the maker's own site (the page named in \"checksums\"). Then run npm test and app\\build-installer.cmd.",
 
   "programs": [
@@ -69,7 +69,8 @@
       "maker": "Microsoft",
       "site": "https://developer.microsoft.com/microsoft-edge/webview2/",
       "checksums": "",
-      "checksumNote": "Microsoft's link always gives the newest small installer, so no checksum can be fixed here. It is downloaded over HTTPS from Microsoft.",
+      "checksumNote": "Microsoft's link always gives the newest small installer, so no checksum can be fixed here. It is downloaded over HTTPS, and the installer runs it only when Windows confirms a valid signature of the company named in \"signedBy\".",
+      "signedBy": "Microsoft Corporation",
       "installs": "Windows 11 has it. On Windows 10 it usually came with Windows Update.",
       "run": "<file> /silent /install",
       "needsAdministrator": false,
@@ -91,7 +92,8 @@
       "maker": "Microsoft",
       "site": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
       "checksums": "",
-      "checksumNote": "Microsoft's link always gives the newest version, so no checksum can be fixed here. It is downloaded over HTTPS from Microsoft.",
+      "checksumNote": "Microsoft's link always gives the newest version, so no checksum can be fixed here. It is downloaded over HTTPS, and the installer runs it only when Windows confirms a valid signature of the company named in \"signedBy\".",
+      "signedBy": "Microsoft Corporation",
       "installs": "For all users of the PC. Windows asks for administrator rights.",
       "run": "<file> /install /passive /norestart",
       "needsAdministrator": true,
@@ -161,8 +163,8 @@
       "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
       "revision": "",
       "bytes": 6958444,
-      "sha256": "",
-      "checksumNote": "GitHub publishes no checksum for this file; its size is checked."
+      "sha256": "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
+      "checksumNote": "GitHub publishes no checksum for this file. This one was computed on 25 December 2026 from a download whose model was the same, byte for byte, as the one nottee had used since 20 December."
     }
   ],
 

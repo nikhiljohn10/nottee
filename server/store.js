@@ -26,6 +26,10 @@ const webAddress = (value) => {
   try { return value && new URL(value).protocol === 'https:' ? value : undefined; } catch { return undefined; }
 };
 
+// The most caption lines one meeting keeps. Ten hours of talk without a
+// pause are about 20,000.
+const MAX_ENTRIES = 50000;
+
 class Store extends EventEmitter {
   constructor(dataDir, getConfig = () => ({})) {
     super();
@@ -186,6 +190,8 @@ class Store extends EventEmitter {
     for (const raw of Array.isArray(incoming.entries) ? incoming.entries : []) {
       const seq = Number(raw && raw.seq);
       if (!Number.isInteger(seq) || seq < 0) continue;
+      // A meeting does not grow without end, whoever pushes it.
+      if (!bySeq.has(seq) && bySeq.size >= MAX_ENTRIES) continue;
       if (!bySeq.has(seq)) added += 1;
       const entry = {
         seq,

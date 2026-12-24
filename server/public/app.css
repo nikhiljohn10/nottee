@@ -382,3 +382,15 @@ canvas.wave-over { display: block; width: 100%; height: 26px; background: var(--
 .check-warn strong { color: #a36100; }
 .check-block strong { color: var(--live); }
 @media (prefers-color-scheme: dark) { .check-ok strong { color: #6fd39c; } .check-warn strong { color: #f0b860; } }
+
+/* The page was not opened by nottee: nothing of the owner's is shown. */
+.locked-note {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  overflow: auto;
+  padding: 12vh max(1.5rem, calc(50vw - 20rem)) 2rem;
+  background: var(--paper);
+  color: var(--ink);
+}
+.locked-note p { max-width: 40rem; }

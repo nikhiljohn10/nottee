@@ -44,7 +44,7 @@ let fixture;
 async function call(method, pathname, body, headers = {}) {
   const res = await fetch(`${BASE}${pathname}`, {
     method,
-    headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
+    headers: { 'X-Nottee-Key': hub.key, ...(body === undefined ? headers : { 'Content-Type': 'application/json', ...headers }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const buffer = Buffer.from(await res.arrayBuffer());

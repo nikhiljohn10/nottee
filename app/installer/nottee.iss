@@ -56,7 +56,7 @@ UsePreviousPrivileges=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
-AppMutex=nottee-app-running
+AppMutex=nottee-app-running,Global\nottee-app-running
 CloseApplications=no
 SetupIconFile=..\nottee.ico
 UninstallDisplayIcon={app}\app\nottee.exe
@@ -74,14 +74,16 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Put a shortcut on the desktop"; Flags: unchecked
 
 [Dirs]
-; An install for all users lies in Program Files, where a program without
-; administrator rights cannot write. The engine's setup, which nottee starts
-; without those rights, builds the Python environment in engine\.venv, so
-; this one folder is opened to the PC's users. Everything else stays
-; read-only for them. The same holds for a per-user install that was run
-; with administrator rights into such a folder (IsAdmin covers both); an
-; ordinary per-user install needs no such step.
-Name: "{app}\engine"; Permissions: users-modify; Check: IsAdmin
+; An install made with administrator rights (for all users, or for one user
+; into a protected folder) lies where a program without those rights cannot
+; write, and nobody may: a folder every account can write to would let one
+; account plant code that runs as the next. The engine's setup, which nottee
+; starts without administrator rights, therefore builds the Python
+; environment in the user's own profile; the file "per-user" in this folder
+; (written in CurStepChanged) tells the hub and setup.cmd so. Versions up to
+; 1.3.7 opened this folder to all users instead; this line takes that back.
+; An ordinary per-user install keeps the environment in engine\.venv.
+Name: "{app}\engine"; Permissions: users-readexec; Check: IsAdmin
 
 [InstallDelete]
 ; Program files of an older version, so a file that no longer exists does not
@@ -94,6 +96,10 @@ Type: filesandordirs; Name: "{app}\engine\nottee_engine"
 ; Earlier versions brought a Node.js of their own. nottee now uses the one of
 ; the PC, so that copy goes.
 Type: filesandordirs; Name: "{app}\runtime"
+; What versions up to 1.3.7 built inside the shared folder (see [Dirs]).
+Type: filesandordirs; Name: "{app}\engine\.venv"; Check: IsAdmin
+Type: filesandordirs; Name: "{app}\engine\.wheels"; Check: IsAdmin
+Type: files; Name: "{app}\engine\setup.unfinished"; Check: IsAdmin
 
 [Files]
 Source: "..\dist\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -134,6 +140,10 @@ Type: files; Name: "{app}\nottee.home"
 Type: files; Name: "{app}\app\nottee.runname"
 #endif
 Type: filesandordirs; Name: "{app}\engine\.venv"
+Type: files; Name: "{app}\engine\per-user"
+; The environment of the user who removes nottee. Other users' own
+; environments stay in their profiles.
+Type: filesandordirs; Name: "{localappdata}\{#AppName}\engine"
 Type: files; Name: "{app}\engine\setup.unfinished"
 Type: filesandordirs; Name: "{app}\engine\.wheels"
 Type: filesandordirs; Name: "{app}\engine\__pycache__"
@@ -161,7 +171,7 @@ const
 
 type
   TDep = record
-    Id, Name, UsedFor, Minimum, Site, Installs, RunParams: String;
+    Id, Name, UsedFor, Minimum, Site, Installs, RunParams, Signer: String;
     Required, IsMsi, NeedsAdmin: Boolean;
     Found, Managed: Boolean;
     FoundVersion, FoundPath: String;
@@ -435,7 +445,7 @@ begin
     begin
       Result := Result + '  Download: ' + Offers[K].Url + ' (about ' + IntToStr(Offers[K].Megabytes) + ' MB)' + NL;
       if Offers[K].Sha256 <> '' then Result := Result + '  Checked against the SHA-256 its maker publishes: ' + Offers[K].Sha256 + NL
-      else Result := Result + '  No fixed checksum: this address always gives the newest version. It is fetched over HTTPS.' + NL;
+      else Result := Result + '  No fixed checksum: this address always gives the newest version. It is run only when it carries a valid signature of ' + Deps[I].Signer + '.' + NL;
       Result := Result + '  ' + Deps[I].Installs + NL;
     end;
   end
@@ -537,6 +547,20 @@ begin
   SaveStringsToFile(DepsDry, Lines, False);
 end;
 
+{ A download without a fixed checksum is run only when Windows confirms that
+  it carries a valid signature of the company the list names. }
+function SignedBy(const Path, Signer: String): Boolean;
+var
+  Command, Answer: String;
+begin
+  Command := '$s = Get-AuthenticodeSignature -LiteralPath ''' + Path + '''; ' +
+    'if ($s.Status -eq ''Valid'' -and $s.SignerCertificate.Subject -match ''(^|, )O=' + Signer + '(,|$)'') { ''SIGNED'' } else { ''NOT '' + $s.Status }';
+  Answer := FirstLineOf(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -Command "' + Command + '"');
+  Log('Signature of ' + ExtractFileName(Path) + ': ' + Answer);
+  Result := Answer = 'SIGNED';
+end;
+
 function RunOneDep(const I: Integer; var NeedsRestart: Boolean): Boolean;
 var
   K, Code: Integer;
@@ -550,6 +574,13 @@ begin
   begin
     StringChangeEx(Params, 'InstallAllUsers=0', 'InstallAllUsers=1', True);
     StringChangeEx(Params, 'InstallLauncherAllUsers=0', 'InstallLauncherAllUsers=1', True);
+  end;
+  if (Offers[K].Sha256 = '') and not SignedBy(Path, Deps[I].Signer) then
+  begin
+    DeleteFile(Path);
+    Deps[I].Outcome := 'the downloaded file carries no valid signature of ' + Deps[I].Signer + ' and was not run';
+    Result := False;
+    exit;
   end;
   if DepsDry <> '' then
   begin
@@ -959,6 +990,14 @@ begin
     if not SaveStringToFile(ExpandConstant('{app}\app\nottee.runname'), '{#AppName}', False) then
       SuppressibleMsgBox('Could not write nottee.runname. Do not tick "Start at login" in this test copy.', mbError, MB_OK, IDOK);
 #endif
+    { see [Dirs]: with administrator rights the engine's environment is per user }
+    if IsAdmin then
+    begin
+      if not SaveStringToFile(ExpandConstant('{app}\engine\per-user'), '{#AppName}\engine' + #13#10, False) then
+        SuppressibleMsgBox('Could not write engine\per-user. The recording engine could not be set up in this copy. Run the installer again.', mbError, MB_OK, IDOK);
+    end
+    else
+      DeleteFile(ExpandConstant('{app}\engine\per-user'));
     { an update keeps the folder the install already uses: leave the file alone }
     if ShouldSkipPage(HomePage.ID) then exit;
     ForceDirectories(TheHome());

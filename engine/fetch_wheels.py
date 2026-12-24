@@ -68,17 +68,47 @@ def say(text: str) -> None:
     print(text, flush=True)
 
 
-def pins(files: list[str]) -> list[tuple[str, str]]:
+PIN = re.compile(r"([A-Za-z0-9_.-]+)\s*==\s*([A-Za-z0-9_.!+-]+)(?:\s+--hash=sha256:([0-9a-f]{64}))?")
+
+
+def pins(files: list[str]) -> list[tuple[str, str, str]]:
+    """(name, version, SHA-256 of the one file that may be installed). The
+    checksum is written next to the version in the requirement files, so the
+    file is fixed by this project and not by what the package server says
+    on the day of the download."""
     found = []
     for name in files:
         for raw in Path(name).read_text(encoding="utf-8").splitlines():
             line = raw.split("#", 1)[0].strip()
-            match = re.fullmatch(r"([A-Za-z0-9_.-]+)\s*==\s*([A-Za-z0-9_.!+-]+)", line)
+            match = PIN.fullmatch(line)
             if match:
-                found.append((match.group(1), match.group(2)))
+                found.append((match.group(1), match.group(2), match.group(3) or ""))
             elif line:
                 raise SystemExit(f"fetch_wheels: cannot read this line of {name}: {raw!r}")
     return found
+
+
+def write_pins(files: list[str]) -> int:
+    """`fetch_wheels.py --pin <files>`: writes into each requirement file the
+    checksum of the wheel this Python would get. Run it with the engine's
+    Python 3.11 after changing a version, and look at the difference."""
+    for name in files:
+        path = Path(name)
+        text = path.read_bytes().decode("utf-8")
+        newline = "\r\n" if "\r\n" in text else "\n"
+        out = []
+        for raw in text.splitlines():
+            code, mark, comment = raw.partition("#")
+            match = PIN.fullmatch(code.strip())
+            if not match:
+                out.append(raw)
+                continue
+            item = best_wheel(match.group(1), match.group(2))
+            line = f"{match.group(1)}=={match.group(2)} --hash=sha256:{item['sha256']}"
+            out.append(line + (f"  {mark}{comment}" if mark else ""))
+            say(f"{match.group(1)}=={match.group(2)}  {item['name']}")
+        path.write_bytes((newline.join(out) + newline).encode("utf-8"))
+    return 0
 
 
 def installed(name: str, version: str) -> bool:
@@ -95,11 +125,17 @@ def open_url(url: str, first: int | None = None, last: int | None = None):
     return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30)
 
 
-def best_wheel(name: str, version: str) -> dict:
+def best_wheel(name: str, version: str, pinned: str = "") -> dict:
     """The wheel pip would choose for this Python: the first of its tags, in
-    its order of preference, that one of the published files carries."""
+    its order of preference, that one of the published files carries. With a
+    pinned checksum it is the file that has that checksum and no other."""
     with open_url(INDEX.format(name=canonicalize_name(name), version=version)) as answer:
         files = json.load(answer)["urls"]
+    if pinned:
+        for item in files:
+            if item.get("packagetype") == "bdist_wheel" and item["digests"]["sha256"] == pinned:
+                return checked({"name": item["filename"], "url": item["url"], "size": int(item["size"]), "sha256": pinned})
+        raise RuntimeError(f"pypi.org has no file of {name} {version} with the checksum this project pins")
     rank = {tag: place for place, tag in enumerate(sys_tags())}
     best = None
     for item in files:
@@ -144,7 +180,7 @@ def intact(item: dict, folder: Path) -> bool:
     return False
 
 
-def which_files(wanted: list[tuple[str, str]], folder: Path) -> list[dict]:
+def which_files(wanted: list[tuple[str, str, str]], folder: Path) -> list[dict]:
     """What pypi.org says about each package. The answers are kept in
     index.json, so continuing a download does not ask again."""
     cache_file = folder / "index.json"
@@ -152,11 +188,14 @@ def which_files(wanted: list[tuple[str, str]], folder: Path) -> list[dict]:
         cache = json.loads(cache_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         cache = {}
-    missing = [(name, version) for name, version in wanted if f"{name}=={version}" not in cache]
+    # An answer kept from before counts only when it names the pinned file.
+    missing = [pin for pin in wanted
+               if not isinstance(cache.get(f"{pin[0]}=={pin[1]}"), dict)
+               or (pin[2] and cache[f"{pin[0]}=={pin[1]}"].get("sha256") != pin[2])]
     if missing:
         say(f"      Asking pypi.org which files are needed ({len(missing)} package(s)) ...")
 
-        def ask(pin: tuple[str, str]) -> dict:
+        def ask(pin: tuple[str, str, str]) -> dict:
             problem: Exception | None = None
             for attempt in range(1, 5):
                 try:
@@ -170,7 +209,7 @@ def which_files(wanted: list[tuple[str, str]], folder: Path) -> list[dict]:
             for pin, item in zip(missing, pool.map(ask, missing)):
                 cache[f"{pin[0]}=={pin[1]}"] = item
         cache_file.write_text(json.dumps(cache, indent=1), encoding="utf-8")
-    return [cache[f"{name}=={version}"] for name, version in wanted]
+    return [checked(cache[f"{name}=={version}"]) for name, version, _ in wanted]
 
 
 class Meter:
@@ -257,12 +296,14 @@ def join(item: dict, folder: Path) -> None:
 
 
 def main() -> int:
+    if len(sys.argv) >= 3 and sys.argv[1] == "--pin":
+        return write_pins(sys.argv[2:])
     if len(sys.argv) < 3:
         say(__doc__)
         return 2
     folder = Path(sys.argv[1])
     folder.mkdir(parents=True, exist_ok=True)
-    wanted = [(name, version) for name, version in pins(sys.argv[2:]) if not installed(name, version)]
+    wanted = [pin for pin in pins(sys.argv[2:]) if not installed(pin[0], pin[1])]
     if not wanted:
         say("      Every package is already installed.")
         return 0

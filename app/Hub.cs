@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -268,9 +269,19 @@ public sealed class Hub
     {
         try
         {
-            using var health = JsonDocument.Parse(await _http.GetStringAsync("/api/health", _stop.Token));
+            // The hub answers only to who holds its key, and with the key it
+            // can be told from another program that took the port: only the
+            // real one can sign a number made up for this question.
+            var key = _paths.ReadKey();
+            _http.DefaultRequestHeaders.Remove("X-Nottee-Key");
+            if (key != "") _http.DefaultRequestHeaders.Add("X-Nottee-Key", key);
+            var nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+            using var health = JsonDocument.Parse(await _http.GetStringAsync("/api/health?nonce=" + nonce, _stop.Token));
             if (Text(health.RootElement, "name") != "nottee")
                 return new HubStatus(HubKind.Down, "nottee is not running", $"Another program answers on port {_paths.Port}.", false, "", true);
+            var proof = key == "" ? "" : Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(nonce))).ToLowerInvariant();
+            if (proof == "" || Text(health.RootElement, "proof") != proof)
+                return new HubStatus(HubKind.Down, "nottee is not running", $"A program answers on port {_paths.Port} that is not this user's nottee (it does not hold nottee's key).", false, "", true);
             using var v2 = JsonDocument.Parse(await _http.GetStringAsync("/api/v2/status", _stop.Token));
             return Describe(v2.RootElement);
         }
@@ -333,6 +344,22 @@ public sealed class Hub
     private static string OneLine(string text) => text.Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ').Trim();
 
     private static string Short(string text) => text.Length > 40 ? text[..39] + "…" : text;
+
+    // An address that lets the default browser in, once ("" when the hub
+    // does not give one).
+    public async Task<string> EnterUrlAsync()
+    {
+        try
+        {
+            using var content = new StringContent("{}", Encoding.UTF8, "application/json");
+            using var res = await _http.PostAsync("/api/enter-code", content);
+            if (!res.IsSuccessStatusCode) return "";
+            using var answer = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
+            var url = Text(answer.RootElement, "url");
+            return url.StartsWith(_paths.BaseUrl + "/enter?code=", StringComparison.Ordinal) ? url : "";
+        }
+        catch { return ""; }
+    }
 
     public async Task<string> StopRecordingAsync()
     {

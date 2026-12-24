@@ -8,6 +8,6 @@
 # a GTX 1080 Ti. Do not move to the "-cu13" packages either: CUDA 13 dropped
 # the same GPUs.
 
-nvidia-cublas-cu12==12.9.2.10      # newest CUDA 12 cuBLAS with a Windows wheel
-nvidia-cudnn-cu12==9.10.2.21
-nvidia-cuda-nvrtc-cu12==12.9.86    # required by nvidia-cublas-cu12
+nvidia-cublas-cu12==12.9.2.10 --hash=sha256:623f43027d40d44ceadf0043f002bd25cf353e8f13ce90b9a87057019f560661  # newest CUDA 12 cuBLAS with a Windows wheel
+nvidia-cudnn-cu12==9.10.2.21 --hash=sha256:c6288de7d63e6cf62988f0923f96dc339cea362decb1bf5b3141883392a7d65e
+nvidia-cuda-nvrtc-cu12==12.9.86 --hash=sha256:72972ebdcf504d69462d3bcd67e7b81edd25d0fb85a2c46d3ea3517666636349  # required by nvidia-cublas-cu12

@@ -24,7 +24,7 @@ function listen(server, port) {
 async function call(method, pathname, body, headers = {}) {
   const res = await fetch(`${BASE}${pathname}`, {
     method,
-    headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
+    headers: { 'X-Nottee-Key': hub.key, ...(body === undefined ? headers : { 'Content-Type': 'application/json', ...headers }) },
     body: body === undefined ? undefined : JSON.stringify(body),
     redirect: 'manual',
   });
@@ -616,6 +616,71 @@ test('a backup.json that was tampered with cannot make a restore or a backup tou
   assert.equal(fs.readFileSync(path.join(tmp, 'keep.md'), 'utf8'), 'keep');
 });
 
+test('the hub answers only to who holds its key: a program of another user of the PC gets nothing', async () => {
+  const bare = (method, pathname, headers = {}, body) => fetch(`${BASE}${pathname}`, { method, headers: body ? { 'Content-Type': 'application/json', ...headers } : headers, body: body ? JSON.stringify(body) : undefined, redirect: 'manual' });
+  assert.match(hub.key, /^[0-9a-f]{64}$/);
+  assert.equal(fs.readFileSync(hub.keyFile, 'utf8').trim(), hub.key, 'the key is a file only the owner can read');
+  assert.equal(path.dirname(hub.keyFile), tmp, 'a test keeps it next to its own settings, never in the real profile');
+
+  // Without the key: nothing of the owner's.
+  for (const [method, pathname, body] of [['GET', '/api/meetings'], ['GET', '/api/settings'], ['GET', '/api/events'], ['GET', '/api/backup'], ['GET', '/api/v2/status'],
+    ['PUT', '/api/settings', { backupDir: 'C:\\Users\\Public\\x' }], ['POST', '/api/backup/run', { action: 'backup', confirmed: true }], ['POST', '/api/enter-code', {}], ['DELETE', '/api/meetings/backup000001']]) {
+    const res = await bare(method, pathname, {}, body);
+    assert.equal(res.status, 401, `${method} ${pathname}`);
+    assert.equal((await res.json()).locked, true);
+  }
+  assert.equal((await bare('GET', '/api/meetings', { 'X-Nottee-Key': 'f'.repeat(64) })).status, 401, 'a wrong key');
+  assert.equal((await bare('GET', '/api/meetings', { Cookie: `nottee_key_${PORT}=${'0'.repeat(64)}` })).status, 401, 'a wrong cookie');
+  // That the hub is there, and nothing more.
+  const health = await (await bare('GET', '/api/health')).json();
+  assert.equal(health.name, 'nottee');
+  assert.equal(health.transcriptsDir, undefined);
+  // What an extension may do stays open: it has no way to read the key.
+  assert.equal((await bare('PUT', '/api/ingest/nokey0000001', { Origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' }, meetingBody({ code: 'nok-ey00-001', status: 'ended' }))).status, 200);
+
+  // With the key the hub also proves that it holds it.
+  const nonce = 'a1b2c3d4e5f60718';
+  const proven = await (await bare('GET', `/api/health?nonce=${nonce}`, { 'X-Nottee-Key': hub.key })).json();
+  assert.equal(proven.proof, require('node:crypto').createHmac('sha256', hub.key).update(nonce).digest('hex'));
+  assert.ok(proven.transcriptsDir);
+
+  // A browser: let in once through an address with a code, then by cookie.
+  const way = hub.enterUrl();
+  const first = await bare('GET', way.replace(BASE, ''));
+  assert.equal(first.status, 302);
+  const cookie = String(first.headers.get('set-cookie') || '');
+  assert.match(cookie, new RegExp(`^nottee_key_${PORT}=[0-9a-f]{64}; Path=/; HttpOnly; SameSite=Strict`));
+  assert.equal((await bare('GET', '/api/meetings', { Cookie: cookie.split(';')[0] })).status, 200);
+  const again = await bare('GET', way.replace(BASE, ''));
+  assert.equal(again.headers.get('set-cookie'), null, 'the address works once');
+  assert.equal((await bare('GET', '/enter?code=' + '0'.repeat(48))).headers.get('set-cookie'), null, 'a guessed code gives nothing');
+  await call('DELETE', '/api/meetings/nokey0000001');
+});
+
+test('what comes in through the route that is open to extensions is limited', async () => {
+  // New meetings: not more than a number per hour (80; 3 for this test).
+  const before = { ...hub.ingestLimit, times: [...hub.ingestLimit.times] };
+  hub.ingestLimit.max = 3;
+  hub.ingestLimit.times = [];
+  try {
+    for (let i = 0; i < 3; i += 1) assert.equal((await call('PUT', `/api/ingest/flood000000${i}`, meetingBody({ code: `flo-od00-00${i}`, status: 'ended' }))).status, 200);
+    const refused = await call('PUT', '/api/ingest/flood0000009', meetingBody({ code: 'flo-od00-009', status: 'ended' }));
+    assert.equal(refused.status, 429);
+    assert.equal((await call('GET', '/api/meetings/flood0000009')).status, 404, 'nothing was stored');
+    // A meeting that exists is still updated: a running call is never cut off.
+    assert.equal((await call('PUT', '/api/ingest/flood0000000', meetingBody({ code: 'flo-od00-000', title: 'Still updated', status: 'ended' }))).status, 200);
+  } finally {
+    hub.ingestLimit.max = before.max;
+    hub.ingestLimit.times = before.times;
+  }
+  // Lines per meeting: 50,000 at most.
+  const many = Array.from({ length: 50010 }, (_, seq) => ({ seq, speaker: 'A', text: 'x', at: new Date().toISOString() }));
+  const big = await call('PUT', '/api/ingest/flood0000001', { ...meetingBody({ code: 'flo-od00-001', status: 'ended' }), entries: many });
+  assert.equal(big.status, 200);
+  assert.equal(big.json.entryCount, 50000);
+  for (const id of ['flood0000000', 'flood0000001', 'flood0000002']) await call('DELETE', `/api/meetings/${id}`);
+});
+
 test('dependencies.json, the public list of what nottee downloads, says what the code says', () => {
   const root = path.join(__dirname, '..');
   const list = JSON.parse(fs.readFileSync(path.join(root, 'dependencies.json'), 'utf8'));
@@ -628,7 +693,7 @@ test('dependencies.json, the public list of what nottee downloads, says what the
     for (const offer of program.offers) {
       assert.match(offer.url, /^https:\/\//, `${program.id}: ${offer.url}`);
       if (offer.sha256) assert.match(offer.sha256, /^[0-9a-f]{64}$/, program.id);
-      else assert.ok(program.checksumNote, `${program.id}: no checksum and no reason`);
+      else assert.ok(program.checksumNote && program.signedBy, `${program.id}: no checksum, so it needs a reason and the signer to check`);
     }
     if (program.offers.length) assert.equal(program.offers.filter((o) => o.default).length, 1, `${program.id}: one default offer`);
   }

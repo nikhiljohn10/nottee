@@ -22,6 +22,7 @@ programs.forEach((program, index) => {
     if (!/^https:\/\//.test(offer.url || '')) fail(`${program.id}: a download address must start with https://`);
     if (offer.sha256 && !/^[0-9a-f]{64}$/.test(offer.sha256)) fail(`${program.id}: a checksum must be 64 hexadecimal characters`);
     if (!offer.sha256 && !program.checksumNote) fail(`${program.id}: an offer without a checksum needs a checksumNote that says why`);
+    if (!offer.sha256 && !program.signedBy) fail(`${program.id}: an offer without a checksum needs "signedBy", the company whose signature the file must carry`);
     offers.push({ ...offer, dep: index });
   }
   if ((program.offers || []).length && !(program.offers || []).some((o) => o.default)) fail(`${program.id}: one offer must be the default`);
@@ -40,6 +41,7 @@ programs.forEach((program, index) => {
     `  Deps[${index}].RunParams := ${text(run.replace(/^msiexec \/i <file>\s*/, '').replace(/^<file>\s*/, ''))};`,
     `  Deps[${index}].IsMsi := ${/^msiexec /.test(run) ? 'True' : 'False'};`,
     `  Deps[${index}].NeedsAdmin := ${program.needsAdministrator ? 'True' : 'False'};`,
+    `  Deps[${index}].Signer := ${text(/^[A-Za-z0-9 .,&-]*$/.test(program.signedBy || '') ? program.signedBy : '')};`,
   );
 });
 lines.push(`  SetArrayLength(Offers, ${offers.length});`);

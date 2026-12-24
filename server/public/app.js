@@ -44,6 +44,20 @@ function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
+// The hub answers only to a page that nottee opened (the app's window, or a
+// browser it started): see "the hub's key" in server/index.js.
+let locked = false;
+function showLocked() {
+  if (locked) return;
+  locked = true;
+  // Over the whole page: whatever the page was about to draw stays below.
+  document.body.append(h('div', { class: 'locked-note', role: 'alert' },
+    h('h1', { class: 'title', text: 'Open this page through nottee' }),
+    h('p', { text: 'nottee shows your meetings only to a page it opened itself, so that another program or another user of this computer cannot read them.' }),
+    h('p', { text: 'Open nottee from its icon next to the clock, or from the Start menu. If you use nottee in this browser (started with "npm start" or start-nottee.cmd), start it again: it opens this browser with a one-time address and remembers it from then on.' }),
+  ));
+}
+
 async function api(path, options = {}) {
   const init = { ...options, headers: { ...(options.headers || {}) } };
   if (options.body !== undefined) {
@@ -52,6 +66,7 @@ async function api(path, options = {}) {
   }
   const res = await fetch(path, init);
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.locked) showLocked();
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
@@ -626,7 +641,7 @@ function backupBody() {
     }
     panel.append(h('div', { class: 'formrow' },
       h('button', { class: 'btn primary', type: 'button', disabled: !check.ok, text: action === 'backup' ? 'Back up now' : 'Restore now', onclick: async () => {
-        if (action === 'restore' && !window.confirm(`Restore from the backup of ${new Date(s.backupFrom).toLocaleString()}?\n\nThe settings of this computer are replaced by the backup's. ${s.replaced ? `${plural(s.replaced, 'file')} that differ are replaced by the backup's copy. ` : ''}What is replaced is moved to the trash folder inside the data folder, not erased.`)) return;
+        if (action === 'restore' && !window.confirm(`Restore from the backup of ${new Date(s.backupFrom).toLocaleString()}?\n\nThe settings of this computer are replaced by the backup's, including a connection to Google Drive: restore only a backup you made yourself. ${s.replaced ? `${plural(s.replaced, 'file')} that differ are replaced by the backup's copy. ` : ''}What is replaced is moved to the trash folder inside the data folder, not erased.`)) return;
         try {
           await api('/api/backup/run', { method: 'POST', body: { action, confirmed: true } });
           backupUi.check = null;

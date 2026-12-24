@@ -17,6 +17,32 @@ public sealed class Paths
     public string Problem = "";
 
     public string BaseUrl => $"http://127.0.0.1:{Port}";
+
+    // The hub answers only to who holds its key: a file it keeps where only
+    // this Windows user can read it. The same rule as in server\index.js
+    // ("the hub's key"): NOTTEE_KEY_FILE, or next to the settings file of a
+    // test (NOTTEE_CONFIG), or %LOCALAPPDATA%\nottee\hub-<port>.key.
+    public string KeyFile
+    {
+        get
+        {
+            if (Environment.GetEnvironmentVariable("NOTTEE_KEY_FILE") is { Length: > 0 } named) return named;
+            if (Environment.GetEnvironmentVariable("NOTTEE_CONFIG") is { Length: > 0 } config)
+                return Path.Combine(Path.GetDirectoryName(Path.GetFullPath(config)) ?? "", "hub.key");
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "nottee", $"hub-{Port}.key");
+        }
+    }
+
+    // "" while the hub has not written it yet.
+    public string ReadKey()
+    {
+        try
+        {
+            var key = File.ReadAllText(KeyFile).Trim();
+            return Regex.IsMatch(key, "^[0-9a-f]{64}$") ? key : "";
+        }
+        catch { return ""; }
+    }
     public string LogDir => Path.Combine(StateDir, "logs");
 
     public static Paths Find()

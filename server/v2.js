@@ -28,7 +28,21 @@ const RECOVER_MS = Number(process.env.NOTTEE_V2_RECOVER_MS || 15000);
 
 function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onTranscribed = () => {} }) {
   const root = configFile.ROOT;
-  const python = process.env.NOTTEE_ENGINE_PYTHON || path.join(root, 'engine', '.venv', 'Scripts', 'python.exe');
+  // The engine's source is in <nottee>\engine. Its Python environment, the
+  // downloads and the setup's mark are there too, unless the file "per-user"
+  // lies in that folder: an install made with administrator rights puts it
+  // there, and they then live in the user's own profile, in the folder its
+  // first line names below %LOCALAPPDATA%. The program folder then needs no
+  // write access for anybody, and each Windows user has their own engine.
+  // engine\setup.cmd reads the same file the same way.
+  const engineState = (engineDir) => {
+    try {
+      const rel = fs.readFileSync(path.join(engineDir, 'per-user'), 'utf8').split(/\r?\n/)[0].trim();
+      const base = process.env.LOCALAPPDATA || '';
+      if (base && rel && !rel.includes('..') && !rel.includes(':') && !/^[\\/]/.test(rel)) return path.join(base, rel);
+    } catch { /* no such file: everything is in the engine folder */ }
+    return engineDir;
+  };
   // A new one for every start of the engine (startEngine): a token that
   // another program on this PC may have seen is worth nothing afterwards.
   let token = crypto.randomBytes(24).toString('hex');
@@ -47,7 +61,9 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   // packages are installed and load. While it is there the engine counts as
   // not installed: a setup that was paused, stopped or cut off has left an
   // environment that may hold only half of its packages.
-  const setupMarker = path.join(path.dirname(setupScript), 'setup.unfinished');
+  const stateDir = engineState(path.dirname(setupScript));
+  const python = process.env.NOTTEE_ENGINE_PYTHON || path.join(stateDir, '.venv', 'Scripts', 'python.exe');
+  const setupMarker = path.join(stateDir, 'setup.unfinished');
   const unfinished = () => fs.existsSync(setupMarker);
   const UNFINISHED = 'The setup of the recording engine is not finished. Continue it on the Setup page.';
 

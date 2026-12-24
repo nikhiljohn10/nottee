@@ -38,8 +38,13 @@ async function until(label, check, timeout = 20000) {
   throw new Error(`Timed out waiting for: ${label} (last: ${last instanceof Error ? last.message : JSON.stringify(last)})`);
 }
 
+// The hub answers only to who holds its key. A test hub keeps the key next
+// to its settings file.
+let keyFile = '';
+const hubKey = () => { try { return fs.readFileSync(keyFile, 'utf8').trim(); } catch { return ''; } };
+
 async function hubJson(pathname) {
-  const res = await fetch(`${HUB}${pathname}`);
+  const res = await fetch(`${HUB}${pathname}`, { headers: { 'X-Nottee-Key': hubKey() } });
   if (!res.ok) throw new Error(`hub ${res.status}`);
   return res.json();
 }
@@ -54,6 +59,7 @@ function startHub(tmp) {
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nottee-e2e-'));
+  keyFile = path.join(tmp, 'hub.key');
   let hub = startHub(tmp);
   let context;
   const step = (text) => console.log(`  ok  ${text}`);
@@ -155,7 +161,14 @@ function startHub(tmp) {
     /* --- 5. web GUI and popup --- */
     const gui = await context.newPage();
     await gui.setViewportSize({ width: 1280, height: 900 });
+    // A browser is let in through an address that works once, as nottee
+    // itself opens it. Without that the page says so and shows nothing.
     await gui.goto(`${HUB}/#/m/${ended.id}`);
+    await gui.waitForSelector('text=Open this page through nottee');
+    const way = await (await fetch(`${HUB}/api/enter-code`, { method: 'POST', headers: { 'X-Nottee-Key': hubKey(), 'Content-Type': 'application/json' }, body: '{}' })).json();
+    await gui.goto(way.url);
+    await gui.goto(`${HUB}/#/m/${ended.id}`);
+    await gui.reload();
     await gui.waitForSelector('.script .line');
     assert.equal(await gui.locator('.script .line').count(), 8);
     assert.equal(await gui.locator('h1.title').textContent(), 'Weekly product sync');

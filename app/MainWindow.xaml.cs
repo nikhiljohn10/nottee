@@ -101,9 +101,10 @@ public sealed partial class MainWindow : Window
                     _app.Log.Write("window: page loaded, success=" + e.IsSuccess);
                     if (e.IsSuccess || !_app.Hub.Status.Up) return;
                     await Task.Delay(2000);
-                    if (_app.Hub.Status.Up) core.Navigate(_paths.BaseUrl + "/");
+                    if (_app.Hub.Status.Up) { GiveKey(core); core.Navigate(_paths.BaseUrl + "/"); }
                 };
                 _loaded = true;
+                GiveKey(core);
                 core.Navigate(_paths.BaseUrl + "/");
             }
         }
@@ -111,10 +112,30 @@ public sealed partial class MainWindow : Window
         {
             _app.Log.Write("window: the web view could not be started: " + ex.Message);
             NoticeTitle.Text = "The window could not show nottee";
-            NoticeText.Text = "The Microsoft Edge WebView2 runtime is needed. nottee itself keeps running; its page is at " + _paths.BaseUrl + " in any browser. " + ex.Message;
+            NoticeText.Text = "The Microsoft Edge WebView2 runtime is needed. nottee itself keeps running, and its page was opened in your browser instead. " + ex.Message;
             Notice.Visibility = Visibility.Visible;
+            // The hub lets a browser in only through an address it gave out.
+            var way = await _app.Hub.EnterUrlAsync();
+            if (way != "") OpenOutside(way);
         }
         finally { _loading = false; }
+    }
+
+    // The hub shows the owner's meetings only to a page that holds its key.
+    // This window gets it as a cookie that scripts cannot read.
+    private void GiveKey(CoreWebView2 core)
+    {
+        var key = _paths.ReadKey();
+        if (key == "") return;
+        try
+        {
+            var cookie = core.CookieManager.CreateCookie("nottee_key_" + _paths.Port, key, "127.0.0.1", "/");
+            cookie.IsHttpOnly = true;
+            cookie.SameSite = CoreWebView2CookieSameSiteKind.Strict;
+            cookie.Expires = DateTimeOffset.UtcNow.AddYears(1).ToUnixTimeSeconds();   // seconds since 1970
+            core.CookieManager.AddOrUpdateCookie(cookie);
+        }
+        catch (Exception ex) { _app.Log.Write("window: the key could not be given to the page: " + ex.Message); }
     }
 
     private bool IsHub(string uri) =>
