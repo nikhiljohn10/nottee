@@ -8,6 +8,13 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.5.2 - 2026-12-25
+
+### Fixed
+- The engine setup said "Setup finished" when a model download had failed.
+  It now stops with a message that says the models are missing; the
+  packages stay installed and the setup can be continued.
+
 ## 1.5.1 - 2026-12-25
 
 ### Fixed

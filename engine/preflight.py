@@ -1930,15 +1930,22 @@ def main_preflight(args: argparse.Namespace) -> int:
 
 def download_models(assume_yes: bool) -> int:
     """Used by setup.cmd: show what is missing and how big it is, ask, and
-    download into data\\models. Declining is not an error."""
+    download into data\\models. Declining is not an error. A download that
+    was wanted and did not arrive is one: the setup must not say "finished"
+    then (exit code 1)."""
     setup_console()
     models = stage_models(Report(REPORT_PATH), assume_yes, True, True)
     if models["whisper"] and models["speakers"]:
         say("      All models are in data\\models.")
-    else:
-        say("      Some models are missing. Recording still works; transcription and speaker")
-        say("      recognition start working once they are downloaded (run this file again).")
-    return 0
+        return 0
+    failed = [name for name, status in models["status"].items() if status.startswith("DOWNLOAD FAILED")]
+    say("      Some models are missing. Recording still works; transcription and speaker")
+    say("      recognition start working once they are downloaded (run this file again).")
+    if failed:
+        say("      Not downloaded: " + ", ".join(failed) + ".")
+    # With --yes the download was agreed to beforehand, so anything still
+    # missing (a failed download, too little disk space) is a failure.
+    return 1 if failed or assume_yes else 0
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:

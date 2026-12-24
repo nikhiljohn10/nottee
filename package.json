@@ -1,6 +1,6 @@
 {
   "name": "nottee",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "Automatic Google Meet transcripts, kept on your own machine. Browser extension + local hub with a web GUI, optional Google Drive upload and Claude access.",
   "private": true,
   "license": "MIT",

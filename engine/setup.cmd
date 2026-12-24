@@ -190,6 +190,7 @@ echo [6/6] Models (Whisper medium and the speaker models) ...
 if "%MODELS%"=="no" goto models_skipped
 if "%MODELS%"=="yes" goto models_agreed
 "%STATE%.venv\Scripts\python.exe" preflight.py --download-models
+if errorlevel 1 goto models_failed
 goto models_done
 :models_agreed
 "%STATE%.venv\Scripts\python.exe" preflight.py --download-models --yes
@@ -210,8 +211,9 @@ exit /b 0
 :models_failed
 echo.
 echo STOPPED: the models could not be downloaded. The message above says why.
-echo Check the internet connection and the free disk space, then start the
-echo setup again. It continues where it stopped.
+echo The packages are installed, so nottee can record; transcription needs the
+echo models. Check the internet connection and the free disk space, then start
+echo the setup again. It continues where it stopped.
 goto fail
 
 :pip_failed

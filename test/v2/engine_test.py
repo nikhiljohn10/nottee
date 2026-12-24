@@ -16,6 +16,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import soundfile as sf
@@ -24,6 +25,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "engine"))
 os.environ["NOTTEE_ENGINE_STUB"] = "1"
 os.environ["NOTTEE_FAKE_SPEED"] = "20"
+
+import preflight  # noqa: E402
 
 from nottee_engine import api, echo, pipeline  # noqa: E402
 from nottee_engine import recorder as recorder_module  # noqa: E402
@@ -1037,6 +1040,59 @@ class PipelineTests(unittest.TestCase):
             self.assertIsNone(pipeline.load_cluster(folder, 0)[0])
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+class SetupModelsTests(unittest.TestCase):
+    """The model step of engine\\setup.cmd (preflight.py --download-models):
+    its exit code decides whether the setup says "finished"."""
+
+    def run_step(self, assume_yes: bool, present: bool, answer: str = "yes", fails: bool = True) -> tuple[int, str]:
+        said: list[str] = []
+        folder = Path(tempfile.mkdtemp(prefix="nottee-models-"))
+
+        def fetch(*_args, **_kwargs):
+            if fails:
+                raise OSError("no connection")
+
+        patches = {
+            "MODELS_DIR": folder,
+            "REPORT_PATH": folder / "report.md",
+            "setup_console": lambda: None,
+            "say": lambda text="": said.append(str(text)),
+            "whisper_present": lambda: present,
+            "file_present": lambda spec: present,
+            "download_whisper": fetch,
+            "download_segmentation": fetch,
+            "download_file": fetch,
+            "ask_yes_no": lambda *_args, **_kwargs: answer,
+        }
+        try:
+            with mock.patch.multiple(preflight, **patches):
+                return preflight.download_models(assume_yes), "\n".join(said)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def test_models_that_are_there_end_well(self):
+        code, said = self.run_step(assume_yes=True, present=True)
+        self.assertEqual(code, 0)
+        self.assertIn("All models are in", said)
+
+    def test_a_failed_download_is_an_error(self):
+        for assume_yes in (True, False):
+            code, said = self.run_step(assume_yes=assume_yes, present=False)
+            self.assertEqual(code, 1, f"assume_yes={assume_yes}")
+            self.assertIn("DOWNLOAD FAILED", said)
+            self.assertIn("Not downloaded:", said)
+
+    def test_saying_no_is_not_an_error(self):
+        code, said = self.run_step(assume_yes=False, present=False, answer="no")
+        self.assertEqual(code, 0)
+        self.assertNotIn("DOWNLOAD FAILED", said)
+
+    def test_agreed_beforehand_and_still_missing_is_an_error(self):
+        # The download "worked" but the files are not there (or the disk is full).
+        code, _ = self.run_step(assume_yes=True, present=False, fails=False)
+        self.assertEqual(code, 1)
 
 
 if __name__ == "__main__":

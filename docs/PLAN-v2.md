@@ -954,9 +954,9 @@ No change in what nottee does, apart from one fix in the installer.
 - **Left as it is, on purpose:** result fields the engine writes that
   nothing reads (kept as diagnostics); parameters with a default no caller
   changes; the pre-flight's own copies of a few engine helpers (it must run
-  before the engine's packages are checked). Found and not changed: a
-  model download that fails during `setup.cmd auto models` still ends with
-  "Setup finished"; the Setup page then shows the model as missing.
+  before the engine's packages are checked). Found then, fixed in 1.5.2: a
+  model download that failed during the setup still ended with "Setup
+  finished".
 - **Checked:** `npm test` 58 of 58, and 29 of 58 with 29 skipped in a fresh
   copy of the tracked files without the engine's environment (what the CI
   will see); the 51 engine unit tests; the pre-flight's self-test; the
@@ -965,6 +965,22 @@ No change in what nottee does, apart from one fix in the installer.
   silently in a temporary folder. **Not checked:** the CI workflow on
   GitHub, the app's self-test after the two small C# changes, an install
   through the installer's pages.
+
+### Added on 25 December 2026: a failed model download stops the setup (version 1.5.2)
+
+`preflight.py --download-models` always ended with exit code 0, so
+`engine\setup.cmd` said "Setup finished" when a model had not arrived. It now
+ends with 1 when a download was tried and failed, and, when the download was
+agreed to beforehand (`--yes`, the setup the window starts), also when a
+model is still missing for another reason such as too little disk space.
+Answering "no" to the question is still not an error. `setup.cmd` then stops
+with "the models could not be downloaded"; the packages stay installed, so
+the engine starts and records, and "Continue" on the Setup page tries the
+models again.
+
+Checked: four unit tests that put failing and working stand-ins in place of
+the downloads (no real download), `npm test`. Not checked: a real download
+that fails in the middle, and the message on the Setup page after it.
 
 ### Deferred to v3: training on the checked lines
 
