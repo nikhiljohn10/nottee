@@ -80,6 +80,26 @@ function startHub(tmp) {
     await worker.evaluate((hubUrl) => chrome.storage.local.set({ settings: { hubUrl, capture: true, autoCaptions: true } }), HUB);
     step(`extension loaded (${extensionId})`);
 
+    /* --- 0. pairing: through the popup, as the owner does it --- */
+    const pairing = await context.newPage();
+    await pairing.setViewportSize({ width: 372, height: 560 });
+    await pairing.goto(`chrome-extension://${extensionId}/popup.html`);
+    await until('popup says that this browser is not paired', async () => /not paired with it yet/.test(await pairing.locator('#hub').textContent()));
+    assert.equal(await pairing.locator('#pairing').isVisible(), true);
+    if (SHOTS) await pairing.screenshot({ path: path.join(SHOTS, 'popup-not-paired.png') });
+    await pairing.fill('#pair-code', '0'.repeat(32));
+    await pairing.click('#pair');
+    await until('a wrong code is refused', async () => /did not accept that code/.test(await pairing.locator('#pair-result').textContent()));
+    const { code } = await (await fetch(`${HUB}/api/pair/code`, { method: 'POST', headers: { 'X-Nottee-Key': hubKey(), 'Content-Type': 'application/json' }, body: '{}' })).json();
+    await pairing.fill('#pair-code', code);
+    await pairing.click('#pair');
+    await until('popup says that it is paired', async () => /paired with it\./.test(await pairing.locator('#hub').textContent()));
+    assert.equal(await pairing.locator('#pairing').isVisible(), false);
+    assert.equal((await hubJson('/api/health')).pairedExtensions, 1);
+    if (SHOTS) await pairing.screenshot({ path: path.join(SHOTS, 'popup-paired.png') });
+    await pairing.close();
+    step('the browser was paired with the hub by pasting the code into the popup');
+
     /* --- 1. lobby: nothing is captured before you are in the call --- */
     const page = await context.newPage();
     await page.goto('https://meet.google.com/abc-defg-hij');
@@ -177,6 +197,16 @@ function startHub(tmp) {
     await gui.waitForSelector('.item-hit mark');
     if (SHOTS) await gui.screenshot({ path: path.join(SHOTS, 'gui-search.png') });
     step('web GUI shows the transcript and finds "budget"');
+
+    // The Setup page lists the paired browser and gives out a code for another.
+    await gui.goto(`${HUB}/#/setup`);
+    await gui.waitForSelector('text=Pair the browser with nottee');
+    await gui.waitForSelector('text=Remove this pairing');
+    await gui.click('text=Pair another browser');
+    await gui.waitForSelector('#pair-code');
+    assert.match(await gui.locator('#pair-code').textContent(), /^[0-9a-f]{32}$/);
+    if (SHOTS) { await gui.locator('#pair-code').scrollIntoViewIfNeeded(); await gui.screenshot({ path: path.join(SHOTS, 'gui-setup-pairing.png') }); }
+    step('the Setup page lists the paired browser and shows a code for another');
 
     const popup = await context.newPage();
     await popup.setViewportSize({ width: 372, height: 560 });

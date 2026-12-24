@@ -272,6 +272,9 @@
     });
     state.starting = false;
     if (reply && reply.settings) state.settings = { ...state.settings, ...reply.settings };
+    if (reply && reply.notPaired) {
+      notice('nottee keeps this meeting\u2019s captions in the browser, but it is NOT recorded: this extension is not paired with nottee. Click the nottee button in the toolbar.', { sticky: true, warn: true });
+    }
     if (!reply || !reply.id) {
       // Capture is switched off, or the background script is busy: ask again later.
       state.retryAt = Date.now() + 10000;

@@ -894,6 +894,24 @@ version 1.4.0". In short:
   window of an installed copy after an update from a version without the
   key.
 
+### Added on 25 December 2026: the extension is paired with the hub (version 1.5.0, extension 1.3.0)
+
+The last open point of the audit that code could close. The Setup page gives
+out a pairing code, the owner pastes it into the extension's popup, and from
+then on the hub takes meetings only from that extension and the extension
+hands meetings only to that hub. The design and what was checked are in
+`docs/SECURITY-2026-12-24.md` under "Fixed in version 1.5.0".
+
+- **What the owner has to do once per browser:** load the extension, press
+  "Pair a browser" on the Setup page, paste the code into the popup.
+- **Until then nothing from that browser is recorded,** and every place that
+  can say so does: the window's side bar, the tray icon, the popup, the
+  toolbar badge and a note in the Meet tab. The captions stay in the browser
+  and arrive after the pairing.
+- **Not verified:** Firefox; the tray icon's text read by a person; a
+  browser that was paired and then had its extension removed and loaded
+  again (it gets a new name and has to be paired again).
+
 ### Deferred to v3: training on the checked lines
 
 The owner's plan: listen to each line, choose whether Meet or Whisper was

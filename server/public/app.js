@@ -167,8 +167,12 @@ function renderHubLine() {
   const s = state.status;
   if (!s) return;
   const seen = Object.entries(s.extensions || {});
-  hubLine.classList.toggle('warn', Boolean(s.mirrorError));
+  hubLine.classList.toggle('warn', Boolean(s.mirrorError || s.unpairedPush || !s.pairedExtensions));
   if (s.mirrorError) hubLine.textContent = s.mirrorError;
+  // Never silently: a meeting that an unpaired extension tried to hand over
+  // is not being recorded.
+  else if (s.unpairedPush) hubLine.textContent = 'A browser extension that is not paired tried to hand over a meeting. That meeting is NOT recorded. Pair the browser on the Setup page.';
+  else if (!s.pairedExtensions) hubLine.textContent = 'No browser is paired with nottee yet, so no meeting is recorded. Pair one on the Setup page.';
   else if (s.live) hubLine.textContent = `Capturing ${plural(s.live, 'meeting')} right now.`;
   else if (seen.length) hubLine.textContent = `Extension connected (${seen.map(([name]) => name).join(', ')}). Waiting for your next meeting.`;
   else hubLine.textContent = 'No browser extension has checked in yet.';
@@ -398,12 +402,38 @@ function renderSetup() {
     found.length ? h('ul', { class: 'browsers' }, found.map(browserItem)) : h('p', { class: 'seen', text: 'No browser was found in the usual places. The steps below work in any of them.' }),
     h('p', { class: 'facts', text: 'nottee cannot add its extension to a browser by itself. Chrome, Edge and Firefox allow that only for extensions from their own stores, and nottee is not in them. The buttons open the right page; the last clicks are yours.' }),
   ];
+  // Pairing: nottee takes meetings only from an extension it was paired
+  // with (see "paired extensions" in server/index.js).
+  const pairedList = state.paired || [];
+  const pairBlock = [
+    h('h2', { text: 'Pair the browser with nottee' }),
+    h('p', { text: 'nottee takes meetings only from a browser extension it was paired with, and the extension hands meetings only to this nottee. Pair each browser once, after loading the extension.' }),
+    pairedList.length
+      ? h('ul', { class: 'browsers' }, pairedList.map((item) => h('li', { class: 'browser' },
+        h('p', {}, h('strong', { text: item.name }), ': ', h('span', { class: 'seen ok', text: `paired on ${new Date(item.pairedAt).toLocaleDateString()}${item.lastSeen ? `, last meeting handed over on ${new Date(item.lastSeen).toLocaleDateString()}` : ''}` })),
+        h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'button', text: 'Remove this pairing', onclick: async () => {
+          if (!window.confirm(`Remove the pairing with ${item.name}? Meetings from that browser are no longer recorded until it is paired again.`)) return;
+          try { await api(`/api/pair/${item.id}`, { method: 'DELETE' }); await loadSettings(); renderSetup(); } catch (err) { toast(err.message); }
+        } })))))
+      : h('p', { class: 'banner warn', text: 'No browser is paired yet. Until one is, meetings are not recorded.' }),
+    h('div', { class: 'formrow' }, h('button', { class: pairedList.length ? 'btn' : 'btn primary', type: 'button', text: pairedList.length ? 'Pair another browser' : 'Pair a browser', onclick: async () => {
+      try { state.pairCode = await api('/api/pair/code', { method: 'POST', body: {} }); renderSetup(); } catch (err) { toast(err.message); }
+    } })),
+    // (spread: the page builder takes lists one level deep)
+    ...(state.pairCode && new Date(state.pairCode.expiresAt) > new Date() ? [
+      h('p', { text: 'Copy this code. In the browser, click the nottee button in the toolbar and paste it under "Pairing code". It works once, for ten minutes.' }),
+      h('div', { class: 'formrow' },
+        h('span', { class: 'path', id: 'pair-code', text: state.pairCode.code }),
+        h('button', { class: 'btn', type: 'button', text: 'Copy the code', onclick: () => copy(state.pairCode.code, 'pairing code') })),
+    ] : []),
+  ];
   main.replaceChildren(h('div', { class: 'page doc', 'data-page': 'setup' },
     h('a', { class: 'back', href: '#/', text: 'All meetings' }),
     h('h1', { text: 'Setup' }),
     h('p', { class: 'lede', text: 'nottee has three parts. This hub keeps your transcripts. A small browser extension tells it when a Google Meet starts and ends and hands over the live captions. The recording engine records the meeting and writes the transcript on this computer. Nothing leaves your computer unless you connect Google Drive.' }),
 
     browsersBlock,
+    pairBlock,
 
     h('h2', { text: 'By hand: Chrome, Edge and Brave' }),
     h('ol', {},
@@ -696,6 +726,7 @@ async function loadSettings() {
   state.status = data.status;
   state.paths = data.paths;
   state.browsers = data.browsers || [];
+  state.paired = data.paired || [];
   renderHubLine();
   await v2.refresh(); // v2 hook: the recording bar
 }
@@ -776,6 +807,15 @@ function listen() {
       // not reload the lists.
       if (typeof event.type === 'string' && event.type.startsWith('v2:')) v2.onEvent(event);
       else if (typeof event.type === 'string' && event.type.startsWith('backup:')) onBackupEvent(event);
+      else if (event.type === 'paired') {
+        // A browser was paired, a pairing was removed, or an unpaired one tried.
+        const before = (state.paired || []).length;
+        loadSettings().then(() => {
+          // The code was used: it is worth nothing any more.
+          if ((state.paired || []).length > before) state.pairCode = null;
+          if (showing('setup')) renderSetup();
+        }).catch(() => {});
+      }
       else scheduleRefresh(event);
     } catch { /* ignore malformed frame */ }
   };

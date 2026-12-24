@@ -92,27 +92,106 @@ async function tabExists(tabId) {
   }
 }
 
+/* ---------- pairing ----------
+   The hub takes meetings only from an extension it was paired with, and this
+   extension hands meetings only to the hub it was paired with. Pairing is
+   done once: nottee's Setup page shows a code, the owner pastes it into the
+   popup. The code is never sent. Both sides derive this extension's key
+   from it, and each proves to the other that it has the key. After that
+   every push is signed with the key, and the hub must sign a number made up
+   for each check: a program that only took the hub's address cannot. */
+
+const hex = (buffer) => [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const randomHex = (bytes) => hex(crypto.getRandomValues(new Uint8Array(bytes)));
+
+async function hmac(secret, text) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(text)));
+}
+
+async function sha256(text) {
+  return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+}
+
+// A name the hub knows this extension by. It is no secret.
+async function extensionId() {
+  let { extId } = await chrome.storage.local.get('extId');
+  if (!/^[0-9a-f]{16}$/.test(extId || '')) {
+    extId = randomHex(8);
+    await chrome.storage.local.set({ extId });
+  }
+  return extId;
+}
+
+async function getPair() {
+  const { pair } = await chrome.storage.local.get('pair');
+  return pair && /^[0-9a-f]{64}$/.test(pair.key || '') ? pair : null;
+}
+
+async function pairWithHub(code) {
+  const wanted = String(code || '').trim().toLowerCase();
+  if (!/^[0-9a-f]{32}$/.test(wanted)) return { error: 'That is not a pairing code. Copy it from the Setup page of nottee.' };
+  const id = await extensionId();
+  const nonce = randomHex(16);
+  // The name nottee lists this browser under. Before the first meeting the
+  // Meet tab has not said which browser this is, so it is read off here.
+  const agent = navigator.userAgent;
+  const guess = /Firefox\//.test(agent) ? 'firefox' : /Edg\//.test(agent) ? 'edge' : /OPR\//.test(agent) ? 'opera' : /Vivaldi/.test(agent) ? 'vivaldi' : 'chrome';
+  const browser = (await chrome.storage.local.get('browser')).browser || guess;
+  let answer;
+  try {
+    answer = await hubFetch('/api/pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, nonce, name: browser, mac: await hmac(wanted, `pair|${id}|${nonce}`) }),
+    });
+  } catch (err) {
+    return { error: err.status === 403 ? 'nottee did not accept that code. Codes work once and for ten minutes: get a new one on its Setup page.' : `nottee could not be reached: ${err.message}` };
+  }
+  const key = await hmac(wanted, `key|${id}`);
+  // Only the hub that gave out the code can answer this.
+  if (!answer || answer.proof !== await hmac(key, nonce)) return { error: 'The program that answered is not the nottee that gave out this code. Nothing was paired.' };
+  await chrome.storage.local.set({ pair: { key, pairedAt: Date.now() } });
+  const hub = await checkHub();
+  pushDirty({ force: true });
+  return { ok: true, hub };
+}
+
 /* ---------- hub ---------- */
 
 async function hubFetch(path, options = {}) {
+  const { signed, ...init } = options;
   const { hubUrl } = await getSettings();
   const browser = (await chrome.storage.local.get('browser')).browser || 'chrome';
-  const res = await fetch(`${hubUrl.replace(/\/+$/, '')}${path}`, {
-    ...options,
-    headers: { 'X-Nottee-Client': `${browser}/${VERSION}`, ...(options.headers || {}) },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) throw new Error(`Hub answered ${res.status}`);
+  const headers = { 'X-Nottee-Client': `${browser}/${VERSION}`, ...(init.headers || {}) };
+  if (signed) {
+    const pair = await getPair();
+    if (!pair) throw Object.assign(new Error('Not paired with nottee'), { status: 401 });
+    const time = String(Date.now());
+    headers['X-Nottee-Ext'] = await extensionId();
+    headers['X-Nottee-Time'] = time;
+    headers['X-Nottee-Sign'] = await hmac(pair.key, `${init.method || 'GET'}|${path.split('?')[0]}|${time}|${await sha256(init.body || '')}`);
+  }
+  const res = await fetch(`${hubUrl.replace(/\/+$/, '')}${path}`, { ...init, headers, signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw Object.assign(new Error(`Hub answered ${res.status}`), { status: res.status });
   return res.json();
 }
 
+// Is the hub there, is this extension paired with it, and is it the real one?
+// `paired` is true only when the hub proved it holds this extension's key.
 async function checkHub() {
   let hub;
   try {
-    const info = await hubFetch('/api/health');
-    hub = info && info.name === 'nottee'
-      ? { ok: true, version: info.version, checkedAt: Date.now() }
-      : { ok: false, error: 'Something else is answering on that address.', checkedAt: Date.now() };
+    const id = await extensionId();
+    const pair = await getPair();
+    const nonce = randomHex(16);
+    const info = await hubFetch(`/api/health?ext=${id}&nonce=${nonce}`);
+    const now = Date.now();
+    if (!info || info.name !== 'nottee') hub = { ok: false, error: 'Something else is answering on that address.', checkedAt: now };
+    else if (!pair) hub = { ok: true, paired: false, version: info.version, checkedAt: now };
+    else if (info.extProof === await hmac(pair.key, nonce)) hub = { ok: true, paired: true, provenAt: now, version: info.version, checkedAt: now };
+    else if (info.paired === false) hub = { ok: true, paired: false, forgotten: true, version: info.version, checkedAt: now };
+    else hub = { ok: false, error: 'A program that is not your nottee answers on the hub\'s address. Nothing is handed to it.', checkedAt: now };
   } catch (err) {
     hub = { ok: false, error: String(err && err.message || err), checkedAt: Date.now() };
   }
@@ -126,14 +205,23 @@ async function pushMeeting(id) {
   const meeting = await getMeeting(id);
   if (!meeting) return false;
   const rev = meeting.rev || 0;
+  // Nothing leaves the browser before the hub proved, within the last
+  // minute, that it is the one this extension is paired with.
+  let { hub } = await chrome.storage.local.get('hub');
+  if (!hub || !hub.ok || !hub.paired || Date.now() - (hub.provenAt || 0) > 60000) hub = await checkHub();
+  if (!hub.ok || !hub.paired) return false;
   try {
     await hubFetch(`/api/ingest/${encodeURIComponent(id)}`, {
       method: 'PUT',
+      signed: true,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(meeting),
     });
   } catch (err) {
-    await chrome.storage.local.set({ hub: { ok: false, error: String(err && err.message || err), checkedAt: Date.now() } });
+    // 401: the hub no longer knows this pairing.
+    await chrome.storage.local.set({ hub: err.status === 401
+      ? { ok: true, paired: false, forgotten: true, checkedAt: Date.now() }
+      : { ok: false, error: String(err && err.message || err), checkedAt: Date.now() } });
     return false;
   }
   await serial(async () => {
@@ -146,7 +234,7 @@ async function pushMeeting(id) {
       item.dirty = false;
       item.syncedAt = Date.now();
     }
-    await chrome.storage.local.set({ index, hub: { ok: true, checkedAt: Date.now() } });
+    await chrome.storage.local.set({ index, hub: { ...hub, ok: true, paired: true, checkedAt: Date.now() } });
   });
   return true;
 }
@@ -156,7 +244,7 @@ async function pushDirty({ force = false } = {}) {
   if (!force) {
     // The hub was unreachable a moment ago: do not hammer it on every caption.
     const { hub } = await chrome.storage.local.get('hub');
-    if (hub && !hub.ok && Date.now() - (hub.checkedAt || 0) < 30000) return;
+    if (hub && (!hub.ok || !hub.paired) && Date.now() - (hub.checkedAt || 0) < 30000) return;
   }
   for (const item of index) {
     if (!item.dirty) continue;
@@ -212,6 +300,8 @@ async function startMeeting(message, tabId) {
     return { id: meeting.id, nextSeq, settings };
   });
   pushDirty({ force: true });
+  // The Meet tab says so when nothing can be recorded for want of a pairing.
+  if (reply && reply.id && !(await getPair())) reply.notPaired = true;
   return reply;
 }
 
@@ -291,7 +381,9 @@ async function refreshBadge() {
   const waiting = index.some((item) => item.dirty && item.status === 'ended');
   let text = '';
   let color = '#1b2233';
-  if (live) { text = 'REC'; color = '#d13b3b'; }
+  // "REC" only when the meeting really reaches nottee.
+  if (live && hub && hub.ok && hub.paired === false) { text = '!'; color = '#b7791f'; }
+  else if (live) { text = 'REC'; color = '#d13b3b'; }
   else if (waiting && hub && !hub.ok) { text = '!'; color = '#b7791f'; }
   await chrome.action.setBadgeText({ text });
   await chrome.action.setBadgeBackgroundColor({ color });
@@ -317,7 +409,7 @@ async function handle(message, sender) {
   // page, were it taken over, may not read stored transcripts or change the
   // settings: a content script's messages carry the address of its page.
   const ownPage = String(sender.url || '').startsWith(chrome.runtime.getURL(''));
-  if (!ownPage && ['nottee:status', 'nottee:set-settings', 'nottee:get-meeting'].includes(message && message.type)) {
+  if (!ownPage && ['nottee:status', 'nottee:set-settings', 'nottee:get-meeting', 'nottee:pair', 'nottee:open-hub'].includes(message && message.type)) {
     return { error: 'Not available to a page' };
   }
   switch (message && message.type) {
@@ -344,6 +436,21 @@ async function handle(message, sender) {
     }
     case 'nottee:get-meeting':
       return { meeting: await getMeeting(message.id) };
+    case 'nottee:pair':
+      return pairWithHub(message.code);
+    case 'nottee:open-hub': {
+      // nottee shows its pages only to a browser it let in: ask it for an
+      // address that works once.
+      const { hubUrl } = await getSettings();
+      const base = hubUrl.replace(/\/+$/, '');
+      let url = base;
+      try {
+        const answer = await hubFetch('/api/enter-code', { method: 'POST', signed: true, headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        if (typeof answer.url === 'string' && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/enter\?code=[0-9a-f]+$/.test(answer.url)) url = answer.url;
+      } catch { /* not paired, or the hub is away: its plain address */ }
+      await chrome.tabs.create({ url });
+      return { ok: true };
+    }
     default:
       return { error: 'Unknown message' };
   }

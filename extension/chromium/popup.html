@@ -14,6 +14,17 @@
   <p id="hub" class="status" role="status">Checking the hub…</p>
   <button id="grant" class="btn" type="button" hidden>Allow nottee to read Meet captions</button>
 
+  <section id="pairing" aria-labelledby="pair-h" hidden>
+    <h2 id="pair-h">Pair with nottee</h2>
+    <p id="pair-why">Until this browser is paired, meetings stay here and nothing is recorded. In nottee, open Setup, press "Pair a browser" and copy the code.</p>
+    <label class="field" for="pair-code">Pairing code</label>
+    <div class="row">
+      <input id="pair-code" type="text" spellcheck="false" autocomplete="off">
+      <button id="pair" class="btn" type="button">Pair</button>
+    </div>
+    <p id="pair-result" class="status" role="status"></p>
+  </section>
+
   <section aria-labelledby="now-h">
     <h2 id="now-h">Right now</h2>
     <p id="now">Not in a meeting.</p>

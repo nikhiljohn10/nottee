@@ -204,6 +204,9 @@ function createHub() {
   // under /api/v2 are closed to all of them.
   function extensionMay(method, pathname) {
     if (method === 'GET' && pathname === '/api/health') return true;
+    // Pairing, and a way into the window for a paired extension: both check
+    // for themselves who is asking (see "paired extensions").
+    if (method === 'POST' && (pathname === '/api/pair' || pathname === '/api/enter-code')) return true;
     return method === 'PUT' && /^\/api\/ingest\/[^/]+$/.test(pathname);
   }
 
@@ -232,7 +235,7 @@ function createHub() {
     res.end(payload);
   }
 
-  function readJson(req, limit = MAX_BODY) {
+  function readJson(req, limit = MAX_BODY, wantRaw = false) {
     return new Promise((resolve, reject) => {
       if (!/^application\/json/i.test(req.headers['content-type'] || '')) {
         reject(Object.assign(new Error('Send JSON (Content-Type: application/json)'), { status: 415 }));
@@ -250,8 +253,10 @@ function createHub() {
         chunks.push(chunk);
       });
       req.on('end', () => {
+        const raw = Buffer.concat(chunks);
         try {
-          resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {});
+          const value = raw.length ? JSON.parse(raw.toString('utf8')) : {};
+          resolve(wantRaw ? { value, raw } : value);
         } catch {
           reject(Object.assign(new Error('Body is not valid JSON'), { status: 400 }));
         }
@@ -301,6 +306,81 @@ function createHub() {
     }
     return false;
   }
+  /* ----- paired extensions -----
+     A browser extension cannot read the key file, so it gets a secret of its
+     own, once: the Setup page shows a pairing code, the owner pastes it into
+     the extension's popup. The code itself never travels: both sides derive
+     the extension's key from it, and each proves to the other that it has
+     it. From then on
+       - the hub takes meetings only from a paired extension: every push is
+         signed with the extension's key (X-Nottee-Ext, -Time, -Sign);
+       - the extension hands meetings only to a hub that proves it holds the
+         same key (extProof in /api/health), so a program that took the
+         hub's port gets nothing.
+     The list lies next to the key file, where only the owner's account
+     reads it. */
+  const pairFile = keyFile.replace(/\.key$/, '') + '.paired.json';
+  const sign = (secret, text) => crypto.createHmac('sha256', secret).update(text).digest('hex');
+  let paired = (() => {
+    try {
+      const list = JSON.parse(fs.readFileSync(pairFile, 'utf8'));
+      return Array.isArray(list) ? list.filter((p) => p && /^[0-9a-f]{16}$/.test(p.id) && /^[0-9a-f]{64}$/.test(p.key)) : [];
+    } catch { return []; }
+  })();
+  const savePaired = () => {
+    try {
+      fs.mkdirSync(path.dirname(pairFile), { recursive: true });
+      fs.writeFileSync(`${pairFile}.tmp`, JSON.stringify(paired, null, 1));
+      fs.renameSync(`${pairFile}.tmp`, pairFile);
+    } catch (err) { console.error(`[nottee] The list of paired extensions could not be saved: ${err.message}`); }
+  };
+  const pairCodes = new Map();   // code -> good until
+  const pairing = { failures: [], refusedAt: 0, refusedClient: '' };
+  function pairCode() {
+    const now = Date.now();
+    for (const [code, until] of pairCodes) if (until < now) pairCodes.delete(code);
+    const code = crypto.randomBytes(16).toString('hex');
+    pairCodes.set(code, now + 600000);
+    return { code, expiresAt: new Date(now + 600000).toISOString() };
+  }
+  // The extension's side of a pairing: { id, nonce, mac, name }.
+  function pairWith(body) {
+    const now = Date.now();
+    const id = String(body.id || '');
+    const nonce = String(body.nonce || '');
+    const failed = () => {
+      pairing.failures = pairing.failures.filter((t) => t > now - 600000);
+      pairing.failures.push(now);
+      // Somebody is guessing: the codes that are out are worth nothing now.
+      if (pairing.failures.length >= 10) pairCodes.clear();
+      return null;
+    };
+    if (!/^[0-9a-f]{16}$/.test(id) || !/^[0-9a-f]{32}$/.test(nonce) || typeof body.mac !== 'string') return failed();
+    for (const [code, until] of pairCodes) {
+      if (until < now || !sameText(body.mac, sign(code, `pair|${id}|${nonce}`))) continue;
+      pairCodes.delete(code);
+      const key = sign(code, `key|${id}`);
+      const name = typeof body.name === 'string' ? format.wellFormed(body.name.slice(0, 40)).replace(/[^A-Za-z0-9 ._-]/g, '') : '';
+      paired = paired.filter((p) => p.id !== id).concat({ id, key, name: name || 'browser', pairedAt: new Date().toISOString(), lastSeen: '' });
+      savePaired();
+      pairing.refusedAt = 0;
+      broadcast({ type: 'paired' });
+      return { id, proof: sign(key, nonce) };
+    }
+    return failed();
+  }
+  // Which paired extension signed this request (null: none did).
+  function signedBy(req, pathname, raw) {
+    const entry = paired.find((p) => p.id === req.headers['x-nottee-ext']);
+    const time = String(req.headers['x-nottee-time'] || '');
+    if (!entry || !/^\d{13}$/.test(time) || Math.abs(Date.now() - Number(time)) > 300000) return null;
+    const body = crypto.createHash('sha256').update(raw || Buffer.alloc(0)).digest('hex');
+    if (!sameText(req.headers['x-nottee-sign'], sign(entry.key, `${req.method}|${pathname}|${time}|${body}`))) return null;
+    const today = new Date().toISOString().slice(0, 13);
+    if (!entry.lastSeen.startsWith(today)) { entry.lastSeen = new Date().toISOString(); savePaired(); }
+    return entry;
+  }
+
   // An address that lets one browser in, once, within two minutes.
   const enterCodes = new Map();
   function enterUrl() {
@@ -339,6 +419,11 @@ function createHub() {
       extensions: Object.fromEntries(clients),
       mirrorError: store.lastMirrorError || store.lastMarkdownError || '',
       transcriptsDir: store.transcriptsDir,
+      // For the window and the tray icon: how many extensions are paired,
+      // and whether one that is not tried to hand over a meeting in the
+      // last ten minutes (that meeting is not being recorded).
+      pairedExtensions: paired.length,
+      unpairedPush: Date.now() - pairing.refusedAt < 600000 ? new Date(pairing.refusedAt).toISOString() : '',
     };
   }
 
@@ -431,15 +516,44 @@ function createHub() {
 
     if (parts[0] === 'health' && method === 'GET') {
       // Without the key: that the hub is there, not where its folders are.
-      const { transcriptsDir, mirrorError, ...open } = status();
+      const { transcriptsDir, mirrorError, pairedExtensions, unpairedPush, ...open } = status();
       // Whoever holds the key can check that this is the hub that holds it
       // too, and not another program that took the port.
       const nonce = url.searchParams.get('nonce') || '';
       if (/^[0-9a-f]{16,64}$/.test(nonce)) open.proof = crypto.createHmac('sha256', key).update(nonce).digest('hex');
-      return send(res, 200, hasKey(req) ? { ...open, transcriptsDir, mirrorError } : open);
+      // The same towards a paired extension, with that extension's key.
+      const ext = url.searchParams.get('ext') || '';
+      if (/^[0-9a-f]{16}$/.test(ext)) {
+        const entry = paired.find((p) => p.id === ext);
+        open.paired = Boolean(entry);
+        if (entry && /^[0-9a-f]{16,64}$/.test(nonce)) open.extProof = sign(entry.key, nonce);
+      }
+      return send(res, 200, hasKey(req) ? { ...open, transcriptsDir, mirrorError, pairedExtensions, unpairedPush } : open);
     }
-    // The app asks for this to open nottee in the default browser.
-    if (parts[0] === 'enter-code' && method === 'POST') return send(res, 200, { url: enterUrl() });
+    // The app asks for this to open nottee in the default browser, and a
+    // paired extension for its "Open transcripts" button.
+    if (parts[0] === 'enter-code' && method === 'POST') {
+      const { raw } = await readJson(req, 4096, true);
+      if (!hasKey(req) && !signedBy(req, url.pathname, raw)) return send(res, 401, { locked: true, error: 'Not paired with nottee.' });
+      return send(res, 200, { url: enterUrl() });
+    }
+    // Pairing. The extension's request is checked against the codes that are
+    // out; everything else here is the window's and needs the key.
+    if (parts[0] === 'pair' && parts.length === 1 && method === 'POST') {
+      const answer = pairWith(await readJson(req, 4096));
+      return answer ? send(res, 200, answer) : send(res, 403, { error: 'That pairing code is not valid any more. Get a new one on the Setup page of nottee.' });
+    }
+    if (parts[0] === 'pair' && !hasKey(req)) return send(res, 401, { locked: true, error: 'This page was not opened by nottee.' });
+    if (parts[0] === 'pair' && parts[1] === 'code' && method === 'POST') return send(res, 200, pairCode());
+    if (parts[0] === 'pair' && parts.length === 1 && method === 'GET') {
+      return send(res, 200, { paired: paired.map(({ id, name, pairedAt, lastSeen }) => ({ id, name, pairedAt, lastSeen })) });
+    }
+    if (parts[0] === 'pair' && parts.length === 2 && method === 'DELETE') {
+      const before = paired.length;
+      paired = paired.filter((p) => p.id !== parts[1]);
+      if (paired.length !== before) { savePaired(); broadcast({ type: 'paired' }); }
+      return send(res, 200, { ok: true, removed: before - paired.length });
+    }
 
     // Everything v2 (recording, Whisper, speakers) lives behind /api/v2.
     if (parts[0] === 'v2') return v2.api(req, res, url, parts.slice(1));
@@ -463,8 +577,19 @@ function createHub() {
 
     // The extension pushes full snapshots here; pushing twice is harmless.
     if (parts[0] === 'ingest' && parts.length === 2 && method === 'PUT') {
-      // Anything that can reach this route can make new meetings; not
-      // without end.
+      const { value: body, raw } = await readJson(req, MAX_INGEST_BODY, true);
+      // Only the window (the key) or a paired extension (its signature) may
+      // hand over a meeting. A push from anything else is refused, and said:
+      // a meeting that is not recorded must never go unnoticed.
+      if (!hasKey(req) && !signedBy(req, url.pathname, raw)) {
+        // An extension pushes every few seconds: the window is told once a minute.
+        const tell = Date.now() - pairing.refusedAt > 60000;
+        pairing.refusedAt = Date.now();
+        pairing.refusedClient = String(req.headers['x-nottee-client'] || '').replace(/[^A-Za-z0-9./ -]/g, '').slice(0, 40);
+        if (tell) broadcast({ type: 'paired' });
+        return send(res, 401, { pair: true, error: 'This browser extension is not paired with nottee. Open nottee, Setup, and pair it.' });
+      }
+      // New meetings: not without end, also from a paired extension.
       if (Store.validId(parts[1]) && !store.index.has(parts[1])) {
         const hourAgo = Date.now() - 3600000;
         ingestLimit.times = ingestLimit.times.filter((t) => t > hourAgo);
@@ -473,7 +598,6 @@ function createHub() {
         }
         ingestLimit.times.push(Date.now());
       }
-      const body = await readJson(req, MAX_INGEST_BODY);
       const meeting = store.ingest({ ...body, id: parts[1] });
       return send(res, 200, { ok: true, id: meeting.id, entryCount: meeting.entries.length, status: meeting.status });
     }
@@ -545,6 +669,8 @@ function createHub() {
         settings: configFile.publicView(config),
         status: status(),
         browsers: browsers.publicList(Object.fromEntries(clients)),
+        // Never the keys: who is paired, and since when.
+        paired: paired.map(({ id, name, pairedAt, lastSeen }) => ({ id, name, pairedAt, lastSeen })),
         paths: {
           chromium: path.join(root, 'extension', 'chromium'),
           firefoxManifest: path.join(root, 'extension', 'firefox', 'manifest.json'),
@@ -626,8 +752,8 @@ function createHub() {
       if (req.method === 'OPTIONS') {
         if (!fromExtension) return send(res, 403, { error: 'Cross-site requests are not allowed' });
         return send(res, 204, '', {
-          'Access-Control-Allow-Methods': 'GET, PUT',
-          'Access-Control-Allow-Headers': 'Content-Type, X-Nottee-Client',
+          'Access-Control-Allow-Methods': 'GET, PUT, POST',
+          'Access-Control-Allow-Headers': 'Content-Type, X-Nottee-Client, X-Nottee-Ext, X-Nottee-Time, X-Nottee-Sign',
           'Access-Control-Max-Age': '600',
         });
       }
@@ -658,7 +784,7 @@ function createHub() {
     server.close();
     return v2.close();
   };
-  return { server, store, drive, v2, getConfig, close, ingestLimit, key, keyFile, enterUrl };
+  return { server, store, drive, v2, getConfig, close, ingestLimit, key, keyFile, enterUrl, pairCode };
 }
 
 function escapeHtml(s) {

@@ -128,9 +128,20 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   Origin and Sec-Fetch-Site so other websites cannot reach the API. Do not
   add permissive CORS headers. Request bodies must be `application/json`.
 - A browser extension (an `Origin` of `chrome-extension://` or
-  `moz-extension://`) may only call `GET /api/health` and
-  `PUT /api/ingest/:id` (`extensionMay()` in `server/index.js`). An unpacked
-  extension has no fixed id to check, so nothing else is open to any of them.
+  `moz-extension://`) may only call `GET /api/health`, `POST /api/pair`,
+  `POST /api/enter-code` and `PUT /api/ingest/:id` (`extensionMay()` in
+  `server/index.js`). An unpacked extension has no fixed id to check, so
+  nothing else is open to any of them, and the last two need a pairing.
+- **Pairing.** The hub takes a meeting only from the window (the hub's key)
+  or from a paired extension (`signedBy()`: the headers `X-Nottee-Ext`,
+  `-Time`, `-Sign`, a signature over method, address, time and body). The
+  pairing code from the Setup page is never sent; both sides derive the
+  extension's key from it (`pairWith()` in `server/index.js`,
+  `pairWithHub()` in `extension/src/background.js`). The extension pushes
+  only after the hub signed a number it made up (`checkHub()`). The keys of
+  paired extensions lie next to the hub's key and never reach the GUI.
+  A refused push must stay visible: `unpairedPush` in the status, the side
+  bar, the tray icon, the popup, the badge and the note in the Meet tab.
 - A push must never overwrite a stored meeting that could not be read:
   `ingest()` reads through `Store.forIngest()`, not `get()`. In `write()` the
   JSON record is saved first; the Markdown copy may fail without stopping it.
@@ -223,7 +234,8 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   `http://localhost` and nothing else. The store listing and the privacy
   policy in `docs/PUBLISHING.md` promise this.
 - The extension stores every meeting itself and pushes whole snapshots. A
-  meeting captured while the hub is down must arrive later without loss.
+  meeting captured while the hub is down, or before the extension was
+  paired, must arrive later without loss.
 
 ### Web GUI and popup
 - Anything that came from a meeting (titles, names, transcript text) goes in

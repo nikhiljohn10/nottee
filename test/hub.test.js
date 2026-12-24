@@ -635,8 +635,12 @@ test('the hub answers only to who holds its key: a program of another user of th
   const health = await (await bare('GET', '/api/health')).json();
   assert.equal(health.name, 'nottee');
   assert.equal(health.transcriptsDir, undefined);
-  // What an extension may do stays open: it has no way to read the key.
-  assert.equal((await bare('PUT', '/api/ingest/nokey0000001', { Origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' }, meetingBody({ code: 'nok-ey00-001', status: 'ended' }))).status, 200);
+  // An extension has no way to read the key. It may ask whether the hub is
+  // there; a meeting it hands over needs a pairing (the next test).
+  const unpaired = await bare('PUT', '/api/ingest/nokey0000001', { Origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' }, meetingBody({ code: 'nok-ey00-001', status: 'ended' }));
+  assert.equal(unpaired.status, 401);
+  assert.equal((await unpaired.json()).pair, true);
+  assert.equal((await call('GET', '/api/meetings/nokey0000001')).status, 404);
 
   // With the key the hub also proves that it holds it.
   const nonce = 'a1b2c3d4e5f60718';
@@ -654,7 +658,75 @@ test('the hub answers only to who holds its key: a program of another user of th
   const again = await bare('GET', way.replace(BASE, ''));
   assert.equal(again.headers.get('set-cookie'), null, 'the address works once');
   assert.equal((await bare('GET', '/enter?code=' + '0'.repeat(48))).headers.get('set-cookie'), null, 'a guessed code gives nothing');
-  await call('DELETE', '/api/meetings/nokey0000001');
+});
+
+test('pairing: the hub takes meetings only from a paired extension, and proves to it that it is the real hub', async () => {
+  const crypto = require('node:crypto');
+  const sign = (secret, text) => crypto.createHmac('sha256', secret).update(text).digest('hex');
+  const ext = { Origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' };
+  const asExt = (method, pathname, body, headers = {}) => fetch(`${BASE}${pathname}`, { method, headers: { ...ext, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers }, body, redirect: 'manual' });
+  const id = 'a1b2c3d4e5f60718';
+
+  // A refused push is said, never passed over: the status names it.
+  assert.ok((await call('GET', '/api/health')).json.unpairedPush, 'the push of the test before this one was refused and is reported');
+  assert.equal((await call('GET', '/api/health')).json.pairedExtensions, 0);
+
+  // The window asks for a code (that needs the key); the extension answers
+  // with a number signed with the code. The code itself is never sent.
+  assert.equal((await asExt('POST', '/api/pair/code', '{}')).status, 403, 'an extension cannot ask for a code');
+  const { code } = (await call('POST', '/api/pair/code', {})).json;
+  assert.match(code, /^[0-9a-f]{32}$/);
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const wrong = await asExt('POST', '/api/pair', JSON.stringify({ id, nonce, name: 'chrome', mac: sign('0'.repeat(32), `pair|${id}|${nonce}`) }));
+  assert.equal(wrong.status, 403, 'a wrong code');
+  const done = await asExt('POST', '/api/pair', JSON.stringify({ id, nonce, name: 'chrome', mac: sign(code, `pair|${id}|${nonce}`) }));
+  assert.equal(done.status, 200);
+  const key = sign(code, `key|${id}`);
+  assert.equal((await done.json()).proof, sign(key, nonce), 'the hub proves that it derived the same key');
+  assert.equal((await asExt('POST', '/api/pair', JSON.stringify({ id: 'ffffffffffffffff', nonce, name: 'x', mac: sign(code, `pair|ffffffffffffffff|${nonce}`) }))).status, 403, 'a code works once');
+
+  // Who is paired is shown; the key is not, anywhere.
+  const settings = (await call('GET', '/api/settings')).json;
+  assert.deepEqual(settings.paired.map((p) => [p.id, p.name]), [[id, 'chrome']]);
+  assert.ok(!JSON.stringify(settings).includes(key));
+  assert.equal(settings.status.pairedExtensions, 1);
+  assert.equal(settings.status.unpairedPush, '', 'pairing clears the report');
+  assert.ok(fs.readFileSync(hub.keyFile.replace(/\.key$/, '.paired.json'), 'utf8').includes(key), 'the key is kept next to the hub\'s key, in the owner\'s profile');
+
+  // A signed push is taken; anything else is not.
+  const push = (pathname, body, { time = String(Date.now()), secret = key, signedBody = body, who = id } = {}) => asExt('PUT', pathname, body, {
+    'X-Nottee-Ext': who, 'X-Nottee-Time': time,
+    'X-Nottee-Sign': sign(secret, `PUT|${pathname}|${time}|${crypto.createHash('sha256').update(signedBody).digest('hex')}`),
+  });
+  const body = JSON.stringify(meetingBody({ code: 'pai-red0-001', title: 'From a paired browser', status: 'ended' }));
+  assert.equal((await push('/api/ingest/paired000001', body)).status, 200);
+  assert.equal((await call('GET', '/api/meetings/paired000001')).json.meeting.title, 'From a paired browser');
+  assert.equal((await push('/api/ingest/paired000002', body, { secret: 'f'.repeat(64) })).status, 401, 'a wrong key');
+  assert.equal((await push('/api/ingest/paired000002', body, { signedBody: `${body} ` })).status, 401, 'a body that was changed');
+  assert.equal((await push('/api/ingest/paired000002', body, { time: String(Date.now() - 3600000) })).status, 401, 'a push from an hour ago, sent again');
+  assert.equal((await push('/api/ingest/paired000002', body, { who: 'ffffffffffffffff' })).status, 401, 'an extension the hub does not know');
+  assert.equal((await call('GET', '/api/meetings/paired000002')).status, 404);
+
+  // The hub proves itself to the extension: only it can sign the number.
+  const ask = crypto.randomBytes(16).toString('hex');
+  const health = await (await asExt('GET', `/api/health?ext=${id}&nonce=${ask}`)).json();
+  assert.equal(health.paired, true);
+  assert.equal(health.extProof, sign(key, ask));
+  assert.equal((await (await asExt('GET', `/api/health?ext=ffffffffffffffff&nonce=${ask}`)).json()).extProof, undefined);
+
+  // A paired extension gets a way into the window; nothing else of the API.
+  const time = String(Date.now());
+  const way = await asExt('POST', '/api/enter-code', '{}', { 'X-Nottee-Ext': id, 'X-Nottee-Time': time, 'X-Nottee-Sign': sign(key, `POST|/api/enter-code|${time}|${crypto.createHash('sha256').update('{}').digest('hex')}`) });
+  assert.equal(way.status, 200);
+  assert.match((await way.json()).url, /\/enter\?code=[0-9a-f]{48}$/);
+  assert.equal((await asExt('POST', '/api/enter-code', '{}')).status, 401);
+  assert.equal((await asExt('GET', '/api/meetings', undefined, { 'X-Nottee-Ext': id })).status, 403);
+
+  // Removing the pairing ends it.
+  assert.equal((await call('DELETE', `/api/pair/${id}`)).json.removed, 1);
+  assert.equal((await push('/api/ingest/paired000001', body)).status, 401);
+  assert.equal((await call('GET', '/api/health')).json.pairedExtensions, 0);
+  await call('DELETE', '/api/meetings/paired000001');
 });
 
 test('what comes in through the route that is open to extensions is limited', async () => {

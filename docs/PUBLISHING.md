@@ -78,6 +78,23 @@ hub and the simulated Meet page): all 12 checks pass, including two new ones
 for the hub address and for a page without a captions button. Not checked: a
 real Meet call, Firefox, and either store's own validation.
 
+### Version 1.3.0 (25 December 2026): pairing
+
+The extension is paired with the nottee on the computer once: nottee's
+Setup page shows a code, the user pastes it into the popup. After that the
+extension signs every meeting it hands over, and hands meetings only to the
+nottee it was paired with (that nottee must prove it holds the same key).
+Until it is paired, meetings stay in the browser, the popup, the toolbar
+badge and a note in the Meet tab say so, and nothing is recorded.
+
+- No new permission. The key is kept in the extension's own storage
+  (`chrome.storage.local`) and never leaves the computer.
+- The store texts below stay true as they are: captions still go only to
+  the nottee app on the same computer. A reviewer who tries the extension
+  without the app sees "nottee is not running".
+- Checked with `npm run test:e2e`: 14 checks, including a wrong code being
+  refused and a real pairing through the popup.
+
 **Still to decide before the first Firefox upload:** the add-on id. The
 manifest says `nottee@nottee.local`. It is permanent once Mozilla has signed a
 file with it. It is left unchanged.
@@ -205,8 +222,9 @@ These are not built. They need the extension id and the signed file.
 - **No click at all (Firefox):** Firefox's `ExtensionSettings` policy can
   install an add-on from a file. Whether it can be set for one user without
   administrator rights was not confirmed from Mozilla's documentation.
-- **The hub** can then accept only nottee's own extension id instead of any
-  extension (finding H6 in the review).
+- **The hub** accepts meetings only from an extension that was paired with
+  it (since version 1.5.0 of nottee), so it no longer matters which
+  extension id asks.
 
 ## Sources
 

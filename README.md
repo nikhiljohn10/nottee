@@ -37,9 +37,13 @@ You need [Node.js](https://nodejs.org) 20 or newer. There is nothing to `npm ins
 2. **Install the extension** in each browser you use for Meet. The Setup page
    lists the browsers it found on this computer; each has a button that opens
    that browser's extensions page and one that copies the folder to pick.
-3. **Set up recording** once: press **Install the recording engine** on the
+3. **Pair the browser** with nottee, once: on the Setup page press **Pair a
+   browser** and copy the code, click the nottee button in the browser's
+   toolbar and paste it under "Pairing code". Until then nothing from that
+   browser is recorded.
+4. **Set up recording** once: press **Install the recording engine** on the
    Setup page (see [Recording](#recording)).
-4. **Join a Google Meet.** nottee switches captions on, shows a short
+5. **Join a Google Meet.** nottee switches captions on, shows a short
    "nottee is capturing" note in the tab, and starts recording. The captions
    appear in the web GUI while people talk. When you leave, the recording is
    transcribed and the meeting is saved to `data/transcripts/`.
@@ -202,7 +206,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.4.0.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.5.0.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -479,6 +483,13 @@ marks each one as not recorded. `data\audio` holds your recordings and
 - **Tell people.** Recording or transcribing a conversation without the other
   participants knowing is illegal in some places and unwelcome in most. Say
   that you are taking a transcript.
+- **Pair each browser once.** nottee takes meetings only from a browser
+  extension it was paired with, and the extension hands meetings only to
+  your nottee. On the Setup page press **Pair a browser**, copy the code,
+  click the nottee button in the browser's toolbar and paste it under
+  "Pairing code". Until a browser is paired, its meetings stay in the
+  browser and are not recorded; nottee, the extension's popup and a note in
+  the Meet tab all say so.
 - **Only a page nottee opened sees your meetings.** The hub keeps a key in
   your Windows profile and answers only to who holds it: the nottee window,
   and a browser that nottee opened itself (`npm start` and

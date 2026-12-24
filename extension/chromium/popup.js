@@ -47,11 +47,15 @@ function render({ hub, index, settings }) {
   hubUrl = settings.hubUrl;
   const hubEl = $('hub');
   const connected = Boolean(hub && hub.ok);
-  hubEl.classList.toggle('bad', !connected);
-  hubEl.textContent = connected
-    ? 'Connected to the nottee hub. Transcripts are saved on this computer.'
-    : 'The nottee hub is not running. Meetings are kept in this browser and handed over as soon as you start it (start-nottee.cmd).';
-  $('open-hub').hidden = !connected;
+  const paired = connected && hub.paired === true;
+  hubEl.classList.toggle('bad', !paired);
+  hubEl.textContent = paired
+    ? 'Connected to nottee and paired with it. Transcripts are saved on this computer.'
+    : connected
+      ? (hub.forgotten ? 'nottee no longer knows this browser. Pair it again below.' : 'nottee is running, but this browser is not paired with it yet.')
+      : (hub && hub.error && /not your nottee/.test(hub.error) ? hub.error : 'nottee is not running. Meetings are kept in this browser and handed over as soon as you start it.');
+  $('open-hub').hidden = !paired;
+  $('pairing').hidden = !connected || paired;
 
   const live = index.filter((m) => m.status === 'live');
   $('now').textContent = live.length
@@ -134,7 +138,27 @@ $('grant').addEventListener('click', async () => {
   await checkAccess();
   await refresh(true);
 });
-$('open-hub').addEventListener('click', () => { chrome.tabs.create({ url: hubUrl }); });
+$('open-hub').addEventListener('click', () => { chrome.runtime.sendMessage({ type: 'nottee:open-hub' }); });
+$('pair').addEventListener('click', async () => {
+  const result = $('pair-result');
+  result.classList.remove('bad');
+  result.textContent = 'Pairing ...';
+  let reply;
+  try {
+    reply = await chrome.runtime.sendMessage({ type: 'nottee:pair', code: $('pair-code').value });
+  } catch (err) {
+    reply = { error: err.message };
+  }
+  if (reply && reply.ok) {
+    $('pair-code').value = '';
+    result.textContent = '';
+    await refresh(false);
+  } else {
+    // textContent: the message is nottee's own, but nothing goes in as HTML.
+    result.textContent = (reply && reply.error) || 'Pairing did not work.';
+    result.classList.add('bad');
+  }
+});
 $('capture').addEventListener('change', (event) => { saveSettings({ capture: event.target.checked }); });
 $('autoCaptions').addEventListener('change', (event) => { saveSettings({ autoCaptions: event.target.checked }); });
 $('save-hub').addEventListener('click', () => { saveSettings({ hubUrl: $('hubUrl').value }); });
