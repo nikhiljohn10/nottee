@@ -24,7 +24,7 @@ from . import pipeline
 from .audio_io import compress_track, track_path
 from .common import ENGINE_DIR, log, models_present, query_gpu, stub_mode, write_json_atomic
 from .people import People
-from .recorder import Recorder
+from .recorder import Recorder, merge_parts
 
 MAX_BODY = 2 * 1024 * 1024
 # A transcription process is ended when it sends nothing for this long (it
@@ -254,6 +254,15 @@ class Engine:
                                   str(body.get("system") or ""), str(body.get("startedAt") or ""))
         if parts == ["record", "stop"]:
             return recorder.stop()
+        if parts == ["record", "recover"]:
+            # Join whatever parts a recording left behind (the engine or the
+            # hub went away before it was closed) and say what is there.
+            folder = self.inside_data(body["dir"])
+            if recorder.mode == "recording" and recorder.folder is not None and Path(recorder.folder).resolve() == Path(folder).resolve():
+                raise ValueError("That meeting is being recorded.")
+            if not Path(folder).is_dir():
+                return {"present": [], "durationMs": 0}
+            return merge_parts(Path(folder))
         if parts == ["monitor"]:
             if body.get("on"):
                 if recorder.mode == "recording":
@@ -427,7 +436,13 @@ def main(argv: list[str] | None = None) -> int:
     log(f"listening on 127.0.0.1:{args.port}{' (stand-in models)' if stub_mode() else ''}")
     # If the hub goes away without saying goodbye, stop too: an engine nobody
     # controls must not keep a recording running.
-    parent = os.getppid()
+    # The hub gives its own process id. (The parent of this process is not
+    # the hub: engine\.venv\Scripts\python.exe is a launcher that starts the
+    # real Python as its child, so the parent is that launcher.)
+    try:
+        parent = int(os.environ.get("NOTTEE_ENGINE_HUB_PID") or 0) or os.getppid()
+    except ValueError:
+        parent = os.getppid()
 
     def watch_parent() -> None:
         while True:

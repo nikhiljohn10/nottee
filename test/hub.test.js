@@ -274,6 +274,72 @@ test('MCP server lists, searches and returns transcripts', async () => {
   assert.equal(replies.get(6).result.isError, true);
 });
 
+test('a stored meeting that cannot be read is never overwritten by a push', async () => {
+  const id = 'unread000001';
+  const file = path.join(tmp, 'data', 'meetings', `${id}.json`);
+  assert.equal((await call('PUT', `/api/ingest/${id}`, meetingBody({ code: 'unr-eada-ble', title: 'Keep me' }))).status, 200);
+  assert.equal((await call('PATCH', `/api/meetings/${id}`, { title: 'A title typed by the owner' })).status, 200);
+  const good = fs.readFileSync(file, 'utf8');
+
+  // Something holds the file (stands in for antivirus or a sync tool): the
+  // push is refused and the file is untouched.
+  fs.renameSync(file, `${file}.kept`);
+  fs.mkdirSync(file);
+  const refused = await call('PUT', `/api/ingest/${id}`, meetingBody({ code: 'unr-eada-ble' }));
+  assert.equal(refused.status, 503);
+  assert.match(refused.json.error, /could not be read/);
+  fs.rmdirSync(file);
+  fs.renameSync(`${file}.kept`, file);
+  assert.equal(fs.readFileSync(file, 'utf8'), good);
+  const after = await call('PUT', `/api/ingest/${id}`, meetingBody({ code: 'unr-eada-ble' }));
+  assert.equal(after.status, 200);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).title, 'A title typed by the owner');
+
+  // A file damaged for good is kept in the trash folder, and capture goes on.
+  fs.writeFileSync(file, good.slice(0, 40));
+  const fresh = await call('PUT', `/api/ingest/${id}`, meetingBody({ code: 'unr-eada-ble', title: 'Planning' }));
+  assert.equal(fresh.status, 200);
+  const kept = fs.readdirSync(path.join(tmp, 'data', 'trash')).filter((name) => name.startsWith(`${id}.`) && name.endsWith('.damaged.json'));
+  assert.equal(kept.length, 1);
+  assert.equal(fs.readFileSync(path.join(tmp, 'data', 'trash', kept[0]), 'utf8'), good.slice(0, 40));
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).entries.length, 2);
+});
+
+test('a transcript file that cannot be written does not stop the meeting from being saved', async () => {
+  const id = 'mdlocked0001';
+  const first = await call('PUT', `/api/ingest/${id}`, meetingBody({ code: 'mdl-ocke-ddd', title: 'Locked copy' }));
+  assert.equal(first.status, 200);
+  const record = () => JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'meetings', `${id}.json`), 'utf8'));
+  const md = path.join(tmp, 'data', 'transcripts', record().mdFile);
+  fs.rmSync(md);
+  fs.mkdirSync(md); // stands in for a file another program keeps open
+  const more = meetingBody({ code: 'mdl-ocke-ddd', title: 'Locked copy' });
+  more.entries.push({ seq: 2, speaker: 'Alice', text: 'One more line', at: '2026-03-02T09:00:20.000Z' });
+  const second = await call('PUT', `/api/ingest/${id}`, more);
+  assert.equal(second.status, 200);
+  assert.equal(record().entries.length, 3);
+  assert.match((await call('GET', '/api/health')).json.mirrorError, /Could not write the transcript file/);
+  fs.rmdirSync(md);
+  assert.equal((await call('PUT', `/api/ingest/${id}`, { ...more, status: 'ended' })).status, 200);
+  assert.match(fs.readFileSync(md, 'utf8'), /One more line/);
+  assert.equal((await call('GET', '/api/health')).json.mirrorError, '');
+});
+
+test('a browser extension may hand over a meeting and nothing else', async () => {
+  const ext = { Origin: 'chrome-extension://abcdefghijklmnop' };
+  assert.equal((await call('GET', '/api/health', undefined, ext)).status, 200);
+  assert.equal((await call('PUT', '/api/ingest/extonly00001', meetingBody({ code: 'ext-only-one' }), ext)).status, 200);
+  for (const [method, route, body] of [
+    ['GET', '/api/meetings'], ['GET', '/api/meetings/extonly00001'], ['DELETE', '/api/meetings/extonly00001'],
+    ['GET', '/api/settings'], ['PUT', '/api/settings', { myName: 'x' }], ['GET', '/api/v2/status'],
+    ['POST', '/api/v2/setup/start', { agreed: true }], ['POST', '/api/setup/browsers/chrome/open', {}],
+  ]) {
+    const res = await call(method, route, body, ext);
+    assert.equal(res.status, 403, `${method} ${route} must be closed to extensions`);
+  }
+  assert.equal((await call('GET', '/api/meetings/extonly00001')).status, 200, 'the meeting is still there');
+});
+
 // The engine setup and the browser list on the Setup page. A stand-in for
 // engine\setup.cmd and for the browsers: nothing is installed or opened.
 test('the engine setup runs from the window, shows its output, and can fail or be stopped', { skip: process.platform === 'win32' ? false : 'Windows only' }, async () => {

@@ -366,6 +366,10 @@ function buildReader(view) {
     'system-silent': 'No sound came from the computer in the first minute.',
     'low-disk': 'The disk was nearly full during this recording.',
     'engine-lost': 'The recording engine stopped during this meeting; part of the audio may be missing.',
+    'mic-failed': 'The microphone track could not be written to disk for part of this meeting.',
+    'system-failed': 'The computer\'s sound could not be written to disk for part of this meeting.',
+    'mic-unjoined': 'Parts of the microphone recording could not be joined. They are kept in the meeting\'s audio folder.',
+    'system-unjoined': 'Parts of the recording of the computer\'s sound could not be joined. They are kept in the meeting\'s audio folder.',
   };
   for (const code of (view.audio && view.audio.warnings) || []) {
     if (warningText[code]) notes.append(el('p', { class: 'banner warn', text: warningText[code] }));

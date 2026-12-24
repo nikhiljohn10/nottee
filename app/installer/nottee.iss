@@ -173,6 +173,40 @@ begin
     Result := 'Choose a folder outside the program folder. Removing {#AppName} deletes the program folder.';
 end;
 
+function HasFiles(const Dir: String): Boolean;
+var
+  Found: TFindRec;
+begin
+  Result := False;
+  if FindFirst(AddBackslash(Dir) + '*', Found) then
+  begin
+    try
+      repeat
+        if (Found.Name <> '.') and (Found.Name <> '..') then Result := True;
+      until Result or not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+  end;
+end;
+
+{ Why Dir cannot be the program folder, or '' when it can.
+  The installer replaces the subfolders app, server, mcp and extension of the
+  program folder (see [InstallDelete]). So it only goes into a folder that is
+  new, empty, or holds an earlier nottee install; never into a folder with
+  something else in it, nottee's source, or the owner's meetings. }
+function ProgramFolderProblem(const Dir: String): String;
+var
+  D: String;
+begin
+  Result := '';
+  D := AddBackslash(Dir);
+  if DirExists(D + '.git') or FileExists(D + '.git') or DirExists(D + 'data') or FileExists(D + 'nottee.config.json') then
+    Result := 'This folder already holds nottee''s source or your meetings. Choose another folder for the program; you can point to this one as the folder for your meetings.'
+  else if DirExists(Dir) and HasFiles(Dir) and not FileExists(MarkerFile(Dir)) and not FileExists(D + 'app\nottee.exe') then
+    Result := 'This folder is not empty and does not hold an earlier {#AppName} install. {#AppName} replaces the subfolders "app", "server", "mcp" and "extension" of its program folder. Choose a new or empty folder.';
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   Problem: String;
@@ -180,11 +214,11 @@ begin
   Result := True;
   if CurPageID = wpSelectDir then
   begin
-    { never install over a nottee source folder or a folder holding meetings }
-    if DirExists(AddBackslash(WizardDirValue) + '.git') or DirExists(AddBackslash(WizardDirValue) + 'data')
-       or FileExists(AddBackslash(WizardDirValue) + 'nottee.config.json') then
+    Problem := ProgramFolderProblem(WizardDirValue);
+    if Problem <> '' then
     begin
-      MsgBox('This folder already holds nottee''s source or your meetings. Choose another folder for the program; you can point to this one on the next page to keep using its meetings.', mbError, MB_OK);
+      { a silent install must not wait for a click: it logs the text and stops }
+      SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
       Result := False;
     end;
   end
@@ -193,7 +227,8 @@ begin
     Problem := HomeProblem(Trim(HomePage.Values[0]), WizardDirValue);
     if Problem <> '' then
     begin
-      MsgBox(Problem, mbError, MB_OK);
+      { a silent install must not wait for a click: it logs the text and stops }
+      SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
       Result := False;
     end;
   end;
@@ -212,9 +247,7 @@ var
 begin
   App := ExpandConstant('{app}');
   Result := HomeProblem(TheHome(), App);
-  if (Result = '') and (DirExists(AddBackslash(App) + '.git') or DirExists(AddBackslash(App) + 'data')
-     or FileExists(AddBackslash(App) + 'nottee.config.json')) then
-    Result := 'The program folder already holds nottee''s source or your meetings. Choose another folder.';
+  if Result = '' then Result := ProgramFolderProblem(App);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -229,7 +262,7 @@ begin
     SetArrayLength(Lines, 1);
     Lines[0] := ExpandFileName(TheHome());
     if not SaveStringsToUTF8File(MarkerFile(ExpandConstant('{app}')), Lines, False) then
-      MsgBox('Could not write ' + MarkerFile(ExpandConstant('{app}')) + '. {#AppName} would keep its meetings inside the program folder. Run the installer again.', mbError, MB_OK);
+      SuppressibleMsgBox('Could not write ' + MarkerFile(ExpandConstant('{app}')) + '. {#AppName} would keep its meetings inside the program folder. Run the installer again.', mbError, MB_OK, IDOK);
   end;
 end;
 

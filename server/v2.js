@@ -23,6 +23,7 @@ const TASKS = new Set(['translate', 'transcribe']);
 const AUDIO_TYPES = { '.flac': 'audio/flac', '.opus': 'audio/ogg' };
 const SETTLE_MS = Number(process.env.NOTTEE_V2_SETTLE_MS || 20000);
 const POLL_MS = Number(process.env.NOTTEE_V2_POLL_MS || 1000);
+const RECOVER_MS = Number(process.env.NOTTEE_V2_RECOVER_MS || 15000);
 
 function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onTranscribed = () => {} }) {
   const root = configFile.ROOT;
@@ -99,7 +100,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     engine.starting = new Promise((resolve, reject) => {
       const child = spawn(python, ['-m', 'nottee_engine', '--port', String(enginePort()), '--data', store.dataDir], {
         cwd: path.join(root, 'engine'),
-        env: { ...process.env, NOTTEE_ENGINE_TOKEN: token, NOTTEE_ENGINE_WATCH_PARENT: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' },
+        env: { ...process.env, NOTTEE_ENGINE_TOKEN: token, NOTTEE_ENGINE_WATCH_PARENT: '1', NOTTEE_ENGINE_HUB_PID: String(process.pid), PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' },
         stdio: ['ignore', 'ignore', 'pipe'],
         windowsHide: true,
       });
@@ -253,6 +254,11 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       if (monitor.on) monitor.on = false;
       const meeting = store.get(id);
       if (!meeting || meeting.status !== 'live') return;
+      // The meeting was left and is joined again while its first part is
+      // being transcribed. That transcription reads audio files which are
+      // about to get a second part, and its result would stand for the whole
+      // meeting. End it; the whole recording is transcribed when this ends.
+      if (jobs.has(id)) await stopTranscription(id, { quiet: true });
       const startedAt = (meeting.audio && meeting.audio.startedAt) || new Date().toISOString();
       const cfg = engineConfig();
       recording.status = await call('POST', '/record/start', { meetingId: id, dir: audioDir(id), mic: cfg.micDevice, system: cfg.systemDevice, startedAt });
@@ -286,6 +292,18 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       error = `The recording could not be closed properly: ${err.message}`;
     }
     recording.status = null;
+    if (!result) {
+      // The audio recorded so far is on disk in part files. Do not write the
+      // meeting off as "not recorded": keep it as an open recording and
+      // collect the parts as soon as the engine answers again.
+      mutate(id, (m) => {
+        m.audio = { ...(m.audio || {}), warnings: [...new Set([...((m.audio && m.audio.warnings) || []), ...warnings])] };
+        m.v2 = { ...(m.v2 || {}), state: 'recording', error: `${error} nottee collects what was recorded as soon as the recording engine answers again.` };
+      });
+      broadcast({ type: 'v2:status' });
+      recoverSoon(id, error);
+      return;
+    }
     mutate(id, (m) => {
       const tracks = (result && result.tracks) || {};
       const present = new Set((result && result.present) || []);
@@ -331,7 +349,13 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     // One round at a time: a slow answer must not let two rounds handle the same job.
     if (polling) return;
     polling = true;
-    try { await pollOnce(); } finally { polling = false; }
+    try {
+      await pollOnce();
+    } catch (err) {
+      console.error(`[nottee] poll: ${err.stack || err.message}`);
+    } finally {
+      polling = false;
+    }
   }
 
   async function pollOnce() {
@@ -358,10 +382,13 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
           if (recording.manual || Date.now() - recording.lastSound < idleLimit) store.touch(recording.id);
           if (status.mode === 'idle') {
             // The engine stopped the recording itself (disk full).
+            // Its files are finished; register them like a normal stop.
             const id = recording.id;
+            const seen = [...recording.warnings];
             recording.id = '';
-            mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), error: status.stopReason || 'The recording stopped.' }; });
+            mutate(id, (m) => { m.audio = { ...(m.audio || {}), warnings: [...new Set([...((m.audio && m.audio.warnings) || []), ...seen])], stopReason: status.stopReason || '' }; });
             store.update(id, { status: 'ended' });
+            await recoverRecording(id, status.stopReason || 'The recording stopped.');
           }
         }
         broadcast({ type: 'v2:levels', meetingId: recording.id, status });
@@ -390,9 +417,21 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       job.misses = 0;
       Object.assign(job, { state: info.state, progress: info.progress, step: info.step, stalledS: info.stalledS || 0 });
       broadcast({ type: 'v2:job', id, state: info.state, progress: info.progress, step: info.step, stalledS: job.stalledS });
-      if (info.state === 'done') finishTranscription(id);
-      // A run that got stuck or whose process crashed gets one more try.
-      else if (info.state === 'error') transcriptionFailed(id, job, info.error || 'The transcription failed.', info.reason === 'stalled' || info.reason === 'crashed');
+      try {
+        if (info.state === 'done') finishTranscription(id);
+        // A run that got stuck or whose process crashed gets one more try.
+        else if (info.state === 'error') transcriptionFailed(id, job, info.error || 'The transcription failed.', info.reason === 'stalled' || info.reason === 'crashed');
+      } catch (err) {
+        // Storing the result failed (a full disk, a result nottee cannot
+        // read). The meeting must not stay "transcribing" with no job.
+        jobs.delete(id);
+        console.error(`[nottee] ${id}: ${err.stack || err.message}`);
+        try {
+          mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: `The transcript could not be stored: ${err.message} The recording is kept: press "Transcribe again" to run it once more.` }; });
+        } catch (again) {
+          console.error(`[nottee] ${id}: ${again.message}`);
+        }
+      }
     }
   }
 
@@ -589,30 +628,62 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         queueTranscription(summary.id).catch((err) => console.error(`[nottee] ${summary.id}: ${err.message}`));
       } else if (summary.v2.state === 'recording') {
         // The hub was closed during this recording.
-        mutate(summary.id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'recorded', error: 'nottee was closed during this recording. The audio up to then was kept.' }; });
-        recoverRecording(summary.id);
+        const note = (store.get(summary.id) || {}).v2 || {};
+        const text = note.error || 'nottee was closed during this recording. The audio up to then was kept.';
+        recoverRecording(summary.id, text).then((ok) => { if (!ok) recoverSoon(summary.id, text); }, (err) => console.error(`[nottee] ${summary.id}: ${err.message}`));
       }
     }
   }
 
-  // Part files left by a recording that was never closed still hold the audio.
-  function recoverRecording(id) {
-    const dir = audioDir(id);
-    let names = [];
-    try { names = fs.readdirSync(dir); } catch { return; }
-    const present = [];
-    for (const track of ['mic', 'system']) {
-      const part = names.filter((n) => n.startsWith(`${track}.part`)).sort().pop();
-      if (!names.includes(`${track}.flac`) && part) {
-        try { fs.renameSync(path.join(dir, part), path.join(dir, `${track}.flac`)); } catch { continue; }
-      }
-      if (names.includes(`${track}.flac`) || part) present.push(track);
+  // A recording that was never closed in the normal way (the hub or the
+  // engine went away, or the engine did not answer) still has its audio on
+  // disk in part files. The engine joins them, each part at its place on the
+  // clock, and says what is there. Returns false when it could not be asked.
+  // One at a time per meeting: the retry timer and a restarted engine can
+  // both come here for the same recording.
+  const recoveries = new Map();
+  function recoverRecording(id, note) {
+    if (!recoveries.has(id)) recoveries.set(id, collectRecording(id, note).finally(() => recoveries.delete(id)));
+    return recoveries.get(id);
+  }
+
+  async function collectRecording(id, note) {
+    let result;
+    try {
+      result = await call('POST', '/record/recover', { dir: audioDir(id) });
+    } catch (err) {
+      console.error(`[nottee] ${id}: the recording could not be collected yet: ${err.message}`);
+      return false;
     }
+    const present = new Set(result.present || []);
+    const unjoined = Object.keys(result.errors || {});
     mutate(id, (m) => {
-      m.audio = { ...(m.audio || {}), mic: present.includes('mic') ? 'mic.flac' : null, system: present.includes('system') ? 'system.flac' : null, format: 'flac', sampleRate: 16000 };
-      if (!present.length) m.v2 = { state: 'not-recorded', error: 'nottee was closed during this recording and no audio was found.' };
+      const warnings = new Set((m.audio && m.audio.warnings) || []);
+      for (const track of unjoined) warnings.add(`${track}-unjoined`);
+      m.audio = { ...(m.audio || {}), mic: present.has('mic') ? 'mic.flac' : null, system: present.has('system') ? 'system.flac' : null, format: 'flac', durationMs: result.durationMs || 0, sampleRate: 16000, warnings: [...warnings] };
+      m.v2 = present.size ? { state: 'recorded', error: note || '' } : { state: 'not-recorded', error: `${note ? `${note} ` : ''}No audio was found for this meeting.` };
     });
-    if (present.length) queueTranscription(id).catch(() => {});
+    broadcast({ type: 'v2:status' });
+    const meeting = store.get(id);
+    if (present.size && meeting && meeting.status === 'ended') scheduleTranscription(id);
+    return true;
+  }
+
+  // Keep asking until the engine can be reached. If it is restarted in the
+  // meantime, resumePending() does the same from the meeting's state.
+  const recovering = new Set();
+  function recoverSoon(id, note, attempt = 0) {
+    if (closed || (attempt === 0 && recovering.has(id))) return;
+    recovering.add(id);
+    const timer = setTimeout(async () => {
+      const meeting = store.get(id);
+      const waiting = meeting && meeting.v2 && meeting.v2.state === 'recording' && recording.id !== id && meeting.status !== 'live';
+      if (!waiting || closed) { recovering.delete(id); return; }
+      const done = engine.state === 'ready' && await recoverRecording(id, note);
+      if (done || attempt >= 40) recovering.delete(id);
+      else recoverSoon(id, note, attempt + 1);
+    }, RECOVER_MS);
+    timer.unref();
   }
 
   /* ---------- checking lines by ear ---------- */
@@ -801,14 +872,21 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     return created;
   }
 
+  // A meeting counts as labelled by itself only when the owner has confirmed
+  // a name for every speaker group. A name nottee put there by voice and the
+  // owner never confirmed does not count: the retention setting may compress
+  // or delete audio only after the owner's own word. (The owner can also set
+  // or clear the mark by hand, see the "labelled" route.)
   function markLabelled(m) {
-    const open = Object.values(m.clusters || {}).some((c) => !c.personId);
-    if (!open && m.v2 && !m.v2.labelledAt) m.v2.labelledAt = new Date().toISOString();
+    const groups = Object.values(m.clusters || {});
+    if (groups.length && groups.every(confirmed) && m.v2 && !m.v2.labelledAt) m.v2.labelledAt = new Date().toISOString();
   }
 
-  function afterLibraryChange(exceptId) {
-    // Other recent meetings may now have a match; they catch up when opened.
-    setImmediate(() => { applyRetention(exceptId).catch(() => {}); });
+  // The owner has just named a speaker in this meeting: if that made it
+  // labelled, the retention setting applies to it now. (Other meetings that
+  // may now have a match catch up when they are opened.)
+  function afterLibraryChange(id) {
+    setImmediate(() => { applyRetention(id).catch(() => {}); });
   }
 
   /* ---------- people ---------- */

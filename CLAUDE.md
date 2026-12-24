@@ -56,6 +56,7 @@ engine\.venv\Scripts\python.exe -m unittest test.v2.engine_test   # engine unit 
   `mic.wav` and `system.wav` played as fake devices), `NOTTEE_FAKE_SPEED`,
   `NOTTEE_ENGINE_STUB=1` (stand-ins for Whisper and the speaker models),
   `NOTTEE_MODELS_DIR`, `NOTTEE_V2_SETTLE_MS`, `NOTTEE_V2_POLL_MS`,
+  `NOTTEE_V2_RECOVER_MS` (how often an unclosed recording is tried again),
   `NOTTEE_JOB_STALL_S` and `NOTTEE_JOB_SILENT_S` (when a transcription counts
   as stuck). In stand-in mode a file `hang.test` holding a number in a
   meeting's audio folder makes that many transcription runs get stuck, and
@@ -120,6 +121,13 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - Listens on 127.0.0.1 only. `guard()` in `server/index.js` checks Host,
   Origin and Sec-Fetch-Site so other websites cannot reach the API. Do not
   add permissive CORS headers. Request bodies must be `application/json`.
+- A browser extension (an `Origin` of `chrome-extension://` or
+  `moz-extension://`) may only call `GET /api/health` and
+  `PUT /api/ingest/:id` (`extensionMay()` in `server/index.js`). An unpacked
+  extension has no fixed id to check, so nothing else is open to any of them.
+- A push must never overwrite a stored meeting that could not be read:
+  `ingest()` reads through `Store.forIngest()`, not `get()`. In `write()` the
+  JSON record is saved first; the Markdown copy may fail without stopping it.
 - `PUT /api/ingest/:id` takes a full snapshot and merges by `seq`. It must
   stay idempotent: pushing the same meeting twice changes nothing.
 - A title edited in the GUI (`titleEdited`) wins over later pushes.
@@ -189,7 +197,9 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   is as before (the nottee folder itself). Keep the three readers the same.
 - The installer (`app/installer/nottee.iss`) installs per user without
   administrator rights, never writes or deletes the owner's folder, refuses a
-  program folder that holds `data`, `.git` or `nottee.config.json`, and
+  program folder that holds `data`, `.git` or `nottee.config.json` or that is
+  not empty and not an earlier nottee install (`ProgramFolderProblem`), uses
+  `SuppressibleMsgBox` so a silent install never waits for a click, and
   refuses to run while the app runs (the `nottee-app-running` mutex in
   `Program.cs`). Uninstalling removes the start-at-login entry only when it
   points into that install. Try changes with `app\build-installer.cmd test`
@@ -293,6 +303,16 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   and no program path reaches the GUI. Do not add registry or policy writes
   that install the extension: they work only for store-published extensions
   and need administrator rights. The owner has not asked for that.
+- **Recording parts.** `merge_parts()` in `recorder.py` removes nothing
+  before its replacement is on disk, and stops the join of a track whose
+  part cannot be read. The hub collects a recording that was not closed
+  normally through `POST /record/recover` (`recoverRecording()` in
+  `server/v2.js`); it never writes such a meeting off as not recorded while
+  parts may be on disk. Do not flush or sync files in the capture loop: a
+  short wait there shifts a track (measured on 24 December 2026).
+- **Labelled.** A meeting is marked as labelled by itself only when the
+  owner confirmed a name for every speaker group (`markLabelled()`); a name
+  put there by voice does not count.
 - **Never record silently.** A source that is absent, silent for the first
   minute or lost shows a warning in the recorder status, in the GUI and on the
   meeting (`audio.warnings`). "Off" is only for a source the owner switched

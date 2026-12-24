@@ -35,6 +35,7 @@ process.env.NOTTEE_FAKE_AUDIO = fake;
 process.env.NOTTEE_FAKE_SPEED = '20';
 process.env.NOTTEE_V2_SETTLE_MS = '150';
 process.env.NOTTEE_V2_POLL_MS = '100';
+process.env.NOTTEE_V2_RECOVER_MS = '300';
 process.env.NOTTEE_JOB_STALL_S = '6'; // a transcription without progress for 6 s counts as stuck
 
 let hub;
@@ -626,6 +627,97 @@ v2test('a transcription that is stuck twice stops with the reason, and can be st
   const done = await waitFor(async () => { const v = await view(id); return v.v2.state === 'done' ? v : null; }, 'the restarted transcription');
   assert.ok(done.lines.length > 0);
   assert.equal(done.v2.stopped, undefined);
+});
+
+const recStatus = async () => (await call('GET', '/api/v2/status')).json;
+const audioFiles = (id) => fs.readdirSync(path.join(tmp, 'data', 'audio', id));
+
+v2test('joining a meeting again while its first part is transcribed: that run ends and the whole recording is transcribed', async () => {
+  const id = '20260306-1000-abc-defg-hij-rejn';
+  const startedAt = new Date().toISOString();
+  const push = (status) => call('PUT', `/api/ingest/${id}`, { code: 'abc-defg-hij', title: 'Left and joined again', startedAt, status, entries: [] });
+  await push('live');
+  await waitFor(async () => { const s = await recStatus(); return s.recording && s.recording.meetingId === id && s.recording.status && s.recording.status.elapsedS >= 5; }, 'the first part');
+  fs.writeFileSync(path.join(tmp, 'data', 'audio', id, 'hang.test'), '1');
+  await push('ended');
+  await waitFor(async () => { const v = await view(id); return v.job && v.job.progress === 0.27; }, 'the transcription of the first part to be under way');
+  const firstMs = stored(id).audio.durationMs;
+  assert.ok(firstMs >= 5000);
+
+  await push('live');
+  await waitFor(async () => { const s = await recStatus(); return s.recording && s.recording.meetingId === id && s.recording.status && s.recording.status.elapsedS >= firstMs / 1000 + 5; }, 'the second part');
+  assert.equal((await recStatus()).jobs.length, 0, 'the transcription of the first part alone was ended');
+  assert.equal((await view(id)).v2.state, 'recording');
+
+  await push('ended');
+  const done = await waitFor(async () => { const v = await view(id); if (v.v2.state === 'error') throw new Error(v.v2.error); return v.v2.state === 'done' ? v : null; }, 'the transcript of the whole recording');
+  assert.ok(done.lines.length > 0);
+  assert.ok(stored(id).audio.durationMs >= firstMs + 4000, 'the second part is in the recording that was transcribed');
+  assert.deepEqual(audioFiles(id).filter((name) => /\.part\d+\.flac$/.test(name)), []);
+});
+
+v2test('a meeting counts as labelled only once the owner has named every speaker', async () => {
+  const id = '20260306-1100-abc-defg-hij-labl';
+  const groups = (await runMeeting(id, { captions: false })).clusters;
+  assert.ok(groups.length >= 2, 'the test needs two speaker groups');
+  // A name nottee put there by voice, never confirmed by the owner.
+  hub.store.mutate(id, (m) => {
+    for (const c of Object.values(m.clusters)) { c.personId = null; c.labelSource = null; }
+    const other = m.clusters[String(groups[1].id)];
+    other.personId = 'p_00000000'; other.labelSource = 'auto'; other.confidence = 0.9;
+  });
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/clusters/${groups[0].id}/name`, { name: 'Carol Example' })).status, 200);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(stored(id).v2.labelledAt, undefined, 'an unconfirmed automatic name does not make the meeting labelled');
+  assert.ok(audioFiles(id).includes('system.flac'), 'the audio is still lossless');
+  hub.store.mutate(id, (m) => { const other = m.clusters[String(groups[1].id)]; other.personId = null; other.labelSource = null; });
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/clusters/${groups[1].id}/name`, { name: 'Dan Example' })).status, 200);
+  assert.ok(stored(id).v2.labelledAt, 'every speaker confirmed by the owner: labelled');
+});
+
+v2test('when the engine dies during a recording, the recording goes on as a new part and both parts are kept', async () => {
+  const started = await call('POST', '/api/v2/record/start', { title: 'Engine dies' });
+  assert.equal(started.status, 200, JSON.stringify(started.json));
+  const id = started.json.id;
+  await waitFor(async () => { const s = await recStatus(); return s.recording && s.recording.status && s.recording.status.elapsedS >= 12; }, 'the first part');
+  hub.v2.engine.child.kill();
+  await waitFor(async () => { const s = await recStatus(); return s.engine.state === 'ready' && s.recording && s.recording.meetingId === id && s.recording.status && s.recording.status.elapsedS >= 20; }, 'the recording to go on with a new engine', 30000);
+  assert.ok(audioFiles(id).some((name) => /\.part1\.flac$/.test(name)), 'the part the dead engine wrote is still on disk');
+  assert.equal((await call('POST', '/api/v2/record/stop', {})).status, 200);
+  const done = await waitFor(async () => { const v = await view(id); if (v.v2.state === 'error') throw new Error(v.v2.error); return v.v2.state === 'done' ? v : null; }, 'the transcript');
+  const record = stored(id);
+  assert.ok(record.audio.warnings.includes('engine-lost'));
+  assert.equal(record.audio.warnings.filter((w) => w.endsWith('-unjoined')).length, 0, JSON.stringify(record.audio.warnings));
+  assert.ok(record.audio.durationMs >= 20000, `both parts are in the recording (${record.audio.durationMs} ms)`);
+  assert.deepEqual(audioFiles(id).filter((name) => /\.part\d+\.flac$/.test(name)), []);
+  // The first part really holds sound, not silence: the waveform says so.
+  const peaks = (await call('GET', `/api/v2/meetings/${id}/peaks`)).json;
+  const early = (peaks.system || []).slice(25, 25 * 8);
+  assert.ok(early.length > 0 && Math.max(...early) > 5, 'the first seconds of the recording hold sound');
+  assert.ok(done.lines.length > 0);
+});
+
+v2test('a recording that could not be closed is not written off: its audio is collected when the engine is back', async () => {
+  const started = await call('POST', '/api/v2/record/start', { title: 'Cannot be closed' });
+  assert.equal(started.status, 200, JSON.stringify(started.json));
+  const id = started.json.id;
+  await waitFor(async () => { const s = await recStatus(); return s.recording && s.recording.status && s.recording.status.elapsedS >= 12; }, 'the recording');
+  // The engine is gone at the moment the recording is to be closed.
+  hub.v2.engine.child.kill();
+  assert.equal((await call('POST', '/api/v2/record/stop', {})).status, 200);
+  const seen = [];
+  const done = await waitFor(async () => {
+    const v = await view(id);
+    if (v.v2 && !seen.includes(v.v2.state)) seen.push(v.v2.state);
+    if (v.v2 && v.v2.state === 'error') throw new Error(v.v2.error);
+    return v.v2 && v.v2.state === 'done' ? v : null;
+  }, 'the transcript of the recording that could not be closed', 40000);
+  assert.equal(seen.includes('not-recorded'), false, `the meeting was never written off (${seen.join(', ')})`);
+  const record = stored(id);
+  assert.equal(record.audio.system, 'system.flac');
+  assert.ok(record.audio.durationMs >= 8000, `the audio recorded before is there (${record.audio.durationMs} ms)`);
+  assert.deepEqual(audioFiles(id).filter((name) => /\.part\d+\.flac$/.test(name)), []);
+  assert.ok(done.lines.length > 0);
 });
 
 v2test('a broken engine does not break caption capture', async () => {

@@ -58,6 +58,51 @@ class Store extends EventEmitter {
     }
   }
 
+  // The stored record for a push from the extension, or null when there is
+  // none yet. Unlike get(), this never mistakes "could not be read" for "does
+  // not exist": writing a fresh record then would wipe the transcript, the
+  // labels and the checks of that meeting.
+  //   - A file another program holds for a moment (antivirus, a sync tool) is
+  //     tried again, and if it stays unreadable the push is refused. The
+  //     extension keeps the meeting and pushes it again later.
+  //   - A file whose content is damaged for good (cut short by a power cut)
+  //     is moved to the trash folder under a name that says so, and the
+  //     meeting starts again from the push. Nothing is erased.
+  forIngest(id) {
+    const file = this.filePath(id);
+    let problem = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      if (attempt) pause(60);
+      let text;
+      try {
+        text = fs.readFileSync(file, 'utf8');
+      } catch (err) {
+        if (err.code === 'ENOENT') return null;
+        problem = { damaged: false, err };
+        continue;
+      }
+      try {
+        const meeting = JSON.parse(text);
+        if (meeting && meeting.id === id) return meeting;
+        problem = { damaged: true, err: new Error('it does not hold this meeting') };
+      } catch (err) {
+        problem = { damaged: true, err };
+      }
+    }
+    if (problem.damaged) {
+      const aside = path.join(this.trashDir, `${id}.${Date.now()}.damaged.json`);
+      try {
+        fs.renameSync(file, aside);
+        console.error(`[nottee] The stored meeting ${id} was damaged (${problem.err.message}). It was moved to ${aside} and the meeting starts again from what the browser sent.`);
+        this.index.delete(id);
+        return null;
+      } catch (err) {
+        problem = { damaged: false, err };
+      }
+    }
+    throw Object.assign(new Error(`The stored meeting could not be read (${problem.err.message}). Nothing was changed; it will be tried again.`), { status: 503 });
+  }
+
   list() {
     return [...this.index.values()].sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
   }
@@ -99,7 +144,7 @@ class Store extends EventEmitter {
   ingest(incoming) {
     if (!incoming || !Store.validId(incoming.id)) throw Object.assign(new Error('Invalid meeting id'), { status: 400 });
     const now = new Date().toISOString();
-    const existing = this.get(incoming.id);
+    const existing = this.forIngest(incoming.id);
     const meeting = existing || {
       id: incoming.id,
       platform: 'google-meet',
@@ -123,7 +168,7 @@ class Store extends EventEmitter {
     const incomingTitle = text(incoming.title, 200);
     if (incomingTitle && !meeting.titleEdited) meeting.title = incomingTitle;
 
-    const bySeq = new Map(meeting.entries.map((e) => [e.seq, e]));
+    const bySeq = new Map((Array.isArray(meeting.entries) ? meeting.entries : []).map((e) => [e.seq, e]));
     for (const raw of Array.isArray(incoming.entries) ? incoming.entries : []) {
       const seq = Number(raw && raw.seq);
       if (!Number.isInteger(seq) || seq < 0) continue;
@@ -238,10 +283,22 @@ class Store extends EventEmitter {
     const mdName = `${format.fileBaseName(meeting)}.md`;
     if (meeting.mdFile && meeting.mdFile !== mdName) removeQuietly(path.join(this.transcriptsDir, meeting.mdFile));
     meeting.mdFile = mdName;
-    const markdown = format.toMarkdown(this.effective(meeting), { myName });
-    writeAtomic(path.join(this.transcriptsDir, mdName), markdown);
-    writeAtomic(this.filePath(meeting.id), JSON.stringify(meeting, null, 1));
+    // The record first: it is the source of truth. The Markdown copy is made
+    // from it and can be made again, so a copy that cannot be written (open
+    // in another program, folder gone) must never block saving the record.
+    writeAtomic(this.filePath(meeting.id), JSON.stringify(meeting, null, 1), { flush: true });
     this.index.set(meeting.id, this.summarize(meeting));
+    let markdown = '';
+    try {
+      markdown = format.toMarkdown(this.effective(meeting), { myName });
+      fs.mkdirSync(this.transcriptsDir, { recursive: true });
+      writeAtomic(path.join(this.transcriptsDir, mdName), markdown);
+      this.lastMarkdownError = '';
+    } catch (err) {
+      this.lastMarkdownError = `Could not write the transcript file ${mdName}: ${err.message}. The meeting itself is saved.`;
+      console.error(`[nottee] ${this.lastMarkdownError}`);
+      return;
+    }
     this.mirror(meeting, markdown);
   }
 
@@ -310,9 +367,26 @@ function validDate(value) {
   return Number.isNaN(time) ? undefined : new Date(time).toISOString();
 }
 
-function writeAtomic(file, content) {
+// Sleep without giving up the thread: the store is synchronous on purpose.
+function pause(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// `flush` asks Windows to put the bytes on the disk before the file takes
+// its final name, so a power cut leaves the old file or the new one, not half.
+function writeAtomic(file, content, { flush = false } = {}) {
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, content);
+  if (flush) {
+    const fd = fs.openSync(tmp, 'w');
+    try {
+      fs.writeSync(fd, content);
+      try { fs.fsyncSync(fd); } catch { /* not every folder supports it */ }
+    } finally {
+      fs.closeSync(fd);
+    }
+  } else {
+    fs.writeFileSync(tmp, content);
+  }
   try {
     fs.renameSync(tmp, file);
   } catch {

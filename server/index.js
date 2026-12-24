@@ -91,7 +91,12 @@ function createHub() {
   });
 
   const staleTimer = setInterval(() => {
-    store.closeStale(Math.max(1, Number(config.staleMinutes) || 10) * 60000);
+    // A failed write here must not end the hub, and a recording with it.
+    try {
+      store.closeStale(Math.max(1, Number(config.staleMinutes) || 10) * 60000);
+    } catch (err) {
+      console.error(`[nottee] Could not close a silent meeting: ${err.message}`);
+    }
   }, 60000);
   staleTimer.unref();
 
@@ -99,7 +104,18 @@ function createHub() {
 
   // Guards against other websites talking to the hub from your browser:
   // only the GUI itself, browser extensions and non-browser tools may use the API.
-  function guard(req) {
+  //
+  // A browser extension gets the two things nottee's own extension needs and
+  // nothing else: asking whether the hub is there, and handing over a
+  // meeting. Any extension can claim to be nottee's (an unpacked extension
+  // has no fixed id to check), so reading, deleting, settings and everything
+  // under /api/v2 are closed to all of them.
+  function extensionMay(method, pathname) {
+    if (method === 'GET' && pathname === '/api/health') return true;
+    return method === 'PUT' && /^\/api\/ingest\/[^/]+$/.test(pathname);
+  }
+
+  function guard(req, pathname = '') {
     const host = String(req.headers.host || '').toLowerCase();
     const okHosts = new Set([`127.0.0.1:${config.port}`, `localhost:${config.port}`, `[::1]:${config.port}`]);
     if (!okHosts.has(host)) return 'Unexpected Host header';
@@ -107,6 +123,7 @@ function createHub() {
     const site = req.headers['sec-fetch-site'];
     const fromExtension = Boolean(origin && /^(chrome|moz)-extension:\/\//.test(origin));
     if (origin && !fromExtension && !ownOrigins().has(origin)) return 'Cross-site requests are not allowed';
+    if (fromExtension && !extensionMay(req.method, pathname)) return 'This part of nottee is not open to browser extensions';
     if (!origin && site && site !== 'same-origin' && site !== 'none' && !req.headers['x-nottee-client']) return 'Cross-site requests are not allowed';
     return '';
   }
@@ -165,7 +182,7 @@ function createHub() {
       meetings: store.index.size,
       live: store.list().filter((m) => m.status === 'live').length,
       extensions: Object.fromEntries(clients),
-      mirrorError: store.lastMirrorError || '',
+      mirrorError: store.lastMirrorError || store.lastMarkdownError || '',
       transcriptsDir: store.transcriptsDir,
     };
   }
@@ -407,12 +424,12 @@ function createHub() {
       if (req.method === 'OPTIONS') {
         if (!fromExtension) return send(res, 403, { error: 'Cross-site requests are not allowed' });
         return send(res, 204, '', {
-          'Access-Control-Allow-Methods': 'GET, PUT, POST, PATCH, DELETE',
+          'Access-Control-Allow-Methods': 'GET, PUT',
           'Access-Control-Allow-Headers': 'Content-Type, X-Nottee-Client',
           'Access-Control-Max-Age': '600',
         });
       }
-      const blocked = guard(req);
+      const blocked = guard(req, url.pathname);
       if (url.pathname.startsWith('/api/')) {
         if (blocked) return send(res, 403, { error: blocked });
         return await api(req, res, url);
@@ -473,6 +490,11 @@ if (require.main === module) {
   };
   process.on('SIGINT', leave);
   process.on('SIGTERM', leave);
+  // A rejected promise nobody caught would end the hub, and a recording in
+  // progress with it. Say what happened and carry on.
+  process.on('unhandledRejection', (reason) => {
+    console.error(`[nottee] Unexpected error (the hub carries on): ${(reason && reason.stack) || reason}`);
+  });
   // Started by the Windows app (--managed): the app holds our standard input
   // open. When it closes, because the app quit or died, leave the same way as
   // on Ctrl+C, so a running recording is closed properly.

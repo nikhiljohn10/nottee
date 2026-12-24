@@ -27,7 +27,8 @@ os.environ["NOTTEE_FAKE_SPEED"] = "20"
 from nottee_engine import echo, pipeline  # noqa: E402
 from nottee_engine.audio_io import compress_track, read_mono16k  # noqa: E402
 from nottee_engine.people import AUTO_START, People  # noqa: E402
-from nottee_engine.recorder import Recorder  # noqa: E402
+from nottee_engine import recorder as recorder_module  # noqa: E402
+from nottee_engine.recorder import Recorder, merge_parts  # noqa: E402
 
 RATE = 16000
 
@@ -172,6 +173,159 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(float(np.abs(gap).max()), 0.0, "the time away is silence")
         self.assertGreater(float(np.abs(system[int((total - 3) * RATE):]).max()), 0.05)
         self.assertEqual(len(pipeline.read_json(self.out / "recording.json")["parts"]), 2)
+
+    def _parts(self, seconds=(4, 3), offsets=(0.0, 6.0)):
+        """Part files as a recording leaves them when it is never closed."""
+        self.out.mkdir(parents=True, exist_ok=True)
+        tones = []
+        for number, (length, offset) in enumerate(zip(seconds, offsets), start=1):
+            tone = (tone_bursts(length, RATE, 40 + number) * 32767).astype(np.int16)
+            tones.append(tone)
+            for track in ("mic", "system"):
+                sf.write(str(self.out / f"{track}.part{number}.flac"), tone, RATE, format="FLAC", subtype="PCM_16")
+        pipeline.write_json_atomic(self.out / "recording.json", {
+            "startedAt": "2026-03-02T09:00:00.000Z",
+            "parts": [{"part": n, "offsetS": o} for n, o in enumerate(offsets, start=1)]})
+        return tones
+
+    def test_parts_left_by_a_crash_are_joined_each_at_its_place(self):
+        tones = self._parts()
+        # A third part nobody noted the start of, and more than nine parts
+        # sort wrongly as text: neither may confuse the join.
+        sf.write(str(self.out / "system.part10.flac"), tones[0][:RATE], RATE, format="FLAC", subtype="PCM_16")
+        result = merge_parts(self.out)
+        self.assertEqual(sorted(result["present"]), ["mic", "system"])
+        self.assertNotIn("errors", result)
+        mic, _ = sf.read(str(self.out / "mic.flac"), dtype="int16")
+        self.assertEqual(len(mic), 9 * RATE)
+        np.testing.assert_array_equal(mic[: 4 * RATE], tones[0])
+        self.assertEqual(int(np.abs(mic[4 * RATE: 6 * RATE]).max()), 0, "the time between the parts is silence")
+        np.testing.assert_array_equal(mic[6 * RATE:], tones[1])
+        system, _ = sf.read(str(self.out / "system.flac"), dtype="int16")
+        self.assertEqual(len(system), 10 * RATE, "the part without a noted start follows what is there")
+        self.assertEqual(list(self.out.glob("*.part*.flac")), [])
+        self.assertTrue((self.out / "peaks.json").is_file())
+
+    def test_a_part_that_cannot_be_read_stops_the_join_and_nothing_is_removed(self):
+        tones = self._parts()
+        earlier = (tone_bursts(2, RATE, 60) * 32767).astype(np.int16)
+        sf.write(str(self.out / "mic.flac"), earlier, RATE, format="FLAC", subtype="PCM_16")
+        # Bytes that are no audio at all, far too many to be an empty part.
+        (self.out / "mic.part2.flac").write_bytes(os.urandom(200000))
+        result = merge_parts(self.out)
+        self.assertIn("mic", result["errors"])
+        self.assertIn("mic", result["present"], "what was recorded earlier is still there")
+        kept, _ = sf.read(str(self.out / "mic.flac"), dtype="int16")
+        np.testing.assert_array_equal(kept, earlier)
+        self.assertTrue((self.out / "mic.part1.flac").is_file())
+        self.assertTrue((self.out / "mic.part2.flac").is_file())
+        self.assertFalse((self.out / "mic.joining.flac").exists())
+        # The other track is not held back by it.
+        self.assertNotIn("system", result["errors"])
+        self.assertEqual(len(sf.read(str(self.out / "system.flac"), dtype="int16")[0]), 9 * RATE)
+        self.assertEqual(len(tones), 2)
+
+    def test_a_join_that_cannot_be_written_keeps_every_part(self):
+        self._parts()
+        original = sf.write
+
+        def failing(file, *args, **kwargs):
+            if str(file).endswith("mic.joining.flac"):
+                raise OSError(28, "No space left on device")
+            return original(file, *args, **kwargs)
+
+        sf.write = failing
+        try:
+            result = merge_parts(self.out)
+        finally:
+            sf.write = original
+        self.assertIn("mic", result["errors"])
+        self.assertNotIn("mic", result["present"])
+        self.assertTrue((self.out / "mic.part1.flac").is_file())
+        self.assertTrue((self.out / "mic.part2.flac").is_file())
+        self.assertFalse((self.out / "mic.flac").exists())
+        # Tried again when there is room, it works.
+        again = merge_parts(self.out)
+        self.assertNotIn("errors", again)
+        self.assertEqual(len(sf.read(str(self.out / "mic.flac"), dtype="int16")[0]), 9 * RATE)
+
+    def test_a_file_that_was_never_closed_is_read_as_far_as_it_goes(self):
+        tone = (tone_bursts(20, RATE, 70) * 32767).astype(np.int16)
+        self.out.mkdir(parents=True, exist_ok=True)
+        whole = self.out / "whole.flac"
+        sf.write(str(whole), tone, RATE, format="FLAC", subtype="PCM_16")
+        data = whole.read_bytes()
+        (self.out / "system.part1.flac").write_bytes(data[: int(len(data) * 0.6)])
+        whole.unlink()
+        result = merge_parts(self.out)
+        self.assertEqual(result["present"], ["system"])
+        got, _ = sf.read(str(self.out / "system.flac"), dtype="int16")
+        self.assertGreater(len(got), 8 * RATE, "most of what was written is recovered")
+        self.assertLess(len(got), 20 * RATE)
+        np.testing.assert_array_equal(got[: 5 * RATE], tone[: 5 * RATE])
+
+    def test_joining_again_after_compression_keeps_the_first_part(self):
+        tone = (tone_bursts(6, RATE, 80, 0.1) * 32767).astype(np.int16)
+        self.out.mkdir(parents=True, exist_ok=True)
+        sf.write(str(self.out / "system.flac"), tone, RATE, format="FLAC", subtype="PCM_16")
+        compress_track(self.out, "system")
+        self.assertFalse((self.out / "system.flac").exists())
+        second = (tone_bursts(3, RATE, 81, 0.1) * 32767).astype(np.int16)
+        sf.write(str(self.out / "system.part2.flac"), second, RATE, format="FLAC", subtype="PCM_16")
+        pipeline.write_json_atomic(self.out / "recording.json", {"startedAt": "2026-03-02T09:00:00.000Z", "parts": [{"part": 1, "offsetS": 0.0}, {"part": 2, "offsetS": 8.0}]})
+        result = merge_parts(self.out)
+        self.assertNotIn("errors", result)
+        joined, _ = sf.read(str(self.out / "system.flac"), dtype="int16")
+        self.assertEqual(len(joined), 11 * RATE)
+        self.assertGreater(float(np.abs(joined[: 6 * RATE]).max()), 1000, "the first part is still there")
+        np.testing.assert_array_equal(joined[8 * RATE:], second)
+        self.assertFalse((self.out / "system.opus").exists(), "one file per track is left")
+
+    def test_a_recording_that_cannot_start_leaves_the_recorder_free(self):
+        self.devices.write("mic", tone_bursts(10, RATE, 13))
+        self.devices.write("system", tone_bursts(10, RATE, 14))
+        recorder = Recorder()
+        blocked = self.out / "blocked"
+        blocked.parent.mkdir(parents=True, exist_ok=True)
+        blocked.write_text("a file where the meeting's folder should be")
+        with self.assertRaises(Exception):
+            recorder.start("m1", blocked)
+        self.assertEqual(recorder.status()["mode"], "idle")
+        # The next meeting is recorded as usual.
+        _, result = record(recorder, self.out / "next", 3)
+        self.assertEqual(sorted(result["present"]), ["mic", "system"])
+
+    def test_a_track_that_cannot_be_written_is_reported_and_the_other_goes_on(self):
+        self.devices.write("mic", tone_bursts(30, RATE, 15))
+        self.devices.write("system", tone_bursts(30, RATE, 16))
+        recorder = Recorder()
+        recorder.start("m1", self.out)
+        deadline = time.time() + 20
+        while recorder.status()["elapsedS"] < 2 and time.time() < deadline:
+            time.sleep(0.02)
+
+        class Broken:
+            def write(self, data):
+                raise OSError(28, "No space left on device")
+
+            def close(self):
+                pass
+
+        with recorder.lock:
+            recorder.tracks["mic"].file.close()
+            recorder.tracks["mic"].file = Broken()
+        codes = []
+        while "mic-failed" not in codes and time.time() < deadline:
+            time.sleep(0.05)
+            codes = [w["code"] for w in recorder.status()["warnings"]]
+        self.assertIn("mic-failed", codes)
+        before = recorder.status()["elapsedS"]
+        time.sleep(0.3)
+        self.assertGreater(recorder.status()["elapsedS"], before, "the recording carries on")
+        self.assertTrue(recorder.thread.is_alive())
+        result = recorder.stop()
+        self.assertIn("system", result["present"])
+        self.assertGreater(float(np.abs(read_mono16k(self.out / "system.flac")).max()), 0.05)
 
     def test_only_one_recording_at_a_time_and_monitoring_writes_nothing(self):
         self.devices.write("mic", tone_bursts(20, RATE, 9))

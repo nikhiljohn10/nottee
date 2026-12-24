@@ -698,6 +698,30 @@ where a browser exists.
   without Python 3.11; what each browser shows when the button opens
   it; Chrome (not installed on this PC); Vivaldi.
 
+### Added on 24 December 2026: review and fixes (version 1.2.1)
+
+Five reviewers read the whole code base; the findings are in
+`docs/REVIEW-2026-12-24.md`, with a table of what was fixed. In short:
+
+- **A stored meeting is never overwritten because it could not be read**, and
+  a transcript file that cannot be written no longer blocks saving.
+- **Recording parts are joined without removing anything first.** A recording
+  that was not closed normally (the engine gone, no answer, a full disk) is
+  collected through the new engine route `/record/recover`.
+- **Joining a meeting again during its transcription** ends that
+  transcription; the whole recording is transcribed afterwards. This is the
+  case that came close to the meeting of 23 December 2026.
+- **"Labelled" by itself** needs the owner's confirmed name on every speaker
+  group, so audio is no longer compressed on the strength of automatic names.
+- **Browser extensions** can only hand over meetings; they cannot read or
+  delete anything.
+- **The installer** refuses a program folder with something else in it.
+
+Verified with `npm test` (41 tests, including 7 new ones and 7 new engine
+unit tests), `npm run test:v2-real`, and a test install in a temporary
+folder. Not verified: any of it on a real meeting, a really full disk, a
+file really held by antivirus (the tests use stand-ins for both).
+
 ### Deferred to v3: training on the checked lines
 
 The owner's plan: listen to each line, choose whether Meet or Whisper was

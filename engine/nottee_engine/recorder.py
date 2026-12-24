@@ -7,6 +7,8 @@ reported as a warning in the status; the recorder never carries on silently.
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
 import threading
 import time
@@ -26,6 +28,9 @@ REOPEN_EVERY_S = 5.0
 LOW_DISK_BYTES = 2 * 1024 ** 3
 STOP_DISK_BYTES = 200 * 1024 ** 2
 TRACKS = ("mic", "system")
+PART_NAME = re.compile(r"^(?:mic|system)\.part(\d+)\.flac$")
+MERGE_LOCK = threading.Lock()
+EMPTY_PART_BYTES = 16384      # a FLAC file with a header and no audio is far smaller
 
 
 class Track:
@@ -72,6 +77,12 @@ class Track:
             return
         self.written += len(mono)
         if self.file is not None:
+            # No flush here on purpose. Flushing waits for the disk, and a
+            # wait of a tenth of a second in this loop shifts the track
+            # against the other one (measured: echo removal got worse). What
+            # was written reaches Windows as it is encoded, so a part file
+            # survives the engine being ended; merge_parts() reads such a
+            # file as far as it goes.
             self.file.write(mono)
         data = np.concatenate([self.remainder, mono]) if len(self.remainder) else mono
         usable = (len(data) // PEAK_BLOCK) * PEAK_BLOCK
@@ -193,50 +204,78 @@ class Recorder:
                 self._stop_locked()
             backend = self._backend()
             backend.refresh()
-            self.mode = "monitor" if monitor else "recording"
-            self.meeting_id = "" if monitor else meeting_id
-            self.folder = None if monitor else Path(folder)
-            self.wanted = {"mic": mic, "system": system}
-            self.stop_reason = ""
-            self.disk_warning = ""
-            self.offset_s = 0.0
-            self.part = 1
-            meta = {}
-            if self.folder is not None:
-                self.folder.mkdir(parents=True, exist_ok=True)
-                meta = read_json(self.folder / "recording.json", {}) or {}
-                # A meeting that is joined again continues the same recording:
-                # the new part starts where the wall clock says it belongs.
-                if meta.get("startedAt") and meta.get("parts"):
-                    self.part = len(meta["parts"]) + 1
-                    began = _parse_time(meta["startedAt"])
-                    self.offset_s = max(0.0, time.time() - began) if began else 0.0
-                    # Never on top of what is already recorded.
-                    self.offset_s = max(self.offset_s, float(meta.get("recordedS") or 0.0))
-                    self.started_wall = meta["startedAt"]
-                else:
-                    self.started_wall = started_at or _now_iso()
-                    meta = {"startedAt": self.started_wall, "parts": []}
-                meta["parts"].append({"part": self.part, "offsetS": round(self.offset_s, 3)})
-                write_json_atomic(self.folder / "recording.json", meta)
-            else:
-                self.started_wall = _now_iso()
+            try:
+                return self._start_locked(backend, meeting_id, folder, mic, system, started_at, monitor)
+            except Exception:
+                # Nothing half-started may stay behind: a recorder that says
+                # "recording" with no capture running would refuse every
+                # later meeting and show no warning.
+                self._abandon_start()
+                raise
 
-            self.t0 = backend.clock()
-            self.tracks = {}
-            for name in TRACKS:
-                track = Track(name, self.folder, self.part)
-                self.tracks[name] = track
-                self._open_source(track, first=True)
-                if track.path is not None:
-                    import soundfile as sf
-                    track.file = sf.SoundFile(str(track.path), mode="w", samplerate=TARGET_RATE, channels=1,
-                                              format="FLAC", subtype="PCM_16")
-            self.running = True
-            self.thread = threading.Thread(target=self._loop, daemon=True)
-            self.thread.start()
-            log(f"{self.mode} started", meeting_id, {n: t.device or t.open_error for n, t in self.tracks.items()})
-            return self.status()
+    def _abandon_start(self) -> None:
+        self.running = False
+        for track in self.tracks.values():
+            try:
+                if track.source is not None:
+                    track.source.stop()
+                if track.file is not None:
+                    track.file.close()
+                    track.file = None
+                if track.path is not None and track.path.is_file() and track.path.stat().st_size < 4096:
+                    track.path.unlink()      # an empty part, nothing was recorded into it
+            except Exception:
+                pass
+        self.mode = "idle"
+        self.tracks = {}
+        self.meeting_id = ""
+
+    def _start_locked(self, backend, meeting_id: str, folder: Path | None, mic: str, system: str,
+                      started_at: str, monitor: bool) -> dict:
+        self.mode = "monitor" if monitor else "recording"
+        self.meeting_id = "" if monitor else meeting_id
+        self.folder = None if monitor else Path(folder)
+        self.wanted = {"mic": mic, "system": system}
+        self.stop_reason = ""
+        self.disk_warning = ""
+        self.offset_s = 0.0
+        self.part = 1
+        meta = {}
+        if self.folder is not None:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            meta = read_json(self.folder / "recording.json", {}) or {}
+            # A meeting that is joined again continues the same recording:
+            # the new part starts where the wall clock says it belongs.
+            if meta.get("startedAt") and meta.get("parts"):
+                self.part = len(meta["parts"]) + 1
+                began = _parse_time(meta["startedAt"])
+                self.offset_s = max(0.0, time.time() - began) if began else 0.0
+                # Never on top of what is already recorded.
+                self.offset_s = max(self.offset_s, float(meta.get("recordedS") or 0.0))
+                self.started_wall = meta["startedAt"]
+            else:
+                self.started_wall = started_at or _now_iso()
+                meta = {"startedAt": self.started_wall, "parts": []}
+            meta["parts"].append({"part": self.part, "offsetS": round(self.offset_s, 3)})
+            write_json_atomic(self.folder / "recording.json", meta)
+        else:
+            self.started_wall = _now_iso()
+
+        self.t0 = backend.clock()
+        self.tracks = {}
+        for name in TRACKS:
+            track = Track(name, self.folder, self.part)
+            self.tracks[name] = track
+            self._open_source(track, first=True)
+            if track.path is not None:
+                import soundfile as sf
+                track.file = sf.SoundFile(str(track.path), mode="w", samplerate=TARGET_RATE, channels=1,
+                                          format="FLAC", subtype="PCM_16")
+        self.running = True
+        self.thread = threading.Thread(target=self._loop, daemon=True)
+        self.thread.start()
+        log(f"{self.mode} started", meeting_id, {n: t.device or t.open_error for n, t in self.tracks.items()})
+        return self.status()
 
     def _open_source(self, track: Track, first: bool = False) -> None:
         if self.wanted[track.name] == "none":
@@ -272,10 +311,35 @@ class Recorder:
                     break
                 now = backend.clock()
                 for track in self.tracks.values():
-                    self._service(track, now)
-                self._check_disk(now)
+                    try:
+                        self._service(track, now)
+                    except Exception as error:
+                        self._track_failed(track, error)
+                try:
+                    self._check_disk(now)
+                except Exception as error:
+                    log(f"disk check: {type(error).__name__}: {error}")
+
+    def _track_failed(self, track: Track, error: Exception) -> None:
+        """Writing this track failed (a full disk, a file taken away). Stop
+        taking sound for it, so nothing piles up in memory, and say so in the
+        status: the other track and the loop carry on."""
+        if track.state == "failed":
+            return
+        track.open_error = f"{type(error).__name__}: {error}"
+        log(f"{track.name}: recording of this track stopped: {track.open_error}")
+        try:
+            if track.source is not None:
+                track.source.stop()
+        except Exception:
+            pass
+        track.source = None
+        track.level = 0.0
+        track.state = "failed"
 
     def _service(self, track: Track, now: float) -> None:
+        if track.state == "failed":
+            return
         source = track.source
         if source is not None:
             try:
@@ -297,7 +361,7 @@ class Recorder:
                 track.state = "lost"
                 track.level = 0.0
                 log(f"{track.name} source lost: {track.device}")
-        if track.state == "off":
+        if track.state in ("off", "failed"):
             return
         if track.source is None:
             # Keep the file in step with the clock while the source is away,
@@ -350,7 +414,7 @@ class Recorder:
             # Both files get the same length, so a position means the same
             # moment in each of them.
             import soundfile as sf
-            longest = max(t.written for t in self.tracks.values())
+            longest = max([t.written for t in self.tracks.values()] or [0])
             for track in self.tracks.values():
                 recorded = track.resampler is not None
                 result["tracks"][track.name] = {
@@ -402,6 +466,9 @@ class Recorder:
                 elif track.state == "lost":
                     warnings.append({"code": f"{name}-lost", "text":
                                      f"The {label} device ({track.device}) disappeared. That track is silent until it comes back."})
+                elif track.state == "failed":
+                    warnings.append({"code": f"{name}-failed", "text":
+                                     f"The {label} is NO LONGER being recorded: it could not be written to disk ({track.open_error})."})
                 elif track.state == "silent":
                     warnings.append({"code": f"{name}-silent", "text":
                                      f"No sound has come from the {label} ({track.device}) since the recording started."})
@@ -411,73 +478,150 @@ class Recorder:
                     "elapsedS": round(elapsed + self.offset_s, 1), "tracks": tracks, "warnings": warnings}
 
 
-def merge_parts(folder: Path, last_part: int, last_offset_s: float, last_frames: int, last_peaks: dict) -> dict:
-    """Finish the files of a recording. With one part the part files are
-    simply renamed. A meeting that was left and joined again has several
-    parts: they are joined with silence for the time in between, so positions
-    in the file still match the wall clock."""
+def merge_parts(folder: Path, last_part: int | None = None, last_offset_s: float | None = None,
+                last_frames: int | None = None, last_peaks: dict | None = None) -> dict:
+    """Finish the files of a recording: join the part files of each track
+    into <track>.flac. A meeting that was left and joined again has several
+    parts; they are joined with silence for the time in between, so positions
+    in the file still match the wall clock.
+
+    Nothing is taken away before its replacement is safely on disk. The
+    joined file is written under a temporary name, checked, and only then
+    takes the place of the old file; only after that are the parts removed.
+    A part that holds audio but cannot be read stops the join of that track:
+    its parts stay where they are and the track is listed under "errors".
+
+    `last_frames` is the length the newest part should have (both tracks get
+    the same length). Without it (recovery after a crash) the parts are taken
+    as long as they are."""
+    # One join at a time: two requests for the same folder would read and
+    # replace the same files.
+    with MERGE_LOCK:
+        return _merge_parts(folder, last_offset_s, last_frames)
+
+
+def _merge_parts(folder: Path, last_offset_s: float | None, last_frames: int | None) -> dict:
     import soundfile as sf
     meta = read_json(folder / "recording.json", {}) or {}
-    parts = meta.get("parts") or [{"part": 1, "offsetS": 0.0}]
+    known = {int(p["part"]): float(p.get("offsetS") or 0.0) for p in (meta.get("parts") or []) if "part" in p}
     present = []
+    errors = {}
     peaks_out = {}
     total_frames = 0
     for name in TRACKS:
-        files = [(p, folder / f"{name}.part{p['part']}.flac") for p in parts]
-        if not any(path.is_file() for _, path in files) and not (folder / f"{name}.flac").is_file():
-            continue
         final = folder / f"{name}.flac"
-        if len(parts) == 1 and files[0][1].is_file():
-            data = _read_part(files[0][1])
-            if len(data) < last_frames:
-                data = np.concatenate([data, np.zeros(last_frames - len(data), dtype=np.int16)])
-            sf.write(str(final), data, TARGET_RATE, format="FLAC", subtype="PCM_16")
-            files[0][1].unlink()
-        else:
+        compressed = folder / f"{name}.opus"
+        numbers = sorted(int(m.group(1)) for m in (PART_NAME.match(path.name) for path in folder.glob(f"{name}.part*.flac")) if m)
+        parts = [(number, folder / f"{name}.part{number}.flac") for number in numbers]
+        earlier_file = final if final.is_file() else compressed if compressed.is_file() else None
+        if not parts and earlier_file is None:
+            continue
+        tmp = folder / f"{name}.joining.flac"
+        try:
             pieces = []
             length = 0
-            if final.is_file():
-                earlier = _read_part(final)
+            if earlier_file is not None:
+                earlier = _read_audio(earlier_file)
                 pieces.append(earlier)
                 length = len(earlier)
-            for part, path in files:
-                if not path.is_file():
-                    continue
-                data = _read_part(path)
-                start = int(part["offsetS"] * TARGET_RATE)
+            for number, path in parts:
+                data = _read_audio(path)
+                # A part nobody noted the start of (the note is written before
+                # the part is opened, so this is rare) follows what is there.
+                start = int(known.get(number, length / TARGET_RATE) * TARGET_RATE)
                 if start > length:
                     pieces.append(np.zeros(start - length, dtype=np.int16))
                     length = start
                 pieces.append(data)
                 length += len(data)
-                path.unlink()
             data = np.concatenate(pieces) if pieces else np.zeros(0, dtype=np.int16)
-            want = int(last_offset_s * TARGET_RATE) + last_frames
-            if len(data) < want:
-                data = np.concatenate([data, np.zeros(want - len(data), dtype=np.int16)])
-            sf.write(str(final), data, TARGET_RATE, format="FLAC", subtype="PCM_16")
+            if last_frames is not None:
+                want = int((last_offset_s or 0.0) * TARGET_RATE) + last_frames
+                if len(data) < want:
+                    data = np.concatenate([data, np.zeros(want - len(data), dtype=np.int16)])
+            if parts or earlier_file is not final:
+                sf.write(str(tmp), data, TARGET_RATE, format="FLAC", subtype="PCM_16")
+                if sf.info(str(tmp)).frames != len(data):
+                    raise RuntimeError("the joined file is not as long as its parts")
+                os.replace(tmp, final)
+                for _, path in parts:
+                    path.unlink(missing_ok=True)
+                # The lossless file now holds everything the compressed one did.
+                compressed.unlink(missing_ok=True)
+        except Exception as error:
+            tmp.unlink(missing_ok=True)
+            errors[name] = f"{type(error).__name__}: {error}"
+            log(f"{name}: the parts could not be joined ({errors[name]}); they were left as they are")
+            if earlier_file is not None:
+                present.append(name)     # what was recorded before is still there
+                try:
+                    total_frames = max(total_frames, int(sf.info(str(earlier_file)).duration * TARGET_RATE))
+                except Exception:
+                    pass
+            continue
         usable = (len(data) // PEAK_BLOCK) * PEAK_BLOCK
         blocks = np.abs(data[:usable].astype(np.int32)).reshape(-1, PEAK_BLOCK).max(axis=1) if usable else np.zeros(0)
         peaks_out[name] = [int(v) >> 7 for v in blocks]      # 0..255
         total_frames = max(total_frames, len(data))
         present.append(name)
-    write_json_atomic(folder / "peaks.json", {"perSecond": PEAKS_PER_SECOND, "max": 255, **peaks_out})
+    if peaks_out:
+        old = read_json(folder / "peaks.json", {}) or {}
+        kept = {name: old[name] for name in TRACKS if name in old and name not in peaks_out}
+        write_json_atomic(folder / "peaks.json", {"perSecond": PEAKS_PER_SECOND, "max": 255, **kept, **peaks_out})
     meta["recordedS"] = round(total_frames / TARGET_RATE, 3)
     if meta.get("parts"):
         write_json_atomic(folder / "recording.json", meta)
-    return {"present": present, "durationMs": int(total_frames * 1000 / TARGET_RATE), "sampleRate": TARGET_RATE}
+    result = {"present": present, "durationMs": int(total_frames * 1000 / TARGET_RATE), "sampleRate": TARGET_RATE}
+    if errors:
+        result["errors"] = errors
+    return result
 
 
-def _read_part(path: Path) -> np.ndarray:
-    """A recording that was stopped at once holds no audio yet, and such a
-    file cannot be opened. That is an empty part, not an error."""
+def _read_audio(path: Path) -> np.ndarray:
+    """The samples of a part or of a finished track, int16 mono at 16 kHz.
+    A file that holds no audio yet (a recording stopped at once) is an empty
+    part. A file that holds audio but cannot be read raises: the caller must
+    not go on and replace it with silence."""
     import soundfile as sf
     try:
-        data, _ = sf.read(str(path), dtype="int16")
-        return data
+        data, rate = sf.read(str(path), dtype="int16", always_2d=True)
+        if rate == TARGET_RATE and data.shape[1] == 1:
+            return data[:, 0]
+        converter = MonoResampler(rate, data.shape[1])
+        return np.concatenate([converter.process(data), converter.flush()])
     except Exception as error:
-        log(f"{path.name} could not be read ({error}); treated as empty")
-        return np.zeros(0, dtype=np.int16)
+        try:
+            size = path.stat().st_size
+        except OSError:
+            size = 0
+        if size < EMPTY_PART_BYTES:
+            log(f"{path.name} holds no audio ({error}); treated as empty")
+            return np.zeros(0, dtype=np.int16)
+        # A file that was never closed (the engine was killed) often cannot
+        # be opened this way. Decode what is there.
+        try:
+            data = _decode_damaged(path)
+        except Exception as second:
+            raise RuntimeError(f"{path.name} could not be read ({error}; {second})") from second
+        if len(data) == 0:
+            raise RuntimeError(f"{path.name} could not be read ({error})")
+        log(f"{path.name} was not closed properly; {len(data) / TARGET_RATE:.1f} s were read from it")
+        return data
+
+
+def _decode_damaged(path: Path) -> np.ndarray:
+    """Whatever can be decoded from a file that ends abruptly."""
+    import av
+    out = []
+    with av.open(str(path)) as container:
+        stream = container.streams.audio[0]
+        converter = av.AudioResampler(format="s16", layout="mono", rate=TARGET_RATE)
+        try:
+            for frame in container.decode(stream):
+                out.extend(f.to_ndarray().reshape(-1) for f in converter.resample(frame))
+        except Exception as error:
+            log(f"{path.name}: decoding stopped early ({type(error).__name__}: {error})")
+    return np.concatenate(out).astype(np.int16) if out else np.zeros(0, dtype=np.int16)
 
 
 def _now_iso() -> str:
