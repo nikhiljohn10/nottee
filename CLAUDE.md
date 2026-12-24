@@ -107,7 +107,10 @@ app/                the Windows app (C#, WinUI 3): Program.cs (one app per port)
                     MainWindow.xaml(.cs) (the web GUI in WebView2), TrayIcons.cs,
                     Autostart.cs, build.cmd, nuget.config
 app/.packages/, app/bin/, app/obj/, app/dist/   gitignored; dist holds nottee.exe
-app/installer/      nottee.iss (Inno Setup script), node-license.txt; out/ is gitignored
+dependencies.json   the public list of everything nottee downloads or expects on
+                    the PC: programs, pinned packages, models, the mirror
+scripts/make-installer-deps.js   makes app/installer/deps.generated.iss from it
+app/installer/      nottee.iss (Inno Setup script); out/ and deps.generated.iss are gitignored
 app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 ```
 
@@ -242,10 +245,30 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   rule is written out above `home()` in `server/config.js` (valid UTF-8, the
   first line that is not empty, a full path with a drive letter or a network
   path, anything else counts as no file).
+- **`dependencies.json` is the one place** that names what nottee downloads:
+  the programs with their lowest and recommended versions, addresses, sizes
+  and checksums, the pinned package files, the models and the package
+  mirror. The installer's page "Programs nottee needs" is generated from it,
+  the hub reads the mirror from it, and `test/hub.test.js` checks that the
+  engine's own copies (`engine/preflight.py`) say the same. Change a version
+  there, with its address and checksum from the maker's own site, never in
+  the installer script. An offer without a checksum needs a `checksumNote`.
+- **The installer brings no Node.js.** nottee runs on the PC's own. The page
+  installs or updates Node.js, Python 3.11, the WebView2 runtime and the
+  Visual C++ libraries only when ticked (the owner asked for this on
+  24 December 2026), and shows the NVIDIA driver. A Node.js that is there
+  is updated within its own line; one not put there by the Node.js
+  installer is never changed. Only Node.js is required. A silent install
+  installs nothing unless `/DEPS=required` or `/DEPS=all` is given. Node.js
+  and the Visual C++ libraries make Windows ask for administrator rights:
+  that prompt comes from their own installers, after the tick.
+  A test copy takes `/DEPSFAKE=<ini file>` (what counts as found) and
+  `/DEPSDRY=<report file>` (download and check, but install nothing): try
+  the page with those, never by installing a program on the owner's PC.
 - The installer (`app/installer/nottee.iss`) asks whether to install for the
   current user (the default, no administrator rights) or for all users (the
   owner asked for that choice on 24 December 2026; Windows then asks for
-  administrator rights). It asks for those rights in no other case. In an
+  administrator rights). The installer itself asks for those rights in no other case. In an
   all-users install only `engine` in the program folder is writable by the
   PC's users (the engine's setup runs without administrator rights), and the
   app itself is started as the ordinary user, never elevated. The installer

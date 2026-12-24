@@ -1,7 +1,9 @@
 @echo off
 rem Builds the nottee installer: app\installer\out\nottee-setup-<version>.exe.
 rem It first builds the Windows app (build.cmd), then packs it with the hub,
-rem the extensions, the engine's source and a copy of this PC's Node.
+rem the extensions and the engine's source. The installer brings no Node.js:
+rem its page "Programs nottee needs" is made from dependencies.json (by
+rem scripts\make-installer-deps.js) and installs or updates the PC's own.
 rem Needs Inno Setup 6 (https://jrsoftware.org/isinfo.php), looked for in
 rem app\.tools\innosetup, on PATH and in the usual install folders.
 rem   build-installer.cmd         the real installer
@@ -23,7 +25,7 @@ if not exist "%ISCC%" (
 set "NODE="
 for %%I in (node.exe) do set "NODE=%%~$PATH:I"
 if not defined NODE (
-  echo Node.js was not found on PATH. The installer bundles this PC's node.exe.
+  echo Node.js was not found on PATH. The build scripts need it.
   exit /b 1
 )
 "%NODE%" -e "process.exit(Number(process.versions.node.split('.')[0])>=20?0:1)"
@@ -37,12 +39,15 @@ if not defined VERSION (
   exit /b 1
 )
 
+"%NODE%" "%~dp0..\scripts\make-installer-deps.js"
+if errorlevel 1 exit /b 1
+
 call "%~dp0build.cmd"
 if errorlevel 1 exit /b 1
 
 set "EXTRA="
 if /i "%~1"=="test" set "EXTRA=/DTestBuild"
-"%ISCC%" /Qp %EXTRA% "/DNodeExe=%NODE%" "/DAppVersion=%VERSION%" "%~dp0installer\nottee.iss"
+"%ISCC%" /Qp %EXTRA% "/DAppVersion=%VERSION%" "%~dp0installer\nottee.iss"
 if errorlevel 1 exit /b 1
 echo.
 echo Built: %~dp0installer\out

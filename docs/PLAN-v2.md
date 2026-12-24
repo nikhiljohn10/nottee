@@ -840,6 +840,39 @@ when Windows names another default for its kind. Before, the recorder
 looked in the device list it had read at the start, so a microphone plugged
 in later, or one that came back under another name, was never found.
 
+### Added on 24 December 2026: the installer's page for the programs nottee needs (version 1.3.7)
+
+The owner did not want a second copy of Node.js on a PC, and asked for a
+page that shows what is there, installs or updates what is ticked, and for
+one public file that names everything nottee downloads.
+
+- **`dependencies.json`** in the repository root is that file: programs
+  (Node.js, Python 3.11, WebView2 runtime, Visual C++ libraries, NVIDIA
+  driver) with the lowest version that works, the recommended one, the
+  address, size and checksum; the pinned Python package files; the models;
+  the package mirror. `scripts/make-installer-deps.js` turns it into the
+  installer's table at build time.
+- **The page** lists each program with the version found. A missing Node.js
+  is ticked and cannot be unticked; everything else can. Recommended
+  versions on 24 December 2026: Node.js 26.15.1 (Active LTS) for a PC
+  without Node.js, 24.24.0 and 22.24.0 for PCs that have those lines,
+  Python 3.11.9. nottee's tests pass on Node.js 22, 24 and 26.
+- **The installer no longer bundles Node.js** (its file is 62 MB instead of
+  83 MB) and removes the copy an older version left in `runtime\`.
+- **Verified** with a test copy in a throwaway folder, as dry runs (download
+  and checksum, but nothing installed): what this PC has was read correctly;
+  seven made-up situations (everything missing, Node.js too old, on a line
+  that is no longer supported, on line 24, from another tool, from another
+  tool and too old, an old NVIDIA driver) gave the intended decisions; the
+  four downloads arrived and passed their checks; with Node.js missing and
+  nothing ticked the installer stopped and left the program folder alone.
+  The page and the summary page were looked at in pictures of the window.
+- **Not verified:** a program really being installed or updated by the page
+  (the Node.js, Python, WebView2 and Visual C++ installers were never
+  started), the Windows permission prompt, a tick being changed by hand, an
+  all-users install, a download that fails half-way, and the app starting
+  right after Node.js was installed for the first time.
+
 ### Deferred to v3: training on the checked lines
 
 The owner's plan: listen to each line, choose whether Meet or Whisper was

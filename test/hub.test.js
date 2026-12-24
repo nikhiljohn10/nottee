@@ -616,6 +616,55 @@ test('a backup.json that was tampered with cannot make a restore or a backup tou
   assert.equal(fs.readFileSync(path.join(tmp, 'keep.md'), 'utf8'), 'keep');
 });
 
+test('dependencies.json, the public list of what nottee downloads, says what the code says', () => {
+  const root = path.join(__dirname, '..');
+  const list = JSON.parse(fs.readFileSync(path.join(root, 'dependencies.json'), 'utf8'));
+  const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+
+  // Every download has an https address, and a checksum or a reason why not.
+  const ids = list.programs.map((p) => p.id);
+  assert.deepEqual(ids, ['node', 'python', 'webview2', 'vcredist', 'nvidia']);
+  for (const program of list.programs) {
+    for (const offer of program.offers) {
+      assert.match(offer.url, /^https:\/\//, `${program.id}: ${offer.url}`);
+      if (offer.sha256) assert.match(offer.sha256, /^[0-9a-f]{64}$/, program.id);
+      else assert.ok(program.checksumNote, `${program.id}: no checksum and no reason`);
+    }
+    if (program.offers.length) assert.equal(program.offers.filter((o) => o.default).length, 1, `${program.id}: one default offer`);
+  }
+  const node = list.programs[0];
+  assert.ok(node.required);
+  for (const offer of node.offers) {
+    assert.ok(offer.url.startsWith(`https://nodejs.org/dist/v${offer.version}/`), offer.url);
+    assert.equal(Number(offer.version.split('.')[0]), offer.line);
+  }
+  // The lowest Node.js is the one package.json names.
+  assert.equal(`>=${node.minimum.split('.')[0]}`, JSON.parse(read('package.json')).engines.node);
+
+  // The engine's own copies of the model and driver facts.
+  const preflight = read('engine/preflight.py');
+  const [whisper, embedding, splitting] = list.models;
+  assert.ok(preflight.includes(`"revision": "${whisper.revision}"`));
+  assert.ok(preflight.includes(`"model_bin_sha256": "${whisper.sha256}"`));
+  assert.ok(preflight.includes(whisper.source.replace('https://huggingface.co/', '')));
+  assert.ok(preflight.includes(`"sha256": "${embedding.sha256}"`));
+  for (const model of [embedding, splitting]) {
+    assert.ok(preflight.replace(/"\s*\n\s*"/g, '').includes(model.source), model.source);
+    assert.ok(preflight.includes(String(model.bytes).replace(/\B(?=(\d{3})+(?!\d))/g, '_')), `${model.name}: size`);
+  }
+  const driver = list.programs.find((p) => p.id === 'nvidia').minimum.split('.').map(Number);
+  assert.ok(preflight.includes(`MIN_DRIVER = (${driver[0]}, ${driver[1]})`));
+
+  // The pinned packages and the mirror.
+  for (const file of list.pythonPackages.pinnedIn) assert.ok(fs.existsSync(path.join(root, file)), file);
+  const setup = read('engine/setup.cmd');
+  for (const file of list.pythonPackages.pinnedIn) assert.ok(setup.includes(path.basename(file)), `setup.cmd installs ${file}`);
+  const mirror = list.pythonPackages.mirrors[0].url;
+  assert.match(mirror, /^https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9._~-]+)*\/packages\/$/, 'the form engine/fetch_wheels.py accepts');
+  assert.ok(read('server/public/v2.js').includes(list.pythonPackages.mirrors[0].name), 'the Setup page names the same mirror');
+  assert.ok(!read('server/v2.js').includes(mirror), 'the hub reads the mirror from the list, not from a copy');
+});
+
 test('backups of older and newer versions: older settings are brought up, unknown things are kept, and only a format that cannot be read is refused', async () => {
   const root = path.join(tmp, 'backups', 'nottee-backup');
   const manifestFile = path.join(root, 'backup.json');

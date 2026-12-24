@@ -24,6 +24,7 @@ app/dist/
 
 app/.tools/
 app/installer/out/
+app/installer/deps.generated.iss
 
 # Store upload packages made by npm run pack:ext
 extension/dist/

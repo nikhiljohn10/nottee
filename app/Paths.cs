@@ -107,7 +107,9 @@ public sealed class Paths
 
     private static readonly Regex FullPath = new(@"^([A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*\\[^\\/])", RegexOptions.CultureInvariant);
 
-    // A Node that ships next to nottee (runtime\node.exe) wins over the one on PATH.
+    // nottee runs on the PC's own Node.js (the installer's page "Programs
+    // nottee needs" sees to it). A runtime\node.exe next to nottee, as older
+    // installers left it, still wins when it is there.
     private static string FindNode(string root)
     {
         if (root != "")
@@ -124,6 +126,18 @@ public sealed class Paths
             }
             catch { /* a broken PATH entry */ }
         }
+        // Right after the installer put Node.js on the PC, this program may
+        // still have the PATH from before. Node.js's own installer records
+        // where it is.
+        try
+        {
+            using var key = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64).OpenSubKey(@"SOFTWARE\Node.js");
+            var dir = key?.GetValue("InstallPath") as string;
+            if (!string.IsNullOrWhiteSpace(dir) && File.Exists(Path.Combine(dir, "node.exe"))) return Path.Combine(dir, "node.exe");
+        }
+        catch { /* no such entry */ }
+        var usual = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
+        if (File.Exists(usual)) return usual;
         return "";
     }
 }

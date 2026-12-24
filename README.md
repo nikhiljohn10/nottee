@@ -202,16 +202,34 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.3.6.exe` installs nottee like any other
-Windows program: the app, the hub, both browser extensions, the engine's
-source and its own copy of Node. The PC needs neither Node nor the nottee
-source folder afterwards. Build it with (needs
+`app\installer\out\nottee-setup-1.3.7.exe` installs nottee like any other
+Windows program: the app, the hub, both browser extensions and the engine's
+source. It brings no Node.js of its own: it uses the one on the PC and
+installs or updates it when you tick that (see the next point). Build it
+with (needs
 [Inno Setup 6](https://jrsoftware.org/isinfo.php) besides the .NET 10 SDK):
 
 ```
 app\build-installer.cmd
 ```
 
+- **The page "Programs nottee needs"** shows what is on the PC and which
+  version: Node.js, Python 3.11, the WebView2 runtime, the Visual C++
+  libraries and the NVIDIA driver. For each it gives the lowest version
+  that works and the recommended one. What you tick is downloaded from its
+  maker's own site, checked against the maker's checksum where one exists,
+  and installed, with a progress bar; untick what you do not want. Only
+  Node.js is needed for nottee to run at all, so a missing Node.js stays
+  ticked. A Node.js that is there is updated within its own line (22 stays
+  22); one that came from another tool such as nvm is used as it is.
+  Installing Node.js or the Visual C++ libraries makes Windows ask for
+  administrator rights. A silent install installs none of them unless
+  `/DEPS=required` or `/DEPS=all` is given, and stops when Node.js is
+  missing.
+- **Everything nottee downloads is listed in one public file,**
+  [`dependencies.json`](dependencies.json): each program and model, its
+  lowest and recommended version, the address, the size, the checksum, and
+  the package mirror. The installer's page is made from that file.
 - **Its first box asks who to install for.** "Install for me only" is the
   default: it asks for no administrator rights and proposes
   `%LOCALAPPDATA%\Programs\nottee`. "Install for all users" makes Windows ask
@@ -236,7 +254,8 @@ app\build-installer.cmd
 - **Removing** it (Windows Settings, Apps) deletes the program folder, the
   engine's Python environment and its start-at-login entry. Your meetings
   folder is left exactly as it is.
-- **Recording** still needs Python 3.11 and the one-time setup: press
+- **Recording** needs Python 3.11 (the page above can install it) and the
+  one-time setup: press
   **Install the recording engine** on the Setup page, or start "Set up
   recording" from the Start menu.
 - **The browser extension** is loaded from the program folder
@@ -502,6 +521,7 @@ engine/      v2 (Python): nottee_engine/ (recorder, Whisper, echo removal, speak
              setup.cmd, preflight.cmd, preflight.py, pinned requirements
              fetch_wheels.py (downloads the packages so a download can be continued)
 app/         the Windows app and its installer
+dependencies.json   everything nottee downloads: versions, addresses, checksums, the mirror
 docs/        RESEARCH.md: how Carly does it, the options, and why nottee is built this way
              PLAN-v2.md: the plan for local recording, Whisper and speaker recognition,
              and what was built and verified, version by version

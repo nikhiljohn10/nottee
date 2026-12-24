@@ -1309,7 +1309,15 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   // A mirror of the package server, used only when the owner ticked it for
   // this run. Every file is still checked against pypi.org's checksum.
-  const PACKAGE_MIRROR = 'https://pypi.tuna.tsinghua.edu.cn/packages/';
+  // The mirror's address is in dependencies.json, the public list of
+  // everything nottee downloads. Without that file there is no mirror.
+  const PACKAGE_MIRROR = (() => {
+    try {
+      const list = JSON.parse(fs.readFileSync(path.join(root, 'dependencies.json'), 'utf8'));
+      const url = String(list.pythonPackages.mirrors[0].url || '');
+      return /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~\/-]*packages\/$/.test(url) ? url : '';
+    } catch { return ''; }
+  })();
 
   async function startSetup({ models, mirror }) {
     if (setupRun.running) throw fail(409, 'The setup is already running.');

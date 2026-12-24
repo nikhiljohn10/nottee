@@ -1,9 +1,15 @@
 ; The nottee installer (Inno Setup 6). Built by app\build-installer.cmd, which
-; passes the Node program to bundle and the version:
-;   ISCC /DNodeExe=<path to node.exe> /DAppVersion=<x.y.z> nottee.iss
+; makes deps.generated.iss from dependencies.json and passes the version:
+;   ISCC /DAppVersion=<x.y.z> nottee.iss
 ;
 ; What it installs: the Windows app, the hub, the MCP server, the two browser
-; extensions, the engine's source and its setup script, and a private Node.
+; extensions, the engine's source and its setup script.
+; It brings no Node.js of its own. Its page "Programs nottee needs" shows
+; which of Node.js, Python 3.11, the WebView2 runtime, the Visual C++
+; libraries and the NVIDIA driver are on the PC, and downloads and installs
+; what the person ticks (see dependencies.json and the [Code] section).
+; /DEPS=none, /DEPS=required or /DEPS=all decides the same on the command
+; line; a silent install without it installs none of them.
 ; What it never installs or removes: the owner's meetings and settings. Those
 ; live in a folder of their own (asked for on a page of this installer), whose
 ; place is written to "nottee.home" in the program folder.
@@ -19,9 +25,6 @@
 ; nottee.exe, which makes that copy's "Start at login" use the entry name
 ; "nottee test" and never the real "nottee" (see app\Autostart.cs).
 
-#ifndef NodeExe
-  #error Pass /DNodeExe=<path to node.exe>
-#endif
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
@@ -88,11 +91,12 @@ Type: filesandordirs; Name: "{app}\server"
 Type: filesandordirs; Name: "{app}\mcp"
 Type: filesandordirs; Name: "{app}\extension"
 Type: filesandordirs; Name: "{app}\engine\nottee_engine"
+; Earlier versions brought a Node.js of their own. nottee now uses the one of
+; the PC, so that copy goes.
+Type: filesandordirs; Name: "{app}\runtime"
 
 [Files]
 Source: "..\dist\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#NodeExe}"; DestDir: "{app}\runtime"; DestName: "node.exe"; Flags: ignoreversion
-Source: "node-license.txt"; DestDir: "{app}\runtime"; Flags: ignoreversion
 Source: "{#Repo}\server\*"; DestDir: "{app}\server"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Repo}\mcp\*"; DestDir: "{app}\mcp"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Repo}\extension\chromium\*"; DestDir: "{app}\extension\chromium"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -106,6 +110,7 @@ Source: "{#Repo}\engine\requirements.txt"; DestDir: "{app}\engine"; Flags: ignor
 Source: "{#Repo}\engine\requirements-gpu.txt"; DestDir: "{app}\engine"; Flags: ignoreversion
 Source: "{#Repo}\engine\requirements-tools.txt"; DestDir: "{app}\engine"; Flags: ignoreversion
 Source: "{#Repo}\package.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Repo}\dependencies.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Repo}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
@@ -137,6 +142,554 @@ Type: filesandordirs; Name: "{app}\engine\nottee_engine\__pycache__"
 [Code]
 var
   HomePage: TInputDirWizardPage;
+
+{ ---------------------------------------------------------------------------
+  Programs nottee needs. The table (what, lowest version, recommended version,
+  address, checksum) comes from dependencies.json in the repository, through
+  deps.generated.iss. The page shows what is on this PC and lets the person
+  tick what to install or update. Nothing is downloaded without a tick. A
+  silent install installs none of them unless /DEPS=required or /DEPS=all is
+  given, and stops when a program nottee cannot run without is missing.
+  --------------------------------------------------------------------------- }
+const
+  daNone = 0;        { there and new enough }
+  daInstall = 1;     { not there, can be installed }
+  daMustUpdate = 2;  { there but below the lowest version that works }
+  daUpdate = 3;      { works; a newer version of the same line is recommended }
+  daMove = 4;        { works; its line is no longer supported by its maker }
+  daInfo = 5;        { missing or too old, and nottee cannot install it }
+
+type
+  TDep = record
+    Id, Name, UsedFor, Minimum, Site, Installs, RunParams: String;
+    Required, IsMsi, NeedsAdmin: Boolean;
+    Found, Managed: Boolean;
+    FoundVersion, FoundPath: String;
+    Action, Offer, ListIndex: Integer;
+    Wanted: Boolean;
+    Outcome: String;
+  end;
+  TOffer = record
+    Dep, Line, Megabytes: Integer;
+    IsDefault: Boolean;
+    Version, Status, Url, Sha256, FileName: String;
+  end;
+
+var
+  Deps: array of TDep;
+  Offers: array of TOffer;
+  DepsPage: TWizardPage;
+  DepsList: TNewCheckListBox;
+  DepsMemo: TNewMemo;
+  DepsDownload: TDownloadWizardPage;
+  DepsProgress: TOutputProgressWizardPage;
+  DepsFake, DepsDry: String;
+
+#include "deps.generated.iss"
+
+function CleanVersion(const S: String): String;
+var
+  I: Integer;
+  T: String;
+begin
+  T := Trim(S);
+  if (T <> '') and ((T[1] = 'v') or (T[1] = 'V')) then Delete(T, 1, 1);
+  Result := '';
+  for I := 1 to Length(T) do
+    if ((T[I] >= '0') and (T[I] <= '9')) or (T[I] = '.') then Result := Result + T[I]
+    else break;
+end;
+
+{ True when A is a version below B. An A that cannot be read is not "below". }
+function VersionBelow(const A, B: String): Boolean;
+var
+  X, Y: Int64;
+begin
+  Result := False;
+  if (CleanVersion(B) = '') or (CleanVersion(A) = '') then exit;
+  if not StrToVersion(CleanVersion(A), X) then exit;
+  if not StrToVersion(CleanVersion(B), Y) then exit;
+  Result := ComparePackedVersion(X, Y) < 0;
+end;
+
+function VersionLine(const S: String): Integer;
+var
+  T: String;
+begin
+  T := CleanVersion(S);
+  if Pos('.', T) > 0 then T := Copy(T, 1, Pos('.', T) - 1);
+  Result := StrToIntDef(T, 0);
+end;
+
+function FirstLineOf(const Filename, Params: String): String;
+var
+  Code: Integer;
+  Output: TExecOutput;
+begin
+  Result := '';
+  try
+    if ExecAndCaptureOutput(Filename, Params, '', SW_HIDE, ewWaitUntilTerminated, Code, Output) and (Code = 0)
+      and (GetArrayLength(Output.StdOut) > 0) then Result := Trim(Output.StdOut[0]);
+  except
+    Result := '';
+  end;
+end;
+
+function RegText(const Root: Integer; const Key, Name: String): String;
+begin
+  if not RegQueryStringValue(Root, Key, Name, Result) then Result := '';
+end;
+
+procedure DetectDep(const I: Integer);
+var
+  Dir, Fake: String;
+  Installed: Cardinal;
+begin
+  Deps[I].Found := False;
+  Deps[I].Managed := True;
+  Deps[I].FoundVersion := '';
+  Deps[I].FoundPath := '';
+  if DepsFake <> '' then
+  begin
+    { a test: what is "on the PC" comes from a file }
+    Fake := GetIniString('found', Deps[I].Id, '?', DepsFake);
+    if Fake <> '?' then
+    begin
+      Deps[I].Found := Fake <> '';
+      Deps[I].FoundVersion := Fake;
+      Deps[I].Managed := GetIniString('unmanaged', Deps[I].Id, '', DepsFake) = '';
+      exit;
+    end;
+  end;
+  if Deps[I].Id = 'node' then
+  begin
+    { put there by the Node.js installer }
+    Dir := RegText(HKLM64, 'SOFTWARE\Node.js', 'InstallPath');
+    if (Dir <> '') and FileExists(AddBackslash(Dir) + 'node.exe') then
+    begin
+      Deps[I].FoundPath := AddBackslash(Dir) + 'node.exe';
+      Deps[I].FoundVersion := RegText(HKLM64, 'SOFTWARE\Node.js', 'Version');
+    end
+    else
+    begin
+      { or by something else (nvm, a zip): nottee uses it, and never changes it }
+      Deps[I].FoundPath := FileSearch('node.exe', GetEnv('PATH'));
+      Deps[I].Managed := False;
+    end;
+    if (Deps[I].FoundPath <> '') and (CleanVersion(Deps[I].FoundVersion) = '') then
+      Deps[I].FoundVersion := FirstLineOf(Deps[I].FoundPath, '--version');
+    Deps[I].FoundVersion := CleanVersion(Deps[I].FoundVersion);
+    Deps[I].Found := (Deps[I].FoundPath <> '') and (Deps[I].FoundVersion <> '');
+  end
+  else if Deps[I].Id = 'python' then
+  begin
+    Deps[I].FoundPath := RegText(HKCU, 'SOFTWARE\Python\PythonCore\3.11\InstallPath', 'ExecutablePath');
+    Deps[I].FoundVersion := RegText(HKCU, 'SOFTWARE\Python\PythonCore\3.11', 'Version');
+    if (Deps[I].FoundPath = '') or not FileExists(Deps[I].FoundPath) then
+    begin
+      Deps[I].FoundPath := RegText(HKLM64, 'SOFTWARE\Python\PythonCore\3.11\InstallPath', 'ExecutablePath');
+      Deps[I].FoundVersion := RegText(HKLM64, 'SOFTWARE\Python\PythonCore\3.11', 'Version');
+    end;
+    Deps[I].Found := (Deps[I].FoundPath <> '') and FileExists(Deps[I].FoundPath);
+    if Deps[I].Found and (CleanVersion(Deps[I].FoundVersion) = '') then Deps[I].FoundVersion := '3.11';
+    Deps[I].FoundVersion := CleanVersion(Deps[I].FoundVersion);
+  end
+  else if Deps[I].Id = 'webview2' then
+  begin
+    Deps[I].FoundVersion := RegText(HKLM32, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv');
+    if CleanVersion(Deps[I].FoundVersion) = '' then
+      Deps[I].FoundVersion := RegText(HKCU, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv');
+    if CleanVersion(Deps[I].FoundVersion) = '' then
+      Deps[I].FoundVersion := RegText(HKLM64, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv');
+    Deps[I].FoundVersion := CleanVersion(Deps[I].FoundVersion);
+    Deps[I].Found := (Deps[I].FoundVersion <> '') and (Deps[I].FoundVersion <> '0.0.0.0');
+  end
+  else if Deps[I].Id = 'vcredist' then
+  begin
+    if RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1) then
+      Deps[I].FoundVersion := RegText(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Version')
+    else if RegQueryDWordValue(HKLM32, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1) then
+      Deps[I].FoundVersion := RegText(HKLM32, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Version');
+    Deps[I].FoundVersion := CleanVersion(Deps[I].FoundVersion);
+    Deps[I].Found := Deps[I].FoundVersion <> '';
+  end
+  else if Deps[I].Id = 'nvidia' then
+  begin
+    Deps[I].FoundPath := ExpandConstant('{sys}\nvidia-smi.exe');
+    if FileExists(Deps[I].FoundPath) then
+      Deps[I].FoundVersion := CleanVersion(FirstLineOf(Deps[I].FoundPath, '--query-gpu=driver_version --format=csv,noheader'));
+    Deps[I].Found := Deps[I].FoundVersion <> '';
+  end;
+end;
+
+function OfferFor(const I, Line: Integer; const OrDefault: Boolean): Integer;
+var
+  K: Integer;
+begin
+  Result := -1;
+  for K := 0 to GetArrayLength(Offers) - 1 do
+    if (Offers[K].Dep = I) and (Offers[K].Line = Line) then Result := K;
+  if (Result < 0) and OrDefault then
+    for K := 0 to GetArrayLength(Offers) - 1 do
+      if (Offers[K].Dep = I) and Offers[K].IsDefault then Result := K;
+end;
+
+function OfferCount(const I: Integer): Integer;
+var
+  K: Integer;
+begin
+  Result := 0;
+  for K := 0 to GetArrayLength(Offers) - 1 do
+    if Offers[K].Dep = I then Result := Result + 1;
+end;
+
+{ What can be done about one program, from what was found. }
+procedure DecideDep(const I: Integer);
+var
+  K: Integer;
+begin
+  Deps[I].Action := daNone;
+  Deps[I].Offer := -1;
+  if not Deps[I].Found then
+  begin
+    Deps[I].Offer := OfferFor(I, -1, True);
+    if Deps[I].Offer >= 0 then Deps[I].Action := daInstall else Deps[I].Action := daInfo;
+  end
+  else if VersionBelow(Deps[I].FoundVersion, Deps[I].Minimum) then
+  begin
+    Deps[I].Offer := OfferFor(I, -1, True);
+    if (Deps[I].Offer >= 0) and Deps[I].Managed then Deps[I].Action := daMustUpdate else Deps[I].Action := daInfo;
+  end
+  else if Deps[I].Managed then
+  begin
+    K := OfferFor(I, VersionLine(Deps[I].FoundVersion), OfferCount(I) = 1);
+    if K >= 0 then
+    begin
+      if (Offers[K].Version <> '') and VersionBelow(Deps[I].FoundVersion, Offers[K].Version) then
+      begin
+        Deps[I].Offer := K;
+        Deps[I].Action := daUpdate;
+      end;
+    end
+    else
+    begin
+      { its line is not one of those offered: an older line gets the offer of the default one }
+      K := OfferFor(I, -1, True);
+      if (K >= 0) and (VersionLine(Deps[I].FoundVersion) < Offers[K].Line) then
+      begin
+        Deps[I].Offer := K;
+        Deps[I].Action := daMove;
+      end;
+    end;
+  end;
+  Deps[I].Wanted := (Deps[I].Action = daInstall) or (Deps[I].Action = daMustUpdate) or (Deps[I].Action = daUpdate);
+end;
+
+function DepUsable(const I: Integer): Boolean;
+begin
+  Result := Deps[I].Found and not VersionBelow(Deps[I].FoundVersion, Deps[I].Minimum);
+end;
+
+function DepCaption(const I: Integer): String;
+var
+  Target: String;
+begin
+  Target := '';
+  if Deps[I].Offer >= 0 then Target := Offers[Deps[I].Offer].Version;
+  case Deps[I].Action of
+    daInstall:
+      if Deps[I].Required then Result := 'Install ' + Deps[I].Name + ' ' + Target + ' (nottee does not run without it)'
+      else Result := 'Install ' + Deps[I].Name + ' ' + Target;
+    daMustUpdate: Result := 'Update ' + Deps[I].Name + ' from ' + Deps[I].FoundVersion + ' to ' + Target + ' (' + Deps[I].FoundVersion + ' is too old)';
+    daUpdate: Result := 'Update ' + Deps[I].Name + ' from ' + Deps[I].FoundVersion + ' to ' + Target + ' (recommended)';
+    daMove: Result := 'Replace ' + Deps[I].Name + ' ' + Deps[I].FoundVersion + ' by ' + Target + ' (its maker no longer supports ' + IntToStr(VersionLine(Deps[I].FoundVersion)) + ')';
+    daInfo:
+      if not Deps[I].Found then Result := Deps[I].Name + ': not found'
+      else Result := Deps[I].Name + ' ' + Deps[I].FoundVersion + ': too old, needs ' + Deps[I].Minimum + ' or newer';
+  else
+    Result := Deps[I].Name + ' ' + Deps[I].FoundVersion + ': nothing to do';
+  end;
+  Result := Trim(Result);
+end;
+
+function DepDetails(const I: Integer): String;
+var
+  K: Integer;
+  NL: String;
+begin
+  NL := #13#10;
+  Result := Deps[I].Name + NL + '  ' + Deps[I].UsedFor + NL;
+  if not Deps[I].Found then Result := Result + '  On this PC: not found.' + NL
+  else if Deps[I].FoundPath <> '' then Result := Result + '  On this PC: version ' + Deps[I].FoundVersion + ' (' + Deps[I].FoundPath + ').' + NL
+  else Result := Result + '  On this PC: version ' + Deps[I].FoundVersion + '.' + NL;
+  if Deps[I].Found and not Deps[I].Managed then
+    Result := Result + '  It was not put there by its own installer, so nottee uses it as it is and does not change it.' + NL;
+  if Deps[I].Minimum <> '' then Result := Result + '  Lowest version that works: ' + Deps[I].Minimum + '.' + NL
+  else Result := Result + '  Any version works.' + NL;
+  K := Deps[I].Offer;
+  if K < 0 then K := OfferFor(I, VersionLine(Deps[I].FoundVersion), True);
+  if K >= 0 then
+  begin
+    if Offers[K].Version <> '' then Result := Result + '  Recommended: ' + Offers[K].Version + '. ' + Offers[K].Status + '.' + NL;
+    if Deps[I].Offer >= 0 then
+    begin
+      Result := Result + '  Download: ' + Offers[K].Url + ' (about ' + IntToStr(Offers[K].Megabytes) + ' MB)' + NL;
+      if Offers[K].Sha256 <> '' then Result := Result + '  Checked against the SHA-256 its maker publishes: ' + Offers[K].Sha256 + NL
+      else Result := Result + '  No fixed checksum: this address always gives the newest version. It is fetched over HTTPS.' + NL;
+      Result := Result + '  ' + Deps[I].Installs + NL;
+    end;
+  end
+  else if Deps[I].Action = daInfo then
+    Result := Result + '  ' + Deps[I].Installs + ' ' + Deps[I].Site + NL;
+end;
+
+procedure DepsPageClick(Sender: TObject);
+begin
+  { nothing to do: the ticks are read when Install is pressed }
+end;
+
+procedure BuildDepsPage(const AfterID: Integer);
+var
+  I: Integer;
+  Intro: TNewStaticText;
+  Sub, Details: String;
+  CanTick: Boolean;
+begin
+  DepsPage := CreateCustomPage(AfterID, 'Programs nottee needs',
+    'What is on this PC, and what can be installed or updated for you.');
+  Intro := TNewStaticText.Create(DepsPage);
+  Intro.Parent := DepsPage.Surface;
+  Intro.AutoSize := False;
+  Intro.WordWrap := True;
+  Intro.SetBounds(0, 0, DepsPage.SurfaceWidth, ScaleY(44));
+  Intro.Caption := 'Ticked programs are downloaded from their makers'' own sites and installed when you press Install. ' +
+    'Untick what you do not want. Windows may ask for permission. The full list, with every address and checksum, is in dependencies.json.';
+  DepsList := TNewCheckListBox.Create(DepsPage);
+  DepsList.Parent := DepsPage.Surface;
+  DepsList.SetBounds(0, ScaleY(48), DepsPage.SurfaceWidth, ScaleY(96));
+  DepsList.OnClickCheck := @DepsPageClick;
+  DepsMemo := TNewMemo.Create(DepsPage);
+  DepsMemo.Parent := DepsPage.Surface;
+  DepsMemo.SetBounds(0, ScaleY(150), DepsPage.SurfaceWidth, DepsPage.SurfaceHeight - ScaleY(150));
+  DepsMemo.ReadOnly := True;
+  DepsMemo.ScrollBars := ssVertical;
+  DepsMemo.WordWrap := True;
+  Details := '';
+  for I := 0 to GetArrayLength(Deps) - 1 do
+  begin
+    Sub := '';
+    if (Deps[I].Offer >= 0) and (Deps[I].Action <> daNone) then Sub := IntToStr(Offers[Deps[I].Offer].Megabytes) + ' MB';
+    { a program nottee cannot run without stays ticked }
+    CanTick := (Deps[I].Action = daUpdate) or (Deps[I].Action = daMove) or
+      (((Deps[I].Action = daInstall) or (Deps[I].Action = daMustUpdate)) and not Deps[I].Required);
+    Deps[I].ListIndex := DepsList.AddCheckBox(DepCaption(I), Sub, 0, Deps[I].Wanted, CanTick, False, False, nil);
+    if Details <> '' then Details := Details + #13#10;
+    Details := Details + DepDetails(I);
+  end;
+  DepsMemo.Text := Details;
+end;
+
+{ The ticks of the page, or what /DEPS= says. }
+procedure ReadDepsChoice;
+var
+  I: Integer;
+  Param: String;
+  Fixable: Boolean;
+begin
+  Param := Lowercase(ExpandConstant('{param:DEPS|}'));
+  if (Param = '') and WizardSilent then Param := 'none';
+  for I := 0 to GetArrayLength(Deps) - 1 do
+  begin
+    Fixable := (Deps[I].Action = daInstall) or (Deps[I].Action = daMustUpdate);
+    if Param = 'none' then Deps[I].Wanted := False
+    else if Param = 'required' then Deps[I].Wanted := Fixable and Deps[I].Required
+    else if Param = 'all' then Deps[I].Wanted := Fixable or (Deps[I].Action = daUpdate)
+    else if DepsList <> nil then Deps[I].Wanted := (Deps[I].Offer >= 0) and (Deps[I].Action <> daNone) and DepsList.Checked[Deps[I].ListIndex];
+  end;
+end;
+
+function DepsSummary(const NewLine, Space: String): String;
+var
+  I: Integer;
+begin
+  Result := '';
+  ReadDepsChoice;
+  for I := 0 to GetArrayLength(Deps) - 1 do
+    if Deps[I].Wanted then Result := Result + Space + DepCaption(I) + NewLine;
+  if Result <> '' then Result := 'Programs to download and install first:' + NewLine + Result;
+end;
+
+procedure WriteDepsReport;
+var
+  I: Integer;
+  Version: String;
+  Lines: TArrayOfString;
+begin
+  if DepsDry = '' then exit;
+  SetArrayLength(Lines, GetArrayLength(Deps));
+  for I := 0 to GetArrayLength(Deps) - 1 do
+  begin
+    Version := '';
+    if Deps[I].Offer >= 0 then Version := Offers[Deps[I].Offer].Version;
+    Lines[I] := Deps[I].Id + '|found=' + Deps[I].FoundVersion + '|action=' + IntToStr(Deps[I].Action) +
+      '|wanted=' + IntToStr(Ord(Deps[I].Wanted)) + '|offer=' + Version + '|' + Deps[I].Outcome;
+  end;
+  SaveStringsToFile(DepsDry, Lines, False);
+end;
+
+function RunOneDep(const I: Integer; var NeedsRestart: Boolean): Boolean;
+var
+  K, Code: Integer;
+  Path, Params: String;
+  Started: Boolean;
+begin
+  K := Deps[I].Offer;
+  Path := ExpandConstant('{tmp}\') + Offers[K].FileName;
+  Params := Deps[I].RunParams;
+  if (Deps[I].Id = 'python') and IsAdminInstallMode then
+  begin
+    StringChangeEx(Params, 'InstallAllUsers=0', 'InstallAllUsers=1', True);
+    StringChangeEx(Params, 'InstallLauncherAllUsers=0', 'InstallLauncherAllUsers=1', True);
+  end;
+  if DepsDry <> '' then
+  begin
+    { a test: everything but the installation itself }
+    Deps[I].Outcome := 'would run: ' + ExtractFileName(Path) + ' ' + Params + '|downloaded=' + IntToStr(Ord(FileExists(Path)));
+    Result := True;
+    exit;
+  end;
+  Code := -1;
+  if Deps[I].IsMsi then
+    Started := Exec(ExpandConstant('{sys}\msiexec.exe'), '/i "' + Path + '" ' + Params, '', SW_SHOW, ewWaitUntilTerminated, Code)
+  else
+    Started := ShellExec('', Path, Params, '', SW_SHOW, ewWaitUntilTerminated, Code);
+  { 3010: done, Windows wants a restart. 1638: a newer version is already there. }
+  Result := Started and ((Code = 0) or (Code = 3010) or (Code = 1638));
+  if Started and (Code = 3010) then NeedsRestart := True;
+  if Result then
+  begin
+    DetectDep(I);
+    Deps[I].Outcome := 'installed';
+    Log(Deps[I].Name + ': installed, now ' + Deps[I].FoundVersion);
+  end
+  else if Started and (Code = 1602) then Deps[I].Outcome := 'was cancelled'
+  else if Started then Deps[I].Outcome := 'its installer ended with code ' + IntToStr(Code)
+  else Deps[I].Outcome := 'its installer could not be started: ' + SysErrorMessage(Code);
+end;
+
+{ Downloads and installs what was ticked. '' when nottee can be installed. }
+function InstallDeps(var NeedsRestart: Boolean): String;
+var
+  I, Count, Done: Integer;
+  Problem, Failed, Missing: String;
+  NeedOne: Boolean;
+begin
+  Result := '';
+  ReadDepsChoice;
+  Count := 0;
+  NeedOne := False;
+  for I := 0 to GetArrayLength(Deps) - 1 do
+    if Deps[I].Wanted then
+    begin
+      Count := Count + 1;
+      if Deps[I].Required then NeedOne := True;
+    end;
+  Problem := '';
+  if Count > 0 then
+  begin
+    DepsDownload.Clear;
+    for I := 0 to GetArrayLength(Deps) - 1 do
+      if Deps[I].Wanted then
+        DepsDownload.Add(Offers[Deps[I].Offer].Url, Offers[Deps[I].Offer].FileName, Offers[Deps[I].Offer].Sha256);
+    DepsDownload.Show;
+    try
+      try
+        DepsDownload.Download;
+      except
+        if DepsDownload.AbortedByUser then Problem := 'The download was cancelled.'
+        else Problem := AddPeriod(DepsDownload.LastBaseNameOrUrl + ': ' + GetExceptionMessage);
+      end;
+    finally
+      DepsDownload.Hide;
+    end;
+    if Problem <> '' then
+    begin
+      Log('Programs: ' + Problem);
+      for I := 0 to GetArrayLength(Deps) - 1 do
+        if Deps[I].Wanted then Deps[I].Outcome := 'not downloaded';
+      if not NeedOne then
+        SuppressibleMsgBox('The programs you ticked could not be downloaded, so they were not installed:' + #13#10 + #13#10 +
+          Problem + #13#10 + #13#10 + 'nottee itself is installed now. Run this installer again later to add them.',
+          mbInformation, MB_OK, IDOK);
+    end
+    else
+    begin
+      Failed := '';
+      Done := 0;
+      DepsProgress.SetProgress(0, Count);
+      DepsProgress.Show;
+      try
+        for I := 0 to GetArrayLength(Deps) - 1 do
+          if Deps[I].Wanted then
+          begin
+            DepsProgress.SetText('Installing ' + Deps[I].Name + ' ' + Offers[Deps[I].Offer].Version + ' ...',
+              'Its own window shows how far it is. Windows may ask for permission.');
+            if not RunOneDep(I, NeedsRestart) then
+              Failed := Failed + Deps[I].Name + ': ' + Deps[I].Outcome + '.' + #13#10;
+            Done := Done + 1;
+            DepsProgress.SetProgress(Done, Count);
+          end;
+      finally
+        DepsProgress.Hide;
+      end;
+      if Failed <> '' then Log('Programs not installed: ' + Failed);
+      Problem := Failed;
+    end;
+  end;
+  WriteDepsReport;
+  if DepsDry <> '' then exit;
+  { nottee cannot run without these }
+  Missing := '';
+  for I := 0 to GetArrayLength(Deps) - 1 do
+    if Deps[I].Required and not DepUsable(I) then
+    begin
+      if Deps[I].Found then Missing := Missing + Deps[I].Name + ' ' + Deps[I].FoundVersion + ' is too old: ' + Deps[I].Minimum + ' or newer is needed.'
+      else Missing := Missing + Deps[I].Name + ' is not on this PC.';
+      Missing := Missing + ' Get it from ' + Deps[I].Site + #13#10;
+    end;
+  if Missing <> '' then
+  begin
+    Result := 'nottee cannot run yet:' + #13#10 + #13#10 + Missing;
+    if Problem <> '' then Result := Result + #13#10 + Problem;
+    Result := Result + #13#10 + 'Nothing of nottee was installed. Install the program named above, or start this installer again and leave it ticked.';
+  end
+  else if (Problem <> '') and (Count > 0) and NeedOne = False and (Pos('downloaded', Problem) = 0) then
+    SuppressibleMsgBox('Not everything you ticked was installed:' + #13#10 + #13#10 + Problem + #13#10 +
+      'nottee itself is installed now. Run this installer again later to add what is missing.', mbInformation, MB_OK, IDOK);
+end;
+
+procedure InitDeps(const AfterID: Integer);
+var
+  I: Integer;
+begin
+  DepsFake := '';
+  DepsDry := '';
+#ifdef TestBuild
+  DepsFake := ExpandConstant('{param:DEPSFAKE|}');
+  DepsDry := ExpandConstant('{param:DEPSDRY|}');
+#endif
+  FillDeps;
+  for I := 0 to GetArrayLength(Deps) - 1 do
+  begin
+    DetectDep(I);
+    DecideDep(I);
+  end;
+  BuildDepsPage(AfterID);
+  DepsDownload := CreateDownloadPage('Downloading the programs nottee needs', 'From their makers'' own sites. Each file is checked before it is used.', nil);
+  DepsDownload.ShowBaseNameInsteadOfUrl := True;
+  DepsProgress := CreateOutputProgressPage('Installing the programs nottee needs', 'One after the other.');
+end;
+
 
 function MarkerFile(const Dir: String): String;
 begin
@@ -249,6 +802,21 @@ begin
   if IsAdminInstallMode then
     HomePage.SubCaptionLabel.Caption := HomePage.SubCaptionLabel.Caption + #13#10 + #13#10 +
       'You are installing for all users of this PC. They share this one folder: every Windows user who starts {#AppName} reads and writes the same meetings, and needs the right to write here.';
+  InitDeps(HomePage.ID);
+end;
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+var
+  Programs: String;
+begin
+  Result := MemoDirInfo;
+  if Result <> '' then Result := Result + NewLine + NewLine;
+  Programs := Trim(HomePage.Values[0]);
+  if Programs = '' then Programs := DefaultHome();
+  Result := Result + 'Your meetings are kept in:' + NewLine + Space + Programs;
+  Programs := DepsSummary(NewLine, Space);
+  if Programs <> '' then Result := Result + NewLine + NewLine + Programs;
+  if MemoTasksInfo <> '' then Result := Result + NewLine + NewLine + MemoTasksInfo;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -375,6 +943,8 @@ begin
   Result := HomeProblem(TheHome(), App);
   if Result = '' then Result := ProgramFolderProblem(App);
   if Result = '' then Result := RightsProblem(App);
+  { only now, when nothing else stands in the way, is anything downloaded }
+  if Result = '' then Result := InstallDeps(NeedsRestart);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

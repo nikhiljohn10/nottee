@@ -1,0 +1,178 @@
+{
+  "about": "Everything nottee downloads or expects on the PC, in one place: what it is for, the lowest version that works, the version nottee recommends, where it comes from and how the file is checked. The installer's page \"Programs nottee needs\" is generated from this file (scripts/make-installer-deps.js), the hub reads the package mirror from it, and test/hub.test.js checks that the engine's own copies of these values say the same. Nothing is downloaded without a tick or a yes from the person at the PC.",
+  "checkedOn": "2026-12-24",
+  "howToUpdate": "Change a version here together with its address, size and checksum, taken from the maker's own site (the page named in \"checksums\"). Then run npm test and app\\build-installer.cmd.",
+
+  "programs": [
+    {
+      "id": "node",
+      "name": "Node.js",
+      "usedFor": "Runs nottee's hub: the part that keeps the transcripts and serves the window.",
+      "required": true,
+      "minimum": "20.0.0",
+      "whyMinimum": "The hub uses features that Node.js 20 brought. Node.js itself stopped supporting line 20 on 30 April 2026, so an update is recommended there.",
+      "maker": "OpenJS Foundation",
+      "site": "https://nodejs.org/",
+      "checksums": "https://nodejs.org/dist/v<version>/SHASUMS256.txt",
+      "supportDates": "https://github.com/nodejs/Release",
+      "installs": "For all users of the PC (C:\\Program Files\\nodejs). Windows asks for administrator rights.",
+      "run": "msiexec /i <file> /passive /norestart",
+      "needsAdministrator": true,
+      "rule": "A Node.js that is already there is updated within its own line (22 stays 22). A PC without Node.js gets the offer marked \"default\". A Node.js that was not put there by the Node.js installer (for example through nvm) is used as it is and never changed.",
+      "offers": [
+        {
+          "line": 26, "default": true, "version": "26.15.1", "status": "Active LTS (Lithium), supported until 30 April 2029",
+          "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-x64.msi",
+          "sha256": "23756b66f3818ec4a8eeb205eb7088c9559b126444cb1f63351bbe9dce78ff82", "bytes": 36802560
+        },
+        {
+          "line": 24, "version": "24.24.0", "status": "Maintenance LTS (Krypton), supported until 30 April 2028",
+          "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-x64.msi",
+          "sha256": "50f26ad6f4edf20c2e85800d344addc9c8173b174c2920cb926d4514282622c6", "bytes": 33484800
+        },
+        {
+          "line": 22, "version": "22.24.0", "status": "Maintenance LTS (Jod), supported until 30 April 2027",
+          "url": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-x64.msi",
+          "sha256": "ae552acceba3ea52df6bfd8be366d25acda0e50f18eebedb3e391dd374bafae7", "bytes": 31768576
+        }
+      ]
+    },
+    {
+      "id": "python",
+      "name": "Python",
+      "usedFor": "Runs the recording engine: recording, Whisper and speaker recognition. It has to be Python 3.11. Without it nottee keeps only the captions Meet shows.",
+      "required": false,
+      "minimum": "3.11.0",
+      "whyMinimum": "The engine's packages are pinned for Python 3.11. Another Python line (3.10, 3.12 and later) next to it does no harm but is not used.",
+      "maker": "Python Software Foundation",
+      "site": "https://www.python.org/",
+      "checksums": "https://www.python.org/downloads/release/python-3119/",
+      "checksumNote": "python.org publishes an MD5 (e8dcd502e34932eebcaf1be056d5cbcd) and the size for this file, and signs it. The SHA-256 below was computed on 24 December 2026 from a download whose MD5, size and signature (Python Software Foundation) matched.",
+      "installs": "For the current user only, without administrator rights (for all users when nottee itself is installed for all users). Not added to PATH; the \"py\" launcher is installed.",
+      "run": "<file> /passive InstallAllUsers=0 PrependPath=0 Include_launcher=1 InstallLauncherAllUsers=0 Include_test=0",
+      "needsAdministrator": false,
+      "offers": [
+        {
+          "line": 3, "default": true, "version": "3.11.9", "status": "The last Python 3.11 with an installer for Windows",
+          "url": "https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe",
+          "sha256": "5ee42c4eee1e6b4464bb23722f90b45303f79442df63083f05322f1785f5fdde", "bytes": 26216840
+        }
+      ]
+    },
+    {
+      "id": "webview2",
+      "name": "Microsoft Edge WebView2 Runtime",
+      "usedFor": "Shows nottee's window. Without it nottee still runs, and its page opens in any browser.",
+      "required": false,
+      "minimum": "",
+      "whyMinimum": "Any installed version works; the runtime keeps itself up to date.",
+      "maker": "Microsoft",
+      "site": "https://developer.microsoft.com/microsoft-edge/webview2/",
+      "checksums": "",
+      "checksumNote": "Microsoft's link always gives the newest small installer, so no checksum can be fixed here. It is downloaded over HTTPS from Microsoft.",
+      "installs": "Windows 11 has it. On Windows 10 it usually came with Windows Update.",
+      "run": "<file> /silent /install",
+      "needsAdministrator": false,
+      "offers": [
+        {
+          "line": 0, "default": true, "version": "", "status": "Always the newest",
+          "url": "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
+          "sha256": "", "bytes": 1700000
+        }
+      ]
+    },
+    {
+      "id": "vcredist",
+      "name": "Microsoft Visual C++ Redistributable (x64)",
+      "usedFor": "Libraries that some of the recording engine's packages load.",
+      "required": false,
+      "minimum": "14.0",
+      "whyMinimum": "Any 2015 to 2022 version works.",
+      "maker": "Microsoft",
+      "site": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist",
+      "checksums": "",
+      "checksumNote": "Microsoft's link always gives the newest version, so no checksum can be fixed here. It is downloaded over HTTPS from Microsoft.",
+      "installs": "For all users of the PC. Windows asks for administrator rights.",
+      "run": "<file> /install /passive /norestart",
+      "needsAdministrator": true,
+      "offers": [
+        {
+          "line": 0, "default": true, "version": "", "status": "Always the newest",
+          "url": "https://aka.ms/vs/17/release/vc_redist.x64.exe",
+          "sha256": "", "bytes": 25000000
+        }
+      ]
+    },
+    {
+      "id": "nvidia",
+      "name": "NVIDIA graphics driver",
+      "usedFor": "Lets Whisper run on the graphics card. Without an NVIDIA card Whisper runs on the processor and is much slower.",
+      "required": false,
+      "minimum": "576.02",
+      "whyMinimum": "The CUDA 12 libraries nottee uses need this driver or newer.",
+      "maker": "NVIDIA",
+      "site": "https://www.nvidia.com/drivers",
+      "checksums": "",
+      "installs": "nottee does not download or install drivers. The installer shows the version it finds; get a newer one from NVIDIA's site.",
+      "run": "",
+      "needsAdministrator": true,
+      "offers": []
+    }
+  ],
+
+  "pythonPackages": {
+    "about": "The recording engine's Python packages. Every package is pinned to an exact version in the files below. They are downloaded by engine/fetch_wheels.py only after the Setup page showed the sizes and got a yes.",
+    "pinnedIn": ["engine/requirements-tools.txt", "engine/requirements.txt", "engine/requirements-gpu.txt"],
+    "index": "https://pypi.org/",
+    "files": "https://files.pythonhosted.org/packages/",
+    "checksums": "https://pypi.org/pypi/<name>/<version>/json",
+    "checksumNote": "Each file is checked against the SHA-256 that pypi.org publishes before it is installed, also when it came from a mirror.",
+    "mirrors": [
+      {
+        "name": "Tsinghua University, China",
+        "url": "https://pypi.tuna.tsinghua.edu.cn/packages/",
+        "usedWhen": "Only when the box \"Download the packages from a mirror\" on the Setup page is ticked, for that one run. Never by default.",
+        "why": "On some networks the official file server gives well under 1 MB per second. The mirror sees the PC's internet address and which packages are fetched; it cannot change a file unnoticed."
+      }
+    ]
+  },
+
+  "models": [
+    {
+      "name": "Whisper medium, multilingual",
+      "usedFor": "Turns speech into text.",
+      "source": "https://huggingface.co/Systran/faster-whisper-medium",
+      "revision": "08e178d48790749d25932bbc082711ddcfdfbc4f",
+      "bytes": 1530571735,
+      "sha256": "9b45e1009dcc4ab601eff815b61d80e60ce3fd8c74c1a14f4a282258286b51ae",
+      "checksumNote": "The checksum is of model.bin (1,527,906,378 bytes)."
+    },
+    {
+      "name": "Voice embedding (wespeaker_en_voxceleb_resnet34_LM)",
+      "usedFor": "Recognises a person by voice.",
+      "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
+      "revision": "",
+      "bytes": 26530589,
+      "sha256": "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"
+    },
+    {
+      "name": "Speaker splitting (sherpa-onnx-pyannote-segmentation-3-0)",
+      "usedFor": "Finds out who spoke when.",
+      "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+      "revision": "",
+      "bytes": 6958444,
+      "sha256": "",
+      "checksumNote": "GitHub publishes no checksum for this file; its size is checked."
+    }
+  ],
+
+  "buildTools": {
+    "about": "Needed only to build nottee from source, not to use it.",
+    "items": [
+      { "name": ".NET SDK", "version": "10", "usedFor": "Builds the Windows app.", "site": "https://dotnet.microsoft.com/download" },
+      { "name": "NuGet packages", "version": "pinned in app/nottee.csproj", "usedFor": "Windows App SDK and the tray icon.", "site": "https://api.nuget.org/v3/index.json" },
+      { "name": "Inno Setup", "version": "6", "usedFor": "Builds the installer.", "site": "https://jrsoftware.org/isinfo.php" },
+      { "name": "Playwright with Chromium", "version": "any current", "usedFor": "The extension's end-to-end test only.", "site": "https://playwright.dev/" }
+    ]
+  }
+}
