@@ -7,6 +7,16 @@ rem their size and asking.
 rem Nothing is installed outside the nottee folder. Run it again at any time:
 rem it reuses the environment and only fetches what is missing.
 rem
+rem While it is under way the file engine\setup.unfinished exists. It is
+rem removed once the packages are installed and load. nottee does not start
+rem the engine while that file is there, and offers to continue the setup:
+rem a setup that was paused or cut off (window closed, power cut, no
+rem network) can leave an environment with only half of its packages.
+rem Continuing loses nothing: fetch_wheels.py downloads the packages into
+rem engine\.wheels and carries on in the middle of a file. If that way of
+rem downloading fails, pip downloads in its own way, which starts a file
+rem that was cut off again from zero.
+rem
 rem   setup.cmd                 asks before each download and waits for a key
 rem   setup.cmd auto models     no questions: the nottee window starts it this
 rem                             way after the owner agreed to the downloads
@@ -20,10 +30,15 @@ if defined AUTO set "MODELS=no"
 if defined AUTO if /i "%~2"=="models" set "MODELS=yes"
 set "PIPQUIET="
 if defined AUTO set "PIPQUIET=--progress-bar off --no-input"
+rem A connection that drops is tried again before a package counts as failed.
+set "PIPNET=--retries 8 --timeout 30"
 
 echo.
 echo === nottee engine setup ===
 echo.
+
+> setup.unfinished echo The setup of the nottee engine was started and has not finished.
+if not exist setup.unfinished echo NOTE: this folder cannot be written to. The steps below will say more.
 
 rem --- 1. Python 3.11, 64-bit -------------------------------------------
 set "PYCHECK=import sys; sys.exit(0 if sys.version_info[:2]==(3,11) and sys.maxsize==2**63-1 else 1)"
@@ -62,10 +77,32 @@ if not exist ".venv\Scripts\python.exe" goto venv_failed
 goto have_venv
 
 :check_venv
+rem An environment whose creation was cut off has a python.exe but no pip.
 ".venv\Scripts\python.exe" -c "%PYCHECK%" >nul 2>nul
-if not errorlevel 1 goto have_venv
+if errorlevel 1 goto broken_venv
+".venv\Scripts\python.exe" -m pip --version >nul 2>nul
+if errorlevel 1 goto broken_venv
+goto have_venv
+
+:broken_venv
+if defined AUTO goto rebuild_venv
 echo STOPPED: engine\.venv exists but is not a working Python 3.11 environment.
 echo Delete the folder engine\.venv and run this file again.
+goto fail
+
+:rebuild_venv
+echo [3/6] The environment in engine\.venv is incomplete. Making it again ...
+rmdir /s /q ".venv"
+if exist ".venv" goto venv_locked
+%PY% -m venv .venv
+if errorlevel 1 goto venv_failed
+if not exist ".venv\Scripts\python.exe" goto venv_failed
+goto have_venv
+
+:venv_locked
+echo STOPPED: the incomplete environment in engine\.venv could not be removed.
+echo A program still uses a file in it. Quit nottee, start it again and
+echo continue the setup.
 goto fail
 
 :venv_failed
@@ -90,10 +127,26 @@ echo       Press a key to start, or close this window to cancel.
 pause >nul
 
 :install_packages
-".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --only-binary=:all: -r requirements.txt
+rem Download first, in a way that can be continued, then install from the
+rem folder without the network.
+".venv\Scripts\python.exe" fetch_wheels.py .wheels requirements.txt requirements-gpu.txt
+if errorlevel 1 goto pip_online
+echo       Installing the packages ...
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --no-index --no-cache-dir --find-links .wheels --only-binary=:all: -r requirements.txt
+if errorlevel 1 goto pip_online
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --no-index --no-cache-dir --find-links .wheels --only-binary=:all: -r requirements-gpu.txt
+if errorlevel 1 goto pip_online
+goto pip_check
+
+:pip_online
+echo.
+echo       That did not work. Letting pip download in its own way ...
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% %PIPNET% --only-binary=:all: -r requirements.txt
 if errorlevel 1 goto pip_failed
-".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --only-binary=:all: -r requirements-gpu.txt
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% %PIPNET% --only-binary=:all: -r requirements-gpu.txt
 if errorlevel 1 goto pip_failed
+
+:pip_check
 ".venv\Scripts\python.exe" -m pip check
 if errorlevel 1 goto pip_failed
 
@@ -102,6 +155,10 @@ echo.
 echo [5/6] Checking the installation ...
 ".venv\Scripts\python.exe" preflight.py --check-install
 if errorlevel 1 goto install_broken
+rem The packages are in and load: from here on the engine can be started.
+del /q setup.unfinished >nul 2>nul
+rem The downloaded files are installed now and no longer needed.
+if exist ".wheels" rmdir /s /q ".wheels"
 
 rem --- 6. Models ----------------------------------------------------------
 echo.

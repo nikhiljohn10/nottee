@@ -164,6 +164,45 @@ class RecorderTests(unittest.TestCase):
             recorder_module.QUIET_AFTER_S = limit
         self.assertEqual(status["warnings"], [], "the owner listening is not a fault")
 
+    @staticmethod
+    def feed_track(arrivals):
+        """A track fed by hand: `arrivals` is a list of clock times, one per
+        chunk of 20 ms. Returns the track after all of them were placed."""
+        track = recorder_module.Track("mic", None, 1)
+        source = Source("mic", "by hand", RATE, 1)
+        track.attach(source, 0.0, 0.0)
+        chunk = np.full(RATE // 50, 8000, dtype=np.int16).tobytes()
+        pending = list(arrivals)
+        now = 0.0
+        while pending or now < arrivals[-1] + 1.0:
+            now += 0.1
+            while pending and pending[0] <= now:
+                source.chunks.append((pending.pop(0), chunk))
+            track.drain(now, 0.0)
+        track.close()
+        return track
+
+    def test_chunks_that_arrive_late_and_then_catch_up_do_not_move_the_track(self):
+        # The program stalls for 150 ms after one second: the chunks of that
+        # time wait in the device and all arrive when the stall ends.
+        arrivals = [(i + 1) * 0.02 for i in range(150)]
+        stall_end = 1.02 + 0.15
+        arrivals = [max(t, stall_end) if 1.0 < t <= stall_end else t for t in arrivals]
+        track = self.feed_track(arrivals)
+        self.assertEqual(track.gaps, 0, "silence was put in although no sound was missing")
+        self.assertEqual(track.written, 150 * RATE // 50)
+        self.assertEqual(min(track.peaks), 8000)
+
+    def test_sound_that_is_really_missing_becomes_silence_of_the_same_length(self):
+        # A loopback device: nothing plays for half a second, then it goes on.
+        arrivals = [(i + 1) * 0.02 for i in range(50)] + [1.5 + (i + 1) * 0.02 for i in range(100)]
+        track = self.feed_track(arrivals)
+        self.assertEqual(track.gaps, 1)
+        self.assertEqual(track.written, 150 * RATE // 50 + RATE // 2)
+        silent = [i for i, peak in enumerate(track.peaks) if peak == 0]
+        self.assertEqual(silent, list(range(25, 25 + len(silent))), "the silence sits where the sound was missing")
+        self.assertIn(len(silent), (12, 13))   # 0.5 s at 25 peaks per second
+
     def test_no_chunk_is_lost_between_the_device_and_the_recorder(self):
         source = Source("mic", "test", RATE, 1)
         count = 200000
@@ -482,6 +521,17 @@ class EchoTests(unittest.TestCase):
         self.assertEqual([s["text"] for s in kept], ["please remember the inspection"])
         kept, dropped = pipeline.drop_echo_lines(mic, system, {"echo": False})
         self.assertEqual((len(kept), dropped), (3, 0), "with headphones nothing is dropped")
+
+    def test_the_owner_giving_the_same_short_answer_is_kept(self):
+        info = {"echo": True, "echoShare": [0.1] * 10 + [0.7] * 10}
+        system = [{"start": 2.0, "end": 3.0, "text": "Yes."}, {"start": 12.0, "end": 13.0, "text": "Yes."}]
+        mic = [
+            {"start": 3.2, "end": 3.8, "text": "Yes."},      # the owner, right after: hardly any echo was found there
+            {"start": 12.1, "end": 13.1, "text": "Yes."},    # the loudspeaker: most of it was echo
+        ]
+        kept, dropped = pipeline.drop_echo_lines(mic, system, info)
+        self.assertEqual(dropped, 1)
+        self.assertEqual([s["start"] for s in kept], [3.2])
 
 
 def unit(vector):

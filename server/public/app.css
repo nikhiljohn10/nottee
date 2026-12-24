@@ -363,6 +363,7 @@ canvas.wave-over { display: block; width: 100%; height: 26px; background: var(--
 
 
 /* ---------- Setup: engine setup output, browsers ---------- */
+.setup-progress { display: block; width: 100%; max-width: 34rem; height: 0.9rem; margin-top: 0.75rem; accent-color: var(--action); }
 .setup-log { max-height: 18rem; overflow: auto; margin-top: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--s1); }
 .engine-setup { margin: 0.75rem 0; }
 .browsers { list-style: none; padding: 0; display: grid; gap: 1rem; }

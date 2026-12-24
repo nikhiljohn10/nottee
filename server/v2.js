@@ -11,6 +11,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const os = require('node:os');
 const { spawn } = require('node:child_process');
 
 const configFile = require('./config');
@@ -39,11 +40,18 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   let testing = false;
   // engine\setup.cmd started from the window (see "engine setup" below).
   const setupScript = process.env.NOTTEE_SETUP_CMD || path.join(root, 'engine', 'setup.cmd');
-  const setupRun = { running: false, child: null, lines: [], exitCode: null, startedAt: '', endedAt: '', error: '', stopped: false };
+  const setupRun = { running: false, child: null, lines: [], exitCode: null, startedAt: '', endedAt: '', error: '', stopped: false, progress: null };
+  // setup.cmd leaves this file while it is under way and removes it once the
+  // packages are installed and load. While it is there the engine counts as
+  // not installed: a setup that was paused, stopped or cut off has left an
+  // environment that may hold only half of its packages.
+  const setupMarker = path.join(path.dirname(setupScript), 'setup.unfinished');
+  const unfinished = () => fs.existsSync(setupMarker);
+  const UNFINISHED = 'The setup of the recording engine is not finished. Continue it on the Setup page.';
 
   const engineConfig = () => ({ ...configFile.defaults().engine, ...(getConfig().engine || {}) });
   const enginePort = () => Number(process.env.NOTTEE_ENGINE_PORT) || Number(engineConfig().port) || 4318;
-  const installed = () => fs.existsSync(python);
+  const installed = () => fs.existsSync(python) && !unfinished();
   const audioDir = (id) => {
     if (!Store.validId(id)) throw Object.assign(new Error('Invalid meeting id'), { status: 400 });
     return path.join(store.dataDir, 'audio', id);
@@ -91,7 +99,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (setupRun.running) return Promise.reject(fail(503, 'The recording engine is being set up. Nothing can be recorded until that has finished.'));
     if (!installed()) {
       engine.state = 'missing';
-      engine.error = 'The recording engine is not installed. Run engine\\setup.cmd once.';
+      engine.error = unfinished() ? UNFINISHED : 'The recording engine is not installed. Run engine\\setup.cmd once.';
       setImmediate(parkPending);
       return Promise.reject(fail(503, engine.error));
     }
@@ -127,6 +135,14 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         engine.health = null;
         if (engine.stopping || closed) {
           engine.state = 'off';
+        } else if (!wasReady && /ModuleNotFoundError|No module named/.test(engine.log.join(' '))) {
+          // The environment is there but a package is not: a setup that was
+          // cut off before this version left its mark. Treat it the same way,
+          // so the window offers to continue instead of showing a crash.
+          try { fs.writeFileSync(setupMarker, 'The engine could not load a package.\r\n'); } catch { /* the page still shows the state below */ }
+          engine.state = 'missing';
+          engine.error = UNFINISHED;
+          console.error(`[nottee] ${engine.error} (${engine.log.slice(-1)[0] || ''})`);
         } else {
           engine.state = 'failed';
           engine.error = `The engine stopped (exit code ${code}). ${engine.log.slice(-3).join(' ')}`.trim();
@@ -1032,7 +1048,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (engine.state === 'missing' && installed() && !closed && !setupRun.running) startEngine().catch(() => {});
     const live = recording.id ? store.index.get(recording.id) : null;
     return {
-      setup: { running: setupRun.running, exitCode: setupRun.exitCode, error: setupRun.error, startedAt: setupRun.startedAt, endedAt: setupRun.endedAt, stopped: setupRun.stopped },
+      setup: { running: setupRun.running, exitCode: setupRun.exitCode, error: setupRun.error, startedAt: setupRun.startedAt, endedAt: setupRun.endedAt, stopped: setupRun.stopped, unfinished: !setupRun.running && unfinished(), progress: setupRun.running ? setupRun.progress : null },
       engine: {
         state: setupRun.running ? 'setup' : engine.state,
         installed: installed(),
@@ -1150,17 +1166,148 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   // The output goes to the window line by line.
   function setupLine(text) {
     const line = String(text).replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').replace(/\s+$/, '').slice(0, 400);
+    // Lines for the progress bar are not part of what is shown as text.
+    const bytes = /^PROGRESS (\d+) (\d+) ?(.*)$/.exec(line);
+    if (bytes) {
+      track.fetch = { done: Number(bytes[1]), total: Number(bytes[2]) };
+      // The speed over the last twelve seconds or so.
+      track.samples.push({ at: Date.now(), done: track.fetch.done });
+      while (track.samples.length > 2 && track.samples[0].at < Date.now() - 12000) track.samples.shift();
+      track.step = Math.max(track.step, 4);
+      sendProgress();
+      return;
+    }
     setupRun.lines.push(line);
     if (setupRun.lines.length > 600) setupRun.lines.shift();
     broadcast({ type: 'v2:setup', line });
+    readProgress(line);
   }
 
-  async function startSetup({ models }) {
+  /* How far the setup is, worked out from what it prints.
+     The six steps of setup.cmd give the frame. Step 4 (the packages) takes
+     almost all of the time: fetch_wheels.py reports the bytes it has of
+     all the bytes there are. If the setup had to fall back to pip's own
+     download, pip names each package and the size of each file, and the
+     file being downloaded is watched as it grows on disk. */
+  const SETUP_STEPS = ['', 'Looking for Python 3.11', 'Looking for the NVIDIA driver', 'Preparing the environment', 'Downloading and installing the packages', 'Checking the installation', 'Models'];
+  const PACKAGE_BYTES = 1450e6; // what the two requirement files download, about
+  const MB = { kB: 1e3, MB: 1e6, GB: 1e9 };
+  const track = { step: 0, samples: [], fetch: null, wanted: 0, seen: new Set(), doneBytes: 0, file: '', fileBytes: 0, installing: 0, startedMs: 0, timer: null, sent: '' };
+
+  function pinnedCount() {
+    let count = 0;
+    for (const name of ['requirements.txt', 'requirements-gpu.txt']) {
+      try {
+        count += fs.readFileSync(path.join(path.dirname(setupScript), name), 'utf8').split(/\r?\n/).filter((line) => /^[A-Za-z0-9_.-]+\s*==/.test(line.trim())).length;
+      } catch { /* no such file (a test): the steps alone give the progress */ }
+    }
+    return count;
+  }
+
+  function resetProgress() {
+    Object.assign(track, { step: 0, samples: [], fetch: null, mode: '', wanted: pinnedCount(), seen: new Set(), doneBytes: 0, file: '', fileBytes: 0, installing: 0, startedMs: Date.now(), sent: '' });
+    setupRun.progress = { fraction: 0, step: 0, steps: 6, text: 'Starting' };
+    clearInterval(track.timer);
+    track.timer = setInterval(() => { if (track.file) sendProgress(); }, 1000);
+    track.timer.unref();
+  }
+
+  // pip writes the file it is downloading into a folder "pip-unpack-…" in
+  // the temporary folder. Its size is how far that download is. If pip
+  // changes this, the bar simply stands still during a file.
+  function growingBytes() {
+    let most = 0;
+    try {
+      const tmp = os.tmpdir();
+      for (const name of fs.readdirSync(tmp)) {
+        if (!name.startsWith('pip-unpack-')) continue;
+        const dir = path.join(tmp, name);
+        if (fs.statSync(dir).mtimeMs < track.startedMs - 2000) continue;
+        for (const file of fs.readdirSync(dir)) {
+          const info = fs.statSync(path.join(dir, file));
+          if (info.isFile() && info.mtimeMs > Date.now() - 15000) most = Math.max(most, info.size);
+        }
+      }
+    } catch { /* nothing to measure */ }
+    return most;
+  }
+
+  function sendProgress() {
+    const megabytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n >= 1e8 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e6).toFixed(1)} MB`);
+    let fraction = [0, 0.01, 0.02, 0.04, 0.05, 0.86, 0.88][track.step] || 0;
+    let text = SETUP_STEPS[track.step] || 'Starting';
+    if (track.step === 4 && track.fetch && !/own way/.test(track.mode || '')) {
+      const { done, total } = track.fetch;
+      if (done < total && !track.installing) {
+        fraction = 0.05 + 0.65 * (total ? done / total : 0);
+        text = `Downloading the packages: ${megabytes(done)} of ${megabytes(total)}`;
+        const first = track.samples[0];
+        const last = track.samples[track.samples.length - 1];
+        const seconds = first && last ? (last.at - first.at) / 1000 : 0;
+        if (seconds >= 2) {
+          const speed = Math.max(0, last.done - first.done) / seconds;
+          text += speed >= 1e6 ? `, ${(speed / 1e6).toFixed(1)} MB/s` : `, ${Math.round(speed / 1e3)} kB/s`;
+          const left = speed > 0 ? (total - done) / speed : Infinity;
+          if (left < 90) text += ', about a minute left';
+          else if (left < 5400) text += `, about ${Math.round(left / 60)} minutes left`;
+          else if (Number.isFinite(left)) text += `, about ${(left / 3600).toFixed(1)} hours left`;
+          else text += ', nothing is arriving at the moment';
+        }
+      } else {
+        fraction = 0.7 + 0.07 * Math.min(2, track.installing);
+        text = 'Installing the packages';
+      }
+    } else if (track.step === 4) {
+      const got = track.file ? Math.min(track.fileBytes, growingBytes()) : 0;
+      const byBytes = Math.min(1, (track.doneBytes + got) / PACKAGE_BYTES);
+      const byCount = track.wanted ? Math.min(1, track.seen.size / track.wanted) : 0;
+      // Packages that are already there print no size: the count covers them.
+      fraction = 0.05 + 0.75 * Math.max(byBytes, byCount * 0.98) + 0.03 * Math.min(2, track.installing);
+      if (track.installing && !track.file) text = 'Installing the packages';
+      else if (track.file) text = `Downloading ${track.file} (${megabytes(got)} of ${megabytes(track.fileBytes)})`;
+      if (track.wanted) text += `, package ${Math.min(track.seen.size, track.wanted)} of ${track.wanted}`;
+    }
+    const progress = { fraction: Math.round(Math.min(0.99, fraction) * 1000) / 1000, step: track.step, steps: 6, text };
+    const key = `${progress.fraction}|${progress.text}`;
+    if (key === track.sent) return;
+    track.sent = key;
+    setupRun.progress = progress;
+    broadcast({ type: 'v2:setup-progress', progress });
+  }
+
+  function readProgress(line) {
+    if (/pip download in its own way/.test(line)) track.mode = 'own way';
+    const step = /^\[(\d)\/6\]/.exec(line);
+    if (step) { track.step = Math.max(track.step, Number(step[1])); track.file = ''; }
+    const named = /^(?:Collecting|Requirement already satisfied:) ([A-Za-z0-9_.-]+)/.exec(line);
+    if (named) {
+      if (track.file) { track.doneBytes += track.fileBytes; track.file = ''; }
+      track.seen.add(named[1].toLowerCase());
+    }
+    const file = /^\s+(Downloading|Using cached) (\S+) \(([\d.]+) (kB|MB|GB)\)/.exec(line);
+    if (file && !file[2].endsWith('.metadata')) {
+      const bytes = Number(file[3]) * MB[file[4]];
+      if (file[1] === 'Downloading') { track.file = file[2].replace(/-.*$/, ''); track.fileBytes = bytes; }
+      else track.doneBytes += bytes;
+    }
+    if (/^Installing collected packages/.test(line)) {
+      if (track.file) { track.doneBytes += track.fileBytes; track.file = ''; }
+      track.installing += 1;
+    }
+    sendProgress();
+  }
+
+  // A mirror of the package server, used only when the owner ticked it for
+  // this run. Every file is still checked against pypi.org's checksum.
+  const PACKAGE_MIRROR = 'https://pypi.tuna.tsinghua.edu.cn/packages/';
+
+  async function startSetup({ models, mirror }) {
     if (setupRun.running) throw fail(409, 'The setup is already running.');
     if (recording.id || recording.starting) throw fail(409, 'A meeting is being recorded. Start the setup when it has ended.');
     if ([...jobs.values()].some((j) => j.state === 'running' || j.state === 'queued')) throw fail(409, 'A meeting is being transcribed. Start the setup when that has finished.');
     if (!fs.existsSync(setupScript)) throw fail(500, `The setup file is missing: ${setupScript}`);
     Object.assign(setupRun, { running: true, lines: [], exitCode: null, error: '', stopped: false, startedAt: new Date().toISOString(), endedAt: '' });
+    resetProgress();
     monitor.on = false;
     try { await stopEngine(); } catch { /* it was not running */ }
     broadcast({ type: 'v2:status' });
@@ -1169,7 +1316,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const command = `""${setupScript}" auto ${models ? 'models' : 'nomodels'}"`;
     const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', command], {
       cwd: path.dirname(setupScript),
-      env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' },
+      env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1', NOTTEE_PACKAGE_MIRROR: mirror ? PACKAGE_MIRROR : '' },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
       windowsVerbatimArguments: true,
@@ -1193,12 +1340,14 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       setupRun.child = null;
       setupRun.exitCode = code;
       setupRun.endedAt = new Date().toISOString();
+      clearInterval(track.timer);
+      setupRun.progress = null;
       const stopped = [...setupRun.lines].reverse().find((line) => line.startsWith('STOPPED:'));
-      setupRun.error = code === 0 ? '' : setupRun.stopped ? 'The setup was stopped.' : (message || (stopped ? stopped.replace(/^STOPPED:\s*/, '') : `The setup ended with code ${code}.`));
+      setupRun.error = code === 0 ? '' : setupRun.stopped ? 'The setup is paused.' : (message || (stopped ? stopped.replace(/^STOPPED:\s*/, '') : `The setup ended with code ${code}.`));
       if (closed) return;
       engine.restarts = 0;
-      // Start the engine again, also after a setup that failed: an engine
-      // that worked before may still work.
+      // Start the engine again. If the setup did not get through, its mark
+      // is still there and the engine counts as not installed.
       startEngine().catch(() => {}).then(() => broadcast({ type: 'v2:status' }));
       broadcast({ type: 'v2:status' });
     };
@@ -1225,7 +1374,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       const input = await body();
       // The window shows the sizes and asks before it sends this.
       if (!input || input.agreed !== true) throw fail(400, 'The setup downloads about 1.5 GB of packages. Confirm that first.');
-      await startSetup({ models: input.models === true });
+      await startSetup({ models: input.models === true, mirror: input.mirror === true });
       return send(res, 200, { ok: true, ...statusView().setup });
     }
     if (parts[0] === 'setup' && parts[1] === 'stop' && method === 'POST') return send(res, 200, { ok: true, stopped: stopSetup() });
@@ -1486,6 +1635,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     for (const timer of settleTimers.values()) clearTimeout(timer);
     if (recording.id) await stopRecording(recording.id, { transcribe: false }).catch(() => {});
     await stopEngine();
+    clearInterval(track.timer);
   }
 
   // Why the data folder should be left alone right now, or ''. Backup and

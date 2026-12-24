@@ -75,8 +75,10 @@ Name: "desktopicon"; Description: "Put a shortcut on the desktop"; Flags: unchec
 ; administrator rights cannot write. The engine's setup, which nottee starts
 ; without those rights, builds the Python environment in engine\.venv, so
 ; this one folder is opened to the PC's users. Everything else stays
-; read-only for them. A per-user install needs no such step.
-Name: "{app}\engine"; Permissions: users-modify; Check: IsAdminInstallMode
+; read-only for them. The same holds for a per-user install that was run
+; with administrator rights into such a folder (IsAdmin covers both); an
+; ordinary per-user install needs no such step.
+Name: "{app}\engine"; Permissions: users-modify; Check: IsAdmin
 
 [InstallDelete]
 ; Program files of an older version, so a file that no longer exists does not
@@ -99,6 +101,7 @@ Source: "{#Repo}\engine\nottee_engine\*"; DestDir: "{app}\engine\nottee_engine";
 Source: "{#Repo}\engine\setup.cmd"; DestDir: "{app}\engine"; Flags: ignoreversion
 Source: "{#Repo}\engine\preflight.cmd"; DestDir: "{app}\engine"; Flags: ignoreversion
 Source: "{#Repo}\engine\preflight.py"; DestDir: "{app}\engine"; Flags: ignoreversion
+Source: "{#Repo}\engine\fetch_wheels.py"; DestDir: "{app}\engine"; Flags: ignoreversion
 Source: "{#Repo}\engine\requirements.txt"; DestDir: "{app}\engine"; Flags: ignoreversion
 Source: "{#Repo}\engine\requirements-gpu.txt"; DestDir: "{app}\engine"; Flags: ignoreversion
 Source: "{#Repo}\package.json"; DestDir: "{app}"; Flags: ignoreversion
@@ -111,7 +114,10 @@ Name: "{group}\Remove {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\app\nottee.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\app\nottee.exe"; Description: "Start {#AppName}"; Flags: nowait postinstall skipifsilent
+; Started through Explorer, so nottee runs as the ordinary user also when
+; this installer itself was started with administrator rights. nottee must
+; never run elevated: its hub, its engine and the files they write would be.
+Filename: "{win}\explorer.exe"; Parameters: """{app}\app\nottee.exe"""; Description: "Start {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 ; Things made after the install that are part of the program, not the
@@ -122,6 +128,8 @@ Type: files; Name: "{app}\nottee.home"
 Type: files; Name: "{app}\app\nottee.runname"
 #endif
 Type: filesandordirs; Name: "{app}\engine\.venv"
+Type: files; Name: "{app}\engine\setup.unfinished"
+Type: filesandordirs; Name: "{app}\engine\.wheels"
 Type: filesandordirs; Name: "{app}\engine\__pycache__"
 Type: filesandordirs; Name: "{app}\engine\nottee_engine\__pycache__"
 
@@ -280,6 +288,32 @@ begin
   end;
 end;
 
+{ True when this installer, with the rights it runs with, can make files in
+  Dir (or, if Dir does not exist yet, in the nearest folder above it). }
+function CanWriteIn(const Dir: String): Boolean;
+var
+  Folder, Probe: String;
+begin
+  Folder := RemoveBackslashUnlessRoot(ExpandFileName(Dir));
+  while (Folder <> '') and not DirExists(Folder) and (ExtractFileDir(Folder) <> Folder) do
+    Folder := ExtractFileDir(Folder);
+  Probe := AddBackslash(Folder) + 'nottee-setup-probe.tmp';
+  Result := SaveStringToFile(Probe, '', False);
+  if Result then DeleteFile(Probe);
+end;
+
+{ An earlier copy that was installed with administrator rights lies in a
+  folder this installer cannot write to when it runs without them. Say so
+  before anything is replaced, instead of failing on the first file. }
+function RightsProblem(const Dir: String): String;
+begin
+  Result := '';
+  if not CanWriteIn(Dir) then
+    Result := '{#AppName} cannot write to this folder without administrator rights:' + #13#10 + Dir + #13#10 + #13#10 +
+      'Nothing was changed. Close this installer, then right-click its file and choose "Run as administrator". ' +
+      '(For a new install you can also choose another folder, or "Install for all users" in the first box.)';
+end;
+
 { Why Dir cannot be the program folder, or '' when it can.
   The installer replaces the subfolders app, server, mcp and extension of the
   program folder (see [InstallDelete]). So it only goes into a folder that is
@@ -305,6 +339,7 @@ begin
   if CurPageID = wpSelectDir then
   begin
     Problem := ProgramFolderProblem(WizardDirValue);
+    if Problem = '' then Problem := RightsProblem(WizardDirValue);
     if Problem <> '' then
     begin
       { a silent install must not wait for a click: it logs the text and stops }
@@ -338,6 +373,7 @@ begin
   App := ExpandConstant('{app}');
   Result := HomeProblem(TheHome(), App);
   if Result = '' then Result := ProgramFolderProblem(App);
+  if Result = '' then Result := RightsProblem(App);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

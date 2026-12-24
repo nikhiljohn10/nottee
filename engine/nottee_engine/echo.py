@@ -3,7 +3,7 @@
 With loudspeakers the microphone also records what the computer plays. The
 system track holds that same sound cleanly, so it can be subtracted:
 
-  1. find the delay between the two tracks,
+  1. follow the delay between the two tracks through the recording,
   2. learn, per frequency band, how loud the system sound arrives at the
      microphone (the room's "echo path"),
   3. attenuate every moment and frequency of the microphone track that the
@@ -28,48 +28,110 @@ OVERSUBTRACT = 2.5
 FLOOR = 0.05
 
 
-def _envelope(x: np.ndarray, step: int) -> np.ndarray:
-    usable = (len(x) // step) * step
-    return np.abs(x[:usable]).reshape(-1, step).mean(axis=1).astype(np.float64)
+# The delay between the two tracks is not one number. On a real recording of
+# 88 minutes (measured on 24 December 2026) it stayed put for seconds to
+# minutes and then jumped, between 70 and 380 ms: the recorder had put 100 ms
+# of silence into a track each time a chunk arrived late. One delay for the
+# whole meeting matched so badly that the meeting counted as "no echo". So the
+# delay is followed through the recording in short windows.
+TRACK_WIN_S = 4.0
+TRACK_HOP_S = 2.0
+# How far the peak of a window must stand above the rest to count. On that
+# recording 95.5% of the windows with sound were above 8; with the tracks
+# paired wrongly (what headphones give) 1.6% were.
+CLEAR_PEAK = 8.0
+ECHO_WINDOWS = 0.3          # this share of clear windows means: loudspeakers
+EARLY_S = 0.05              # the microphone may also be this much early
+
+
+def _peak(mic: np.ndarray, system: np.ndarray, rate: int, max_s: float) -> tuple[int, float]:
+    """Delay of the system sound in the microphone for one window, in samples,
+    and how clearly it stands out. Phase transform: only the timing counts,
+    not the loudness, so the peak is sharp even in a reverberant room."""
+    size = 1 << int(np.ceil(np.log2(len(mic) + len(system))))
+    cross = np.fft.rfft(mic, size) * np.conj(np.fft.rfft(system, size))
+    cross /= np.maximum(np.abs(cross), 1e-12)
+    freq = np.fft.rfftfreq(size, 1.0 / rate)
+    cross[(freq < 200) | (freq > 3800)] = 0      # where speech is
+    corr = np.fft.irfft(cross, size)
+    early, late = int(EARLY_S * rate), int(max_s * rate)
+    part = np.concatenate([corr[-early:], corr[: late + 1]])
+    at = int(np.argmax(part))
+    spread = float(np.std(part))
+    return at - early, float(part[at] / spread) if spread > 0 else 0.0
+
+
+def delay_track(mic: np.ndarray, system: np.ndarray, rate: int = TARGET_RATE, max_s: float = 0.6) -> dict:
+    """The delay of the system sound in the microphone, window by window.
+
+    `delays` holds one delay in samples per window; `hop` and `win` say where
+    the windows lie. `echo` is False with headphones: then hardly any window
+    shows a clear delay."""
+    n = min(len(mic), len(system))
+    none = {"echo": False, "correlation": 0.0, "clearShare": 0.0, "delayMs": 0, "delayMinMs": 0, "delayMaxMs": 0,
+            "delayChanges": 0, "delays": [], "hop": int(TRACK_HOP_S * rate), "win": int(TRACK_WIN_S * rate)}
+    if n < rate * 3:
+        return {**none, "reason": "too short"}
+    win = min(int(TRACK_WIN_S * rate), n)
+    hop = int(TRACK_HOP_S * rate)
+    starts = list(range(0, n - win + 1, hop))
+    level = np.array([float(np.sqrt(np.mean(np.square(system[a: a + win], dtype=np.float64)))) for a in starts])
+    if level.max() <= 0 or not mic[:n].any():
+        return {**none, "reason": "a track is silent", "hop": hop, "win": win}
+    # Windows in which the computer played something worth measuring.
+    sound = level >= max(1e-4, 0.1 * float(np.percentile(level, 95)))
+    found = np.zeros(len(starts), dtype=np.int64)
+    clear = np.zeros(len(starts), dtype=bool)
+    for k, a in enumerate(starts):
+        if not sound[k]:
+            continue
+        found[k], quality = _peak(mic[a: a + win], system[a: a + win], rate, max_s)
+        clear[k] = quality >= CLEAR_PEAK
+    share = float(clear.sum() / max(1, sound.sum()))
+    info = {**none, "hop": hop, "win": win, "correlation": round(share, 3), "clearShare": round(share, 3)}
+    if share < ECHO_WINDOWS or clear.sum() < 2:
+        return info
+    # Windows without a clear delay take the one of the nearest window that
+    # has one; a single window that disagrees with both neighbours is noise.
+    known = np.flatnonzero(clear)
+    nearest = known[np.argmin(np.abs(np.arange(len(starts))[:, None] - known[None, :]), axis=1)]
+    delays = found[nearest]
+    if len(delays) >= 3:
+        middle = np.median(np.stack([delays[:-2], delays[1:-1], delays[2:]]), axis=0).astype(np.int64)
+        delays = np.concatenate([delays[:1], middle, delays[-1:]])
+    steps = np.abs(np.diff(delays))
+    info.update({
+        "echo": True,
+        "delays": [int(d) for d in delays],
+        "delayMs": int(round(float(np.median(found[clear])) * 1000 / rate)),
+        "delayMinMs": int(round(int(delays.min()) * 1000 / rate)),
+        "delayMaxMs": int(round(int(delays.max()) * 1000 / rate)),
+        "delayChanges": int((steps > rate // 100).sum()),
+    })
+    return info
 
 
 def find_delay(mic: np.ndarray, system: np.ndarray, rate: int = TARGET_RATE, max_s: float = 0.6) -> dict:
-    """How much later the microphone has the system sound, from the loudness
-    curves in 2 ms steps. `correlation` near zero means: no echo (headphones)."""
-    step = rate // 500
-    a = _envelope(mic, step)
-    b = _envelope(system, step)
-    n = min(len(a), len(b))
-    if n < 500 * 3:
-        return {"echo": False, "correlation": 0.0, "delayMs": 0, "reason": "too short"}
-    a, b = a[:n], b[:n]
-    # Use the loudest stretch of the system track, up to two minutes.
-    window = min(n, 500 * 120)
-    if n > window:
-        # Sliding sum through a running total: fast for meetings of any length.
-        total = np.concatenate([[0.0], np.cumsum(b)])
-        starts = np.arange(0, n - window + 1, 500 * 10)
-        start = int(starts[int(np.argmax(total[starts + window] - total[starts]))])
-        a, b = a[start: start + window], b[start: start + window]
-        n = window
-    a = a - a.mean()
-    b = b - b.mean()
-    if not a.any() or not b.any():
-        return {"echo": False, "correlation": 0.0, "delayMs": 0, "reason": "a track is silent"}
-    max_lag = int(max_s * 500)
-    best, best_lag = -1.0, 0
-    for lag in range(-50, max_lag + 1):
-        if lag >= 0:
-            x, y = a[lag:], b[: n - lag]
-        else:
-            x, y = a[: n + lag], b[-lag:]
-        denom = float(np.sqrt(np.dot(x, x) * np.dot(y, y)))
-        if denom == 0:
-            continue
-        corr = float(np.dot(x, y) / denom)
-        if corr > best:
-            best, best_lag = corr, lag
-    return {"echo": best >= 0.3, "correlation": round(best, 3), "delayMs": int(best_lag * 2)}
+    """Whether the microphone holds the system sound, and the usual delay.
+    `correlation` is the share of windows with a clear delay; near zero
+    means: no echo (headphones)."""
+    info = delay_track(mic, system, rate, max_s)
+    return {k: v for k, v in info.items() if k not in ("delays", "hop", "win")}
+
+
+def align(system: np.ndarray, n: int, track: dict) -> np.ndarray:
+    """The system track moved to where the microphone hears it: each stretch
+    by the delay of the window nearest to it."""
+    aligned = np.zeros(n, dtype=np.float32)
+    delays, hop, win = track["delays"], track["hop"], track["win"]
+    for k, delay in enumerate(delays):
+        centre = k * hop + win // 2
+        a = 0 if k == 0 else centre - hop // 2
+        b = n if k == len(delays) - 1 else min(n, centre + hop - hop // 2)
+        lo, hi = max(a, delay, 0), min(b, len(system) + delay)
+        if hi > lo:
+            aligned[lo:hi] = system[lo - delay: hi - delay]
+    return aligned
 
 
 def _stft(x: np.ndarray) -> np.ndarray:
@@ -99,21 +161,15 @@ def remove_echo(mic: np.ndarray, system: np.ndarray, rate: int = TARGET_RATE) ->
     was removed (0 = nothing, 1 = everything). The transcript uses it to drop
     lines that were only echo.
     """
-    info = find_delay(mic, system, rate)
+    track = delay_track(mic, system, rate)
+    info = {k: v for k, v in track.items() if k not in ("delays", "hop", "win")}
     seconds = int(np.ceil(len(mic) / rate))
     if not info["echo"]:
         info["echoShare"] = [0.0] * seconds
         return mic, info
 
-    delay = int(info["delayMs"] * rate / 1000)
     n = len(mic)
-    aligned = np.zeros(n, dtype=np.float32)
-    if delay >= 0:
-        take = max(0, min(n - delay, len(system)))
-        aligned[delay: delay + take] = system[:take]
-    else:
-        take = max(0, min(n, len(system) + delay))
-        aligned[:take] = system[-delay: -delay + take]
+    aligned = align(system, n, track)
 
     cleaned = np.zeros(n, dtype=np.float32)
     removed = np.zeros(seconds, dtype=np.float64)

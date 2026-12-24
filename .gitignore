@@ -27,3 +27,5 @@ app/installer/out/
 
 # Store upload packages made by npm run pack:ext
 extension/dist/
+engine/setup.unfinished
+engine/.wheels/

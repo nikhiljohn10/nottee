@@ -88,11 +88,13 @@ server/public/v2.js v2 GUI: recording bar, waveform reader, People, Setup, Setti
 engine/nottee_engine/   the engine: api.py (loopback HTTP, token), recorder.py,
                     audio_io.py (WASAPI and fake devices), echo.py, transcriber.py,
                     speakers.py, people.py, pipeline.py (one process per transcription)
-engine/             setup.cmd, preflight.cmd, preflight.py, requirements.txt,
+engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
+                    (downloads the packages so a download can be continued),
+                    requirements.txt,
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (45 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (48 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -336,6 +338,27 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   download sizes and getting a yes. While it runs the engine is stopped,
   `startEngine()` refuses, and a meeting that starts is marked as not
   recorded with that reason. `setup.cmd` without arguments must keep asking.
+  "Continue" after a pause or an error in the same window sends `agreed`
+  without asking again; an unfinished setup found after a restart asks again.
+- **An unfinished setup is not an installed engine.** `setup.cmd` leaves
+  `engine\setup.unfinished` from its start until the packages are installed
+  and load. While the file is there `installed()` in `server/v2.js` is false
+  and the engine is not started. The hub writes the same file when an
+  engine cannot load a package. Do not start an engine past it.
+- **Packages are downloaded by `engine/fetch_wheels.py`** into
+  `engine\.wheels`, in pieces of 8 MB fetched 16 at a time (one connection
+  to the package server gave 80 kB/s on the owner's 34 Mbit/s line). Each
+  piece is its own `.part.<n>` file and is continued with an HTTP range; a
+  joined file gets its name only after it matches the SHA-256 that pypi.org
+  publishes. The packages are installed from there with `--no-index`. The
+  script uses only the standard library and pip's own copy of `packaging`.
+  pip's own download stays as the fallback. Pausing is ending the setup's
+  processes; nothing is suspended.
+- **The package mirror is the owner's tick for one run.** The Setup page
+  sends `mirror: true` only when its box is ticked; the hub then sets
+  `NOTTEE_PACKAGE_MIRROR` for that setup. Never switch it on by default or
+  remember it. The checksum check against pypi.org must stay: it is what
+  makes a mirror safe to use.
 - **Browsers.** `server/browsers.js` only finds browsers and opens each one's
   own fixed extensions page; nothing from a request reaches the command line,
   and no program path reaches the GUI. Do not add registry or policy writes
@@ -348,6 +371,16 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   `server/v2.js`); it never writes such a meeting off as not recorded while
   parts may be on disk. Do not flush or sync files in the capture loop: a
   short wait there shifts a track (measured on 24 December 2026).
+- **A late chunk is not missing sound.** `Track.drain()` in `recorder.py`
+  holds a chunk that arrives late for `HOLD_S` and puts silence in front of
+  it only when the chunks after it do not catch up. Putting silence in at
+  once moved the microphone track 90 times in one real meeting. Keep the
+  two unit tests for it.
+- **The echo delay changes within a meeting.** `echo.py` follows it in
+  windows (`delay_track()`); never go back to one delay for a whole
+  recording. `CLEAR_PEAK`, `ECHO_WINDOWS`, and `OWN_SHARE` and `OWN_WORDS`
+  in `pipeline.py`, were measured on a real meeting: change them only with
+  a measurement.
 - **Labelled.** A meeting is marked as labelled by itself only when the
   owner confirmed a name for every speaker group (`markLabelled()`); a name
   put there by voice does not count.

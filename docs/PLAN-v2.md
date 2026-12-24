@@ -770,6 +770,29 @@ widest compatibility between versions.
   drive; a restore on another PC; a restore between two really different
   nottee versions (the tests rewrite the manifest and settings by hand).
 
+### Added on 24 December 2026: the echo delay on a real meeting (version 1.3.3)
+
+Measured on a copy of the one real recording with both tracks (88 minutes,
+loudspeakers); the numbers and the method are in
+`docs/REVIEW-2026-12-24.md` under "Measured and fixed in version 1.3.3".
+
+- The recorder had put 100 ms of silence into the microphone track 90 times,
+  whenever a chunk arrived late. The delay between the tracks therefore
+  jumped between 70 and 380 ms, and echo removal, which used one delay for
+  the whole meeting, judged the meeting as "no echo" and did nothing.
+- `echo.py` now follows the delay in windows of 4 seconds. The limits at its
+  top (`CLEAR_PEAK`, `ECHO_WINDOWS`) come from that recording. Change them
+  only with a measurement.
+- `recorder.py` holds a late chunk back for 0.3 seconds (`HOLD_S`) and puts
+  silence in only when the chunks after it show that sound is missing.
+- `drop_echo_lines()` keeps a line of three words or fewer when the echo
+  remover found hardly any echo in it.
+- Memory: about 1.8 GB of main memory per hour of audio for one track, 3.5 GB
+  on the graphics card whatever the length.
+- Not verified: the recorder change on the real microphone, and a new real
+  call recorded with it. The owner's recording of 23 December gets the echo
+  removal through "Transcribe again".
+
 ### Deferred to v3: training on the checked lines
 
 The owner's plan: listen to each line, choose whether Meet or Whisper was

@@ -21,7 +21,7 @@ let status = null;          // answer of /api/v2/status
 let levels = null;          // latest recorder status pushed by the hub
 const jobs = new Map();     // meeting id -> { progress, step, state }
 const reader = { id: '', view: null, peaks: null, audio: {}, playing: false, span: 0, left: 0, sel: null, cuts: [], savedCuts: '[]', undo: [], redo: [], drafts: new Map(), drag: null, hideCut: false, hear: 'both', current: -1, editing: null, raf: 0, showOriginal: false, canvas: null, keyHandler: null, show: 'both', hasAudio: false };
-const setup = { devices: null, meters: false, test: null, testing: false, log: [], logFor: '' };
+const setup = { devices: null, meters: false, test: null, testing: false, log: [], logFor: '', reached: 0 };
 let people = { list: null, samples: new Map(), open: '' };
 
 const recbar = () => document.getElementById('recbar');
@@ -133,12 +133,14 @@ function renderRecbar() {
     return;
   }
   const kids = [];
-  if (engine.state === 'missing' || !engine.installed) {
+  if (engine.state === 'setup') {
+    kids.push(el('p', { class: 'rec-note warn' }, 'Setting up the recording engine. Nothing is recorded until it has finished. ', el('a', { href: '#/setup', text: 'See Setup.' })));
+  } else if (status.setup && status.setup.unfinished) {
+    kids.push(el('p', { class: 'rec-note warn' }, 'The setup of the recording engine is not finished. Nothing is recorded until it is. ', el('a', { href: '#/setup', text: 'See Setup.' })));
+  } else if (engine.state === 'missing' || !engine.installed) {
     kids.push(el('p', { class: 'rec-note warn' }, 'The recording engine is not installed. ', el('a', { href: '#/setup', text: 'See Setup.' })));
   } else if (engine.state === 'failed') {
     kids.push(el('p', { class: 'rec-note warn', text: engine.error || 'The recording engine stopped.' }));
-  } else if (engine.state === 'setup') {
-    kids.push(el('p', { class: 'rec-note warn' }, 'Setting up the recording engine. Nothing is recorded until it has finished. ', el('a', { href: '#/setup', text: 'See Setup.' })));
   } else if (engine.state !== 'ready') {
     kids.push(el('p', { class: 'rec-note', text: 'Starting the recording engine…' }));
   } else if (rec) {
@@ -211,6 +213,10 @@ export function onEvent(event) {
       box.textContent = setup.log.join('\n');
       if (atEnd) box.scrollTop = box.scrollHeight;
     }
+  } else if (event.type === 'v2:setup-progress') {
+    if (status && status.setup) status.setup.progress = event.progress;
+    setup.reached = event.progress.fraction;
+    showSetupProgress(event.progress);
   } else if (event.type === 'v2:status') {
     refresh().then(() => { if (window.location.hash.startsWith('#/setup')) ctx.rerenderSetup(); });
   }
@@ -1996,15 +2002,27 @@ function updateSetupMeters() {
 
 /* ---------- engine setup from the window ---------- */
 
-async function startEngineSetup() {
-  const yes = window.confirm('Set up the recording engine now?\n\n'
+// The bar and the line under it, written in place while the setup runs.
+function showSetupProgress(progress) {
+  const bar = document.getElementById('setup-progress');
+  const text = document.getElementById('setup-progress-text');
+  if (!bar || !text || !progress) return;
+  bar.value = progress.fraction;
+  bar.textContent = `${Math.round(progress.fraction * 100)}%`;
+  text.textContent = `${Math.round(progress.fraction * 100)}%. ${progress.step ? `Step ${progress.step} of ${progress.steps}: ` : ''}${progress.text}`;
+}
+
+// `asked`: the owner has already agreed to these downloads in this window
+// (the setup was paused or stopped on an error), so it is not asked again.
+async function startEngineSetup(asked) {
+  const yes = asked === true || window.confirm('Set up the recording engine now?\n\n'
     + 'This downloads about 1.5 GB of Python packages into the nottee program folder (about 3 GB on disk). '
     + 'If the models are not on this computer yet, it also downloads about 1.6 GB (Whisper medium and the speaker models) into your nottee data folder.\n\n'
     + 'It needs Python 3.11 and takes several minutes. Nothing is recorded while it runs.');
   if (!yes) return;
   try {
     setup.log = [];
-    await ctx.api('/api/v2/setup/start', { method: 'POST', body: { agreed: true, models: true } });
+    await ctx.api('/api/v2/setup/start', { method: 'POST', body: { agreed: true, models: true, mirror: setup.mirror === true } });
     await refresh();
   } catch (err) { ctx.toast(err.message); }
   ctx.rerenderSetup();
@@ -2014,18 +2032,34 @@ function engineSetupBox(engine) {
   const run = status.setup || {};
   const box = el('div', { class: 'engine-setup' });
   if (run.running) {
+    const progress = run.progress || { fraction: 0, step: 0, steps: 6, text: 'Starting' };
     box.append(el('p', { class: 'banner warn', text: 'Setting up the recording engine. This takes several minutes, longer on a slow connection. Nothing is recorded until it has finished. You can leave this page; the setup carries on.' }),
-      el('div', { class: 'formrow' }, el('button', { class: 'btn', type: 'button', text: 'Stop the setup', onclick: async () => {
-        if (!window.confirm('Stop the setup? What was downloaded so far is kept, and starting it again continues from there.')) return;
+      el('progress', { id: 'setup-progress', class: 'setup-progress', max: '1', value: String(progress.fraction), 'aria-label': 'Progress of the setup' }),
+      el('p', { id: 'setup-progress-text', class: 'hint', 'aria-live': 'off' }),
+      el('div', { class: 'formrow' }, el('button', { class: 'btn', type: 'button', text: 'Pause the setup', onclick: async () => {
         try { await ctx.api('/api/v2/setup/stop', { method: 'POST', body: {} }); } catch (err) { ctx.toast(err.message); }
-      } })));
+      } })),
+      el('p', { class: 'hint', text: 'Pausing keeps what is downloaded, also of the file that is under way. Continuing carries on from there.' }));
+    requestAnimationFrame(() => showSetupProgress(progress));
   } else {
-    if (run.endedAt) {
-      box.append(el('p', { class: run.exitCode === 0 ? 'seen ok' : 'banner warn', role: run.exitCode === 0 ? null : 'alert',
-        text: run.exitCode === 0 ? 'The setup finished.' : `The setup did not finish. ${run.error} The lines below say more.` }));
+    // An unfinished setup: paused here, stopped by an error, or cut off
+    // before this window was opened (the hub finds its mark on disk).
+    const paused = run.unfinished && run.endedAt && run.stopped;
+    const failed = run.endedAt && run.exitCode !== 0 && !run.stopped;
+    if (paused) {
+      box.append(el('p', { class: 'banner', text: `The setup is paused${setup.reached ? ` at ${Math.round(setup.reached * 100)}%` : ''}. What was downloaded so far is kept. Nothing can be recorded until the setup has finished.` }));
+    } else if (failed) {
+      box.append(el('p', { class: 'banner warn', role: 'alert', text: `The setup did not finish. ${run.error} The lines below say more. Continuing picks up where it stopped.` }));
+    } else if (run.unfinished) {
+      box.append(el('p', { class: 'banner', text: 'An earlier setup of the recording engine was not finished. What it downloaded is kept. Nothing can be recorded until the setup has finished.' }));
+    } else if (run.endedAt) {
+      box.append(el('p', { class: 'seen ok', text: 'The setup finished.' }));
     }
+    const again = paused || failed;
     const buttons = el('div', { class: 'formrow' },
-      el('button', { class: 'btn', type: 'button', text: engine.installed ? 'Repair or update the recording engine' : 'Install the recording engine', disabled: Boolean(status.recording), onclick: startEngineSetup }));
+      el('button', { class: run.unfinished || failed ? 'btn primary' : 'btn', type: 'button', disabled: Boolean(status.recording),
+        text: run.unfinished || failed ? 'Continue the setup' : engine.installed ? 'Repair or update the recording engine' : 'Install the recording engine',
+        onclick: () => startEngineSetup(again) }));
     if (engine.installed && engine.state === 'failed') {
       buttons.append(el('button', { class: 'btn', type: 'button', text: 'Start the engine again', onclick: async () => {
         try { await ctx.api('/api/v2/engine/start', { method: 'POST', body: {} }); } catch (err) { ctx.toast(err.message); }
@@ -2033,7 +2067,12 @@ function engineSetupBox(engine) {
         ctx.rerenderSetup();
       } }));
     }
-    box.append(buttons);
+    box.append(buttons,
+      el('p', {},
+        el('label', {},
+          el('input', { type: 'checkbox', checked: setup.mirror === true, onchange: (event) => { setup.mirror = event.target.checked; } }),
+          el('span', { text: ' Download the packages from a mirror (Tsinghua University, China)' }))),
+      el('p', { class: 'hint', text: 'Tick this when the download is slow: on some networks the official server gives well under 1 MB per second however fast the line is. Every file is still checked against the checksum the official site (pypi.org) publishes, so a mirror cannot change a file unnoticed. The mirror sees this computer\'s internet address and which packages it fetches. What is already downloaded is kept either way.' }));
   }
   if (setup.log.length && (run.running || run.endedAt)) {
     const log = el('pre', { id: 'setup-log', class: 'setup-log', tabindex: '0', 'aria-label': 'Output of the setup', text: setup.log.join('\n') });
@@ -2052,7 +2091,9 @@ export function setupSection() {
   const engine = status.engine;
   const facts = el('ul', {});
   if (!engine.installed) {
-    section.append(el('p', { class: 'seen', text: engine.state === 'setup' ? 'The recording engine is being installed.' : 'The recording engine is not installed yet. Until it is, nottee keeps only the captions Meet shows.' }),
+    section.append(el('p', { class: 'seen', text: engine.state === 'setup' ? 'The recording engine is being installed.'
+      : status.setup && status.setup.unfinished ? 'The recording engine is only partly installed. Until the setup has finished, nottee keeps only the captions Meet shows.'
+        : 'The recording engine is not installed yet. Until it is, nottee keeps only the captions Meet shows.' }),
       engineSetupBox(engine),
       el('p', { class: 'facts' }, 'It needs Python 3.11 (64-bit) and an NVIDIA graphics driver. The same setup can be run by hand: ', el('code', { text: 'engine\\setup.cmd' }), ' in the nottee folder.'));
     return section;

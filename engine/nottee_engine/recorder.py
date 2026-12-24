@@ -34,6 +34,14 @@ REOPEN_EVERY_S = 5.0
 LOW_DISK_BYTES = 2 * 1024 ** 3
 STOP_DISK_BYTES = 200 * 1024 ** 2
 TRACKS = ("mic", "system")
+# A chunk that arrives late is held back this long before silence is put in
+# front of it. A chunk is late either because sound is really missing (a
+# loopback device delivers nothing while nothing plays) or because this
+# program got to it late; then the chunks that waited in the device follow at
+# once and nothing is missing. On a real recording of 88 minutes (measured on
+# 24 December 2026) the second case put 100 ms of silence into the microphone
+# track 90 times, and each time moved that track against the other one.
+HOLD_S = 0.3
 PART_NAME = re.compile(r"^(?:mic|system)\.part(\d+)\.flac$")
 MERGE_LOCK = threading.Lock()
 EMPTY_PART_BYTES = 16384      # a FLAC file with a header and no audio is far smaller
@@ -60,6 +68,11 @@ class Track:
         self.last_chunk_at: float | None = None
         self.last_chunk_real = time.perf_counter()
         self.gaps = 0
+        self.held: list[np.ndarray] = []   # late chunks waiting for the decision
+        self.held_frames = 0
+        self.held_since = 0.0
+        self.held_lag = 0            # the smallest lag seen while holding, in frames
+        self.loudest = 0
         self.state = "absent"        # ok | silent | lost | absent | off
         self.open_error = ""
         self.last_reopen = 0.0
@@ -67,6 +80,7 @@ class Track:
     def attach(self, source: Source, now: float, t0: float) -> None:
         """Start using a (new) source. After a device change the timeline
         continues at the current clock time."""
+        self._release(False)
         self.source = source
         self.device = source.name
         self.attached_at = now
@@ -111,49 +125,77 @@ class Track:
             self.pos += n
             frames -= n
 
+    def _place(self, block: np.ndarray) -> None:
+        self.loudest = max(self.loudest, int(np.max(np.abs(block.astype(np.int32)))))
+        self._feed(block)
+        self.pos += len(block)
+
+    def _release(self, missing: bool) -> None:
+        """Write the chunks that were held back. `missing`: the device did
+        not catch up, so the time before them is filled with silence."""
+        held, lag = self.held, self.held_lag
+        self.held, self.held_frames = [], 0
+        if not held or self.resampler is None:
+            return
+        if missing and lag > 0:
+            self.pad(lag)
+            self.gaps += 1
+        for block in held:
+            self._place(block)
+
     def drain(self, now: float, t0: float, slack_s: float = 2.0) -> None:
         """Place the chunks that arrived on the timeline. A loopback device
         delivers nothing while nothing plays, and device clocks drift, so each
         chunk is checked against the wall clock: missing time becomes silence,
-        surplus samples are dropped."""
+        surplus samples are dropped. A late chunk alone proves nothing (see
+        HOLD_S): the decision waits for the chunks after it."""
         source = self.source
         if source is None:
             return
         rate, channels = source.rate, source.channels
         tolerance = int(rate * 0.1)
-        loudest = 0
+        self.loudest = 0
         for arrived, data in source.take():
             block = np.frombuffer(data, dtype=np.int16)
             n = len(block) // channels
             if n == 0:
                 continue
             block = block[: n * channels].reshape(n, channels)
-            start_by_clock = int(round((arrived - t0) * rate)) - n
-            if start_by_clock - self.pos > tolerance:
-                self.pad(start_by_clock - self.pos)
-                self.gaps += 1
-            elif self.pos - start_by_clock > rate // 4:
-                surplus = min(n, self.pos - start_by_clock)
-                block = block[surplus:]
-                if len(block) == 0:
-                    continue
-            peak = int(np.max(np.abs(block.astype(np.int32))))
-            loudest = max(loudest, peak)
-            self._feed(block)
-            self.pos += len(block)
             self.last_chunk_at = arrived
             self.last_chunk_real = time.perf_counter()
+            start_by_clock = int(round((arrived - t0) * rate)) - n
+            lag = start_by_clock - (self.pos + self.held_frames)
+            if self.held:
+                self.held.append(block)
+                self.held_frames += n
+                self.held_lag = min(self.held_lag, lag)
+                if lag <= tolerance // 2:
+                    self._release(False)       # the device caught up: nothing is missing
+                elif arrived - self.held_since >= HOLD_S:
+                    self._release(True)        # still behind: sound is missing
+            elif lag > tolerance:
+                self.held, self.held_frames = [block], n
+                self.held_since, self.held_lag = arrived, lag
+            elif -lag > rate // 4:
+                block = block[min(n, -lag):]
+                if len(block):
+                    self._place(block)
+            else:
+                self._place(block)
+        if self.held and now - self.held_since >= HOLD_S:
+            self._release(self.held_lag > tolerance // 2)
         # Nothing arrived for a while: keep the file in step with the clock.
         # The wait is generous, so a short stall of this program is never
         # mistaken for silence (that would shift the track).
         behind = int((now - t0 - slack_s) * rate) - self.pos
-        if behind > tolerance:
+        if behind > tolerance and not self.held:
             self.pad(behind)
-        self.level = loudest / 32768.0
+        self.level = self.loudest / 32768.0
         if db(self.level) > SIGNAL_DB:
             self.heard_at = now
 
     def close(self) -> None:
+        self._release(False)
         if self.resampler is not None:
             self._write(self.resampler.flush())
         if self.file is not None:
@@ -342,6 +384,7 @@ class Recorder:
         except Exception:
             pass
         track.source = None
+        track.held, track.held_frames = [], 0
         track.level = 0.0
         track.state = "failed"
 
@@ -365,6 +408,7 @@ class Recorder:
                 lost = True
             if lost:
                 source.stop()
+                track._release(False)
                 track.source = None
                 track.state = "lost"
                 track.level = 0.0

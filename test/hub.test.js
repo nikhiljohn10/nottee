@@ -379,8 +379,57 @@ test('the engine setup runs from the window, shows its output, and can fail or b
   assert.equal((await call('POST', '/api/v2/setup/stop', {})).json.stopped, true);
   run = await ended();
   assert.equal(run.stopped, true);
-  assert.equal(run.error, 'The setup was stopped.');
+  assert.equal(run.error, 'The setup is paused.');
   fs.rmSync(path.join(path.dirname(script), 'wait.txt'));
+});
+
+test('a setup that is paused or cut off is not an installed engine: the window shows how far it is and continues it', { skip: process.platform === 'win32' ? false : 'Windows only' }, async () => {
+  const dir = path.join(tmp, 'folder with space');
+  const script = path.join(dir, 'fake setup.cmd');
+  const before = fs.readFileSync(script, 'utf8');
+  // A stand-in that prints what setup.cmd and pip print, and leaves the same mark.
+  fs.writeFileSync(script, ['@echo off', '> "%~dp0setup.unfinished" echo started', 'echo [1/6] Python 3.11 found',
+    'echo [4/6] About to download and install the pinned packages:',
+    'echo       3 file(s), 1300 MB in all; 975 MB still to download.',
+    'echo PROGRESS 325000000 1300000000',
+    'if exist "%~dp0wait.txt" ping -n 30 127.0.0.1 >nul', 'echo [5/6] Checking the installation ...', 'del /q "%~dp0setup.unfinished"', 'echo Setup finished.', 'exit /b 0', ''].join('\r\n'));
+  fs.writeFileSync(path.join(dir, 'requirements.txt'), '# pinned\r\nnumpy==1.0\r\nav==2.0\r\n');
+  fs.writeFileSync(path.join(dir, 'requirements-gpu.txt'), 'nvidia-cudnn-cu12==9.10.2.21\r\n');
+  const status = async () => (await call('GET', '/api/v2/status')).json;
+  const ended = async () => { for (let i = 0; i < 100; i += 1) { const s = (await call('GET', '/api/v2/setup')).json; if (!s.running && s.endedAt) return s; await new Promise((r) => setTimeout(r, 100)); } throw new Error('the setup did not end'); };
+
+  fs.writeFileSync(path.join(dir, 'wait.txt'), '');
+  assert.equal((await call('POST', '/api/v2/setup/start', { agreed: true })).status, 200);
+  let seen;
+  for (let i = 0; i < 50; i += 1) { seen = (await status()).setup.progress; if (seen && seen.step === 4 && /Downloading/.test(seen.text)) break; await new Promise((r) => setTimeout(r, 100)); }
+  assert.equal(seen.step, 4, JSON.stringify(seen));
+  assert.equal(seen.text, 'Downloading the packages: 325 MB of 1.30 GB');
+  assert.equal(seen.fraction, 0.213, 'a quarter of the download, which is 65% of the whole setup after the first 5%');
+  // The lines for the bar are not part of the text the page shows.
+  assert.ok(!(await call('GET', '/api/v2/setup')).json.lines.some((line) => line.startsWith('PROGRESS')));
+
+  // Paused: the mark stays, the engine counts as not installed, and the hub says what to do.
+  assert.equal((await call('POST', '/api/v2/setup/stop', {})).json.stopped, true);
+  let run = await ended();
+  assert.equal(run.error, 'The setup is paused.');
+  assert.equal(run.unfinished, true);
+  assert.ok(fs.existsSync(path.join(dir, 'setup.unfinished')));
+  let now = await status();
+  assert.equal(now.engine.installed, false);
+  assert.equal(now.engine.state, 'missing');
+  assert.match(now.engine.error, /setup of the recording engine is not finished/);
+  assert.equal(now.setup.progress, null);
+
+  // Continued: it runs through and the mark is gone.
+  fs.rmSync(path.join(dir, 'wait.txt'));
+  assert.equal((await call('POST', '/api/v2/setup/start', { agreed: true })).status, 200);
+  run = await ended();
+  assert.equal(run.exitCode, 0);
+  assert.equal(run.unfinished, false);
+  assert.equal(fs.existsSync(path.join(dir, 'setup.unfinished')), false);
+  fs.writeFileSync(script, before);
+  fs.rmSync(path.join(dir, 'requirements.txt'));
+  fs.rmSync(path.join(dir, 'requirements-gpu.txt'));
 });
 
 test('the Setup page lists the browsers found and opens only their own extensions page', async () => {

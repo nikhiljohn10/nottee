@@ -202,7 +202,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.3.1.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.3.3.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions, the engine's
 source and its own copy of Node. The PC needs neither Node nor the nottee
 source folder afterwards. Build it with (needs
@@ -289,8 +289,15 @@ processor and is much slower.
    environment in `engine\.venv`, downloads the pinned packages (about 1.5 GB,
    about 3 GB on disk) and, if they are missing, the models (1.53 GB for
    Whisper medium, 33 MB for the speaker models) into `data\models`. The
-   output of the setup appears on the page while it runs, and you can stop
-   it. It stops with a message if Python 3.11 or the NVIDIA driver is missing.
+   output of the setup appears on the page while it runs, with a progress
+   bar, the megabytes downloaded, the speed and the time left. You can pause
+   it and continue later: the download carries on where it was, also after
+   nottee was closed or the connection dropped. If the official package
+   server is slow on your network, tick "Download the packages from a
+   mirror" before you start or continue; every file is still checked against
+   the checksum the official site publishes. Until the setup has finished the
+   engine counts as not installed. It stops with a message if Python 3.11 or
+   the NVIDIA driver is missing.
    Nothing is installed outside the nottee folder, and nothing is recorded
    while the setup runs.
 
