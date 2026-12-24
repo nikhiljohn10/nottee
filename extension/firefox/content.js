@@ -221,9 +221,11 @@
     document.dispatchEvent(new KeyboardEvent('keyup', init));
   }
 
-  // Switch captions on once per meeting. Never toggles when the state cannot be
-  // verified as "off", so it cannot switch them off by accident, and it leaves
-  // them alone if you turn them off yourself later.
+  // Switch captions on once per meeting. It acts only while the captions
+  // button can be found and says "off" (aria-pressed="false"). When the button
+  // cannot be found the state is unknown, and pressing the shortcut then could
+  // switch captions off: so nothing is pressed and a note asks the user. It
+  // also leaves captions alone if you turn them off yourself later.
   function ensureCaptions() {
     const c = state.captions;
     const icon = findIcon(MEET.captionIcons);
@@ -238,17 +240,20 @@
     }
     if (c.everOn) return; // they were on and someone switched them off: respect that
     const now = Date.now();
-    if (!state.settings.autoCaptions || c.attempts >= 8) {
+    const readablyOff = Boolean(button) && pressed === 'false';
+    if (!state.settings.autoCaptions || c.attempts >= 8 || !readablyOff) {
       if (!c.warned && now - c.joinedAt > 12000) {
         c.warned = true;
-        notice('nottee: captions are off. Press C to switch them on, otherwise nothing is captured.', { sticky: true, warn: true });
+        notice(readablyOff
+          ? 'nottee: captions are off. Press C in Meet to switch them on.'
+          : 'nottee cannot tell whether captions are on. If you see none, press C in Meet.', { sticky: true, warn: true });
       }
       return;
     }
     if (now - c.lastAttempt < 1600) return;
     c.lastAttempt = now;
     c.attempts += 1;
-    if (c.attempts > 4 && button && pressed === 'false' && clean(icon.textContent) === 'closed_caption_off') button.click();
+    if (c.attempts > 4 && clean(icon.textContent) === 'closed_caption_off') button.click();
     else pressCaptionsShortcut();
   }
 

@@ -16,8 +16,24 @@ ROOT_DIR = ENGINE_DIR.parent
 TARGET_RATE = 16000
 
 
+def home_dir() -> Path:
+    """The folder that holds the owner's data folder.
+
+    That is the nottee folder, unless the installer left a file "nottee.home"
+    in it naming another folder (the hub reads the same file in config.js).
+    """
+    try:
+        lines = (ROOT_DIR / "nottee.home").read_text(encoding="utf-8-sig").splitlines()
+        line = lines[0].strip() if lines else ""
+        if line and Path(line).is_absolute():
+            return Path(line)
+    except OSError:
+        pass
+    return ROOT_DIR
+
+
 def models_dir() -> Path:
-    return Path(os.environ.get("NOTTEE_MODELS_DIR") or ROOT_DIR / "data" / "models")
+    return Path(os.environ.get("NOTTEE_MODELS_DIR") or home_dir() / "data" / "models")
 
 
 def whisper_dir(model: str = "medium") -> Path:

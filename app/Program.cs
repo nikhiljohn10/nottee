@@ -25,6 +25,11 @@ public static class Program
         }
         first.Activated += (_, _) => App.Current?.ShowWindowFromAnywhere();
 
+        // Held while the app runs. The installer and the uninstaller look for
+        // it by name and ask to quit nottee first, so program files are never
+        // replaced under a running recording.
+        using var running = new Mutex(false, "nottee-app-running");
+
         Application.Start(start =>
         {
             SynchronizationContext.SetSynchronizationContext(

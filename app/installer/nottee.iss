@@ -1,0 +1,249 @@
+; The nottee installer (Inno Setup 6). Built by app\build-installer.cmd, which
+; passes the Node program to bundle and the version:
+;   ISCC /DNodeExe=<path to node.exe> /DAppVersion=<x.y.z> nottee.iss
+;
+; What it installs: the Windows app, the hub, the MCP server, the two browser
+; extensions, the engine's source and its setup script, and a private Node.
+; What it never installs or removes: the owner's meetings and settings. Those
+; live in a folder of their own (asked for on a page of this installer), whose
+; place is written to "nottee.home" in the program folder.
+;
+; It installs for the current user only and asks for no administrator rights.
+; /DTestBuild makes a copy under another name and id, for trying an install
+; without touching a real one.
+
+#ifndef NodeExe
+  #error Pass /DNodeExe=<path to node.exe>
+#endif
+#ifndef AppVersion
+  #define AppVersion "0.0.0"
+#endif
+#ifdef TestBuild
+  #define AppName "nottee test"
+  #define AppId "{{7C0E4D0B-6E0B-4B66-9C55-1E0B7B3C9A02}"
+  #define SetupName "nottee-test-setup"
+#else
+  #define AppName "nottee"
+  #define AppId "{{B6C1B1E4-3A57-4E6F-9D0C-52A7C3E1F8A1}"
+  #define SetupName "nottee-setup-" + AppVersion
+#endif
+#define Repo "..\.."
+
+[Setup]
+AppId={#AppId}
+AppName={#AppName}
+AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
+VersionInfoVersion={#AppVersion}
+VersionInfoDescription={#AppName} setup
+DefaultDirName={localappdata}\Programs\{#AppName}
+DefaultGroupName={#AppName}
+DisableProgramGroupPage=yes
+AllowNoIcons=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.17763
+AppMutex=nottee-app-running
+CloseApplications=no
+SetupIconFile=..\nottee.ico
+UninstallDisplayIcon={app}\app\nottee.exe
+UninstallDisplayName={#AppName}
+WizardStyle=modern
+Compression=lzma2/max
+SolidCompression=yes
+OutputDir=out
+OutputBaseFilename={#SetupName}
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "Put a shortcut on the desktop"; Flags: unchecked
+
+[InstallDelete]
+; Program files of an older version, so a file that no longer exists does not
+; stay behind. The engine's Python environment (engine\.venv) is kept.
+Type: filesandordirs; Name: "{app}\app"
+Type: filesandordirs; Name: "{app}\server"
+Type: filesandordirs; Name: "{app}\mcp"
+Type: filesandordirs; Name: "{app}\extension"
+Type: filesandordirs; Name: "{app}\engine\nottee_engine"
+
+[Files]
+Source: "..\dist\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#NodeExe}"; DestDir: "{app}\runtime"; DestName: "node.exe"; Flags: ignoreversion
+Source: "node-license.txt"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "{#Repo}\server\*"; DestDir: "{app}\server"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Repo}\mcp\*"; DestDir: "{app}\mcp"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Repo}\extension\chromium\*"; DestDir: "{app}\extension\chromium"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Repo}\extension\firefox\*"; DestDir: "{app}\extension\firefox"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Repo}\engine\nottee_engine\*"; DestDir: "{app}\engine\nottee_engine"; Excludes: "__pycache__\*,*.pyc"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Repo}\engine\setup.cmd"; DestDir: "{app}\engine"; Flags: ignoreversion
+Source: "{#Repo}\engine\preflight.cmd"; DestDir: "{app}\engine"; Flags: ignoreversion
+Source: "{#Repo}\engine\preflight.py"; DestDir: "{app}\engine"; Flags: ignoreversion
+Source: "{#Repo}\engine\requirements.txt"; DestDir: "{app}\engine"; Flags: ignoreversion
+Source: "{#Repo}\engine\requirements-gpu.txt"; DestDir: "{app}\engine"; Flags: ignoreversion
+Source: "{#Repo}\package.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Repo}\README.md"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\{#AppName}"; Filename: "{app}\app\nottee.exe"; WorkingDir: "{app}"
+Name: "{group}\Set up recording"; Filename: "{app}\engine\setup.cmd"; WorkingDir: "{app}\engine"; Comment: "Installs the Python packages and models that recording needs"
+Name: "{group}\Remove {#AppName}"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\app\nottee.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\app\nottee.exe"; Description: "Start {#AppName}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+; Things made after the install that are part of the program, not the
+; owner's data: the place of the data folder, and the engine's Python
+; environment with its compiled files.
+Type: files; Name: "{app}\nottee.home"
+Type: filesandordirs; Name: "{app}\engine\.venv"
+Type: filesandordirs; Name: "{app}\engine\__pycache__"
+Type: filesandordirs; Name: "{app}\engine\nottee_engine\__pycache__"
+
+[Code]
+var
+  HomePage: TInputDirWizardPage;
+
+function MarkerFile(const Dir: String): String;
+begin
+  Result := AddBackslash(Dir) + 'nottee.home';
+end;
+
+{ The data folder an earlier install in Dir wrote down, or '' }
+function StoredHome(const Dir: String): String;
+var
+  Lines: TArrayOfString;
+begin
+  Result := '';
+  if LoadStringsFromFile(MarkerFile(Dir), Lines) and (GetArrayLength(Lines) > 0) then
+  begin
+    Result := Trim(Lines[0]);
+    { a UTF-8 byte order mark read as three ANSI characters }
+    if (Length(Result) >= 3) and (Ord(Result[1]) = $EF) and (Ord(Result[2]) = $BB) and (Ord(Result[3]) = $BF) then
+      Delete(Result, 1, 3);
+  end;
+end;
+
+function IsInside(const Child, Parent: String): Boolean;
+begin
+  Result := Pos(Lowercase(AddBackslash(ExpandFileName(Parent))), Lowercase(AddBackslash(ExpandFileName(Child)))) = 1;
+end;
+
+function DefaultHome(): String;
+begin
+  Result := ExpandConstant('{param:HOME|}');
+  if Result = '' then Result := StoredHome(WizardDirValue);
+  if Result = '' then Result := ExpandConstant('{userdocs}\{#AppName}');
+end;
+
+procedure InitializeWizard;
+begin
+  HomePage := CreateInputDirPage(wpSelectDir,
+    'Where should your meetings be kept?',
+    'Transcripts, recordings, voiceprints and settings go into this folder.',
+    'This folder is yours. Updating or removing {#AppName} never changes or deletes it.' + #13#10 + #13#10 +
+    'If you already have a nottee folder with a "data" folder and "nottee.config.json" in it, choose that folder to keep using your meetings.',
+    False, '');
+  HomePage.Add('');
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = HomePage.ID) and (HomePage.Values[0] = '') then
+    HomePage.Values[0] := DefaultHome();
+end;
+
+{ An update of an existing install keeps the folder it already uses }
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = HomePage.ID) and (ExpandConstant('{param:HOME|}') = '') and (StoredHome(WizardDirValue) <> '');
+end;
+
+function HomeProblem(const Home, App: String): String;
+begin
+  Result := '';
+  if (Home = '') or (ExtractFileDrive(Home) = '') then
+    Result := 'Choose a full folder path for your meetings.'
+  else if IsInside(Home, App) then
+    Result := 'Choose a folder outside the program folder. Removing {#AppName} deletes the program folder.';
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Problem: String;
+begin
+  Result := True;
+  if CurPageID = wpSelectDir then
+  begin
+    { never install over a nottee source folder or a folder holding meetings }
+    if DirExists(AddBackslash(WizardDirValue) + '.git') or DirExists(AddBackslash(WizardDirValue) + 'data')
+       or FileExists(AddBackslash(WizardDirValue) + 'nottee.config.json') then
+    begin
+      MsgBox('This folder already holds nottee''s source or your meetings. Choose another folder for the program; you can point to this one on the next page to keep using its meetings.', mbError, MB_OK);
+      Result := False;
+    end;
+  end
+  else if CurPageID = HomePage.ID then
+  begin
+    Problem := HomeProblem(Trim(HomePage.Values[0]), WizardDirValue);
+    if Problem <> '' then
+    begin
+      MsgBox(Problem, mbError, MB_OK);
+      Result := False;
+    end;
+  end;
+end;
+
+function TheHome(): String;
+begin
+  Result := Trim(HomePage.Values[0]);
+  if Result = '' then Result := DefaultHome();
+end;
+
+{ Silent installs show no pages, so the same checks run here. }
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  App: String;
+begin
+  App := ExpandConstant('{app}');
+  Result := HomeProblem(TheHome(), App);
+  if (Result = '') and (DirExists(AddBackslash(App) + '.git') or DirExists(AddBackslash(App) + 'data')
+     or FileExists(AddBackslash(App) + 'nottee.config.json')) then
+    Result := 'The program folder already holds nottee''s source or your meetings. Choose another folder.';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Lines: TArrayOfString;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    { an update keeps the folder the install already uses: leave the file alone }
+    if ShouldSkipPage(HomePage.ID) then exit;
+    ForceDirectories(TheHome());
+    SetArrayLength(Lines, 1);
+    Lines[0] := ExpandFileName(TheHome());
+    if not SaveStringsToUTF8File(MarkerFile(ExpandConstant('{app}')), Lines, False) then
+      MsgBox('Could not write ' + MarkerFile(ExpandConstant('{app}')) + '. {#AppName} would keep its meetings inside the program folder. Run the installer again.', mbError, MB_OK);
+  end;
+end;
+
+{ "Start at login" is a value under the user's Run key that the app writes
+  when the owner ticks it (named "nottee"; the test build looks for
+  "nottee test"). Remove it only when it starts this install. }
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Command: String;
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#AppName}', Command) then
+      if Pos(Lowercase(AddBackslash(ExpandConstant('{app}'))), Lowercase(Command)) > 0 then
+        RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', '{#AppName}');
+  end;
+end;

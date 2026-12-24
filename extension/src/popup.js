@@ -108,6 +108,11 @@ async function refresh(check) {
 async function saveSettings(settings) {
   const reply = await chrome.runtime.sendMessage({ type: 'nottee:set-settings', settings });
   if (reply && reply.settings) await refresh(false);
+  else if (reply && reply.error) {
+    // textContent: the message is nottee's own, but nothing goes in as HTML.
+    $('hub').textContent = reply.error;
+    $('hub').classList.add('bad');
+  }
 }
 
 async function checkAccess() {

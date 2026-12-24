@@ -39,7 +39,20 @@ from pathlib import Path
 
 ENGINE_DIR = Path(__file__).resolve().parent
 ROOT_DIR = ENGINE_DIR.parent
-MODELS_DIR = ROOT_DIR / "data" / "models"
+def _home_dir() -> Path:
+    # An installed copy keeps the data folder elsewhere: the installer leaves
+    # its place in "nottee.home" (see nottee_engine/common.py).
+    try:
+        lines = (ROOT_DIR / "nottee.home").read_text(encoding="utf-8-sig").splitlines()
+        line = lines[0].strip() if lines else ""
+        if line and Path(line).is_absolute():
+            return Path(line)
+    except OSError:
+        pass
+    return ROOT_DIR
+
+
+MODELS_DIR = _home_dir() / "data" / "models"
 OUT_DIR = ENGINE_DIR / "preflight-out"
 REPORT_PATH = ENGINE_DIR / "preflight-report.md"
 

@@ -22,9 +22,26 @@ function serial(task) {
   return run;
 }
 
+// The hub runs on this computer and nowhere else: captions must never be
+// sent to another machine. Returns the address in its plain form
+// (http://127.0.0.1:4317), or '' for anything that is not this computer.
+function localHubUrl(value) {
+  try {
+    const url = new URL(String(value || '').trim());
+    if (url.protocol !== 'http:' || (url.hostname !== '127.0.0.1' && url.hostname !== 'localhost')) return '';
+    if (url.username || url.password) return '';
+    return url.origin;
+  } catch {
+    return '';
+  }
+}
+
 async function getSettings() {
   const { settings } = await chrome.storage.local.get('settings');
-  return { ...DEFAULT_SETTINGS, ...(settings || {}) };
+  const merged = { ...DEFAULT_SETTINGS, ...(settings || {}) };
+  // An address stored by an older version is checked too.
+  merged.hubUrl = localHubUrl(merged.hubUrl) || DEFAULT_SETTINGS.hubUrl;
+  return merged;
 }
 
 async function getIndex() {
@@ -311,7 +328,9 @@ async function handle(message, sender) {
     }
     case 'nottee:set-settings': {
       const next = { ...(await getSettings()), ...(message.settings || {}) };
-      next.hubUrl = String(next.hubUrl || DEFAULT_SETTINGS.hubUrl).trim().replace(/\/+$/, '') || DEFAULT_SETTINGS.hubUrl;
+      const wanted = String(next.hubUrl || '').trim();
+      next.hubUrl = wanted ? localHubUrl(wanted) : DEFAULT_SETTINGS.hubUrl;
+      if (!next.hubUrl) return { error: 'The hub address must be on this computer, for example http://127.0.0.1:4317. Nothing was changed.' };
       await chrome.storage.local.set({ settings: next });
       await broadcastSettings(next);
       return { settings: next, hub: await checkHub() };

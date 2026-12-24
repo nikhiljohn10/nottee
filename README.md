@@ -2,22 +2,29 @@
 
 Automatic transcripts of your Google Meet calls, kept on your own computer.
 
-nottee reads the live captions Google Meet already shows in your browser tab and
-saves them, with speaker names and timestamps, as a Markdown file per meeting.
-No bot joins the call, no audio is recorded, and nothing leaves your machine
-unless you choose to sync to Google Drive.
+nottee records your Google Meet calls on your own computer, transcribes them
+with Whisper and recognises the speakers by voice. Each meeting is saved as a
+Markdown file with speaker names and timestamps. No bot joins the call, and
+nothing leaves your machine unless you choose to sync to Google Drive.
 
-That is **Captions** mode. There is a second mode, **Recording**, which records
-the call on your computer, transcribes it with Whisper and recognises speakers
-by voice. It is optional and described [further down](#recording-mode-v2).
+A small browser extension tells nottee when a meeting starts and ends and
+hands over the live captions Meet shows. The captions are the live view during
+the call and are kept next to the transcript; the transcript itself is made
+from the recording. Recording is described [further down](#recording).
+
+Up to version 1.0 nottee also had a captions-only mode with a switch in the
+window. Version 1.1 removed it: nottee always records. If the recording engine
+is not installed or fails, a meeting still keeps its captions and says why it
+was not recorded.
 
 ```
  Chrome / Brave / Firefox                     your computer
 ┌──────────────────────────┐   127.0.0.1    ┌───────────────────────────────┐
 │ Google Meet tab          │ ─────────────▶ │ nottee hub (Node.js)          │
 │  └ nottee extension      │   :4317        │  ├ data/transcripts/*.md      │──▶ Google Drive (optional)
-│    reads live captions   │                │  ├ web GUI  http://127.0.0.1:4317
-└──────────────────────────┘                │  └ MCP server ──▶ Claude      │
+│    start, end, captions  │                │  ├ web GUI  http://127.0.0.1:4317
+└──────────────────────────┘                │  ├ MCP server ──▶ Claude      │
+                                            │  └ recording engine (Python)  │
                                             └───────────────────────────────┘
 ```
 
@@ -27,14 +34,25 @@ You need [Node.js](https://nodejs.org) 20 or newer. There is nothing to `npm ins
 
 1. **Start the hub.** Double-click `start-nottee.cmd` (or run `npm start`). The
    web GUI opens at <http://127.0.0.1:4317>. Keep the window open during meetings.
-2. **Install the extension** in each browser you use for Meet (see below).
-3. **Join a Google Meet.** nottee switches captions on, shows a short
-   "nottee is capturing" note in the tab, and the transcript appears in the web
-   GUI while people talk. When you leave, the meeting is saved to
-   `data/transcripts/`.
+2. **Install the extension** in each browser you use for Meet. The Setup page
+   lists the browsers it found on this computer; each has a button that opens
+   that browser's extensions page and one that copies the folder to pick.
+3. **Set up recording** once: press **Install the recording engine** on the
+   Setup page (see [Recording](#recording)).
+4. **Join a Google Meet.** nottee switches captions on, shows a short
+   "nottee is capturing" note in the tab, and starts recording. The captions
+   appear in the web GUI while people talk. When you leave, the recording is
+   transcribed and the meeting is saved to `data/transcripts/`.
 
 The Setup page in the web GUI shows the exact folders to pick and whether each
 browser's extension has checked in.
+
+nottee cannot add its extension to a browser by itself. Chrome and Edge do
+that only for extensions published in their stores (through a registry entry
+that needs administrator rights), Chrome ignores the `--load-extension` switch
+since version 137, and Firefox refuses an extension Mozilla has not signed.
+nottee is in none of the stores, so the last clicks are yours: Developer mode,
+Load unpacked, pick the folder.
 
 ### Chrome and Brave
 
@@ -142,20 +160,54 @@ own location. If you move the folder while "Start at login" is on, untick it
 and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 `shell:startup` folder still starts the hub in a terminal window.
 
+### The installer
+
+`app\installer\out\nottee-setup-1.2.0.exe` installs nottee like any other
+Windows program: the app, the hub, both browser extensions, the engine's
+source and its own copy of Node. The PC needs neither Node nor the nottee
+source folder afterwards. Build it with (needs
+[Inno Setup 6](https://jrsoftware.org/isinfo.php) besides the .NET 10 SDK):
+
+```
+app\build-installer.cmd
+```
+
+- **It installs for your Windows user only** and asks for no administrator
+  rights. The default program folder is `%LOCALAPPDATA%\Programs\nottee`; you
+  can choose another, for example on a drive with more room. Recording
+  later adds about 2.3 GB of Python packages to that folder.
+- **It asks where your meetings are kept.** Transcripts, recordings,
+  voiceprints, models and `nottee.config.json` go into that folder, never into
+  the program folder. To keep using meetings you already have, choose the
+  folder that holds your `data` folder and `nottee.config.json`.
+- **Updating** is running a newer installer. It keeps the meetings folder and
+  the engine's Python environment. Quit nottee first; the installer refuses
+  to run while nottee is running.
+- **Removing** it (Windows Settings, Apps) deletes the program folder, the
+  engine's Python environment and its start-at-login entry. Your meetings
+  folder is left exactly as it is.
+- **Recording** still needs Python 3.11 and the one-time setup: press
+  **Install the recording engine** on the Setup page, or start "Set up
+  recording" from the Start menu.
+- **The browser extension** is loaded from the program folder
+  (`extension\chromium`); the Setup page shows the path.
+- **The installer is not signed.** On the PC that built it Windows shows no
+  warning. A copy downloaded from the internet on another PC gets the blue
+  "Windows protected your PC" box (choose More info, then Run anyway); only a
+  bought code-signing certificate removes that.
+
 If the hub is not running during a meeting you lose nothing: the extension
 keeps the meeting in the browser and hands it over the next time the hub is up.
 The extension popup can also download any recent transcript directly.
 
-## Recording mode (v2)
+## Recording
 
-Captions mode, described above, reads what Meet's captions show. Recording
-mode does not depend on them: nottee records the call on this computer,
-transcribes it with Whisper, and learns to recognise the people in it by
-voice. Both modes live in the same window. The switch is at the top left
-(**Captions | Recording**), you can flip it at any time, and neither mode loses
-anything: a meeting keeps its captions and its recording side by side.
+nottee records the call on this computer, transcribes it with Whisper, and
+learns to recognise the people in it by voice. The transcript does not depend
+on Meet's captions; a meeting keeps its captions and its recording side by
+side.
 
-What Recording mode does:
+What it does:
 
 - **Records both sides** as two separate tracks: your microphone, and
   everything the computer plays (the other people). A track that is missing,
@@ -182,15 +234,22 @@ You need Windows 10 or 11, an NVIDIA graphics card with a current driver, and
 Without a usable NVIDIA card it still works, but Whisper then runs on the
 processor and is much slower.
 
-1. Double-click `engine\setup.cmd`. It creates a Python environment in
-   `engine\.venv`, downloads the pinned packages (about 1.5 GB, about 3 GB on
-   disk) and then tells you the size of the models (1.53 GB for Whisper
-   medium, 33 MB for the speaker models) and asks before downloading them to
-   `data\models`. It stops with a message if Python 3.11 or the NVIDIA driver
-   is missing. Nothing is installed outside the nottee folder.
-2. Start nottee and click **Recording** at the top left. The recording engine
-   starts by itself; the Setup page shows whether it found the graphics card
-   and the models.
+1. Start nottee, open **Setup** and press **Install the recording engine**.
+   nottee tells you what will be downloaded and asks. It then creates a Python
+   environment in `engine\.venv`, downloads the pinned packages (about 1.5 GB,
+   about 3 GB on disk) and, if they are missing, the models (1.53 GB for
+   Whisper medium, 33 MB for the speaker models) into `data\models`. The
+   output of the setup appears on the page while it runs, and you can stop
+   it. It stops with a message if Python 3.11 or the NVIDIA driver is missing.
+   Nothing is installed outside the nottee folder, and nothing is recorded
+   while the setup runs.
+
+   The same setup can be run by hand: double-click `engine\setup.cmd`. Run
+   that way it waits for a key before the packages and asks before the models.
+2. The recording engine starts by itself when the setup has finished; the
+   Setup page shows whether it found the graphics card and the models. The
+   same button, then named **Repair or update the recording engine**, runs
+   the setup again and keeps what is already there.
 3. On the Setup page, pick your microphone and output device (or leave the
    Windows defaults), press **Show live levels** and talk, and make a
    **Test recording** to hear both tracks.
@@ -218,9 +277,7 @@ of capture, Whisper and the speaker models and writes
   for N minutes" after 2 minutes. **Restart transcription** ends that run and
   starts from the beginning; **Stop** ends it and keeps the recording for
   later. Left alone, nottee ends a run that has not moved for 20 minutes and
-  tries once more by itself. The recording is kept in every case. Switching
-  to Captions while a meeting is being transcribed interrupts it; it starts
-  again when you switch back to Recording.
+  tries once more by itself. The recording is kept in every case.
 - **Meet's captions next to the transcript:** when the meeting also had
   captions, each transcript line shows the caption Meet displayed at that
   moment, and the text being said appears under the waveform while it plays.
@@ -309,13 +366,15 @@ Not tested yet, so treat as unknown until you have tried it:
 Everything the computer plays is recorded, including notification sounds and
 music. Recording only the browser's sound is not built.
 
-To remove Recording mode completely: switch to Captions, then delete
-`engine\.venv`, `data\models`, `data\audio` and `data\people`.
+To remove the recording engine: quit nottee, then delete `engine\.venv` and
+`data\models`. nottee then keeps only Meet's captions for new meetings and
+marks each one as not recorded. `data\audio` holds your recordings and
+`data\people` the voiceprints.
 
 ## What to know before relying on it
 
-- **It needs captions.** nottee captures exactly what Meet's captions show. It
-  switches them on for you; if you switch them off, capture pauses. Set the
+- **Captions are the live view.** nottee switches Meet's captions on for you;
+  if you switch them off, the live view pauses, and the recording carries on. Set the
   caption language in Meet (the gear icon in the captions bar) to the language
   being spoken.
 - **Your tab has to stay open.** The transcript covers the time you are in the
@@ -357,7 +416,7 @@ npm run test:e2e     # real Chromium + extension + hub against a simulated Meet 
 
 ```
 server/      hub: index.js (HTTP + API), store.js (files), format.js, drive.js, public/ (web GUI)
-             v2.js and v2view.js are the Recording mode; public/v2.js is its GUI
+             v2.js and v2view.js are the recording side; public/v2.js is its GUI
 extension/   src/ (shared code), manifest.*.json, chromium/ and firefox/ (built, ready to load)
 mcp/         MCP server for Claude
 test/        hub tests and the end-to-end harness

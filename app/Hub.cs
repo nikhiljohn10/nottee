@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace Nottee;
 
-public enum HubKind { Starting, Down, Problem, Recording, Transcribing, Captions, Idle }
+public enum HubKind { Starting, Down, Problem, Recording, Transcribing, Idle }
 
 // What the tray icon and the window show. Built from the hub's own answers
 // (/api/health and /api/v2/status); the app keeps no state of its own.
@@ -195,7 +195,7 @@ public sealed class Hub
             if (Text(health.RootElement, "name") != "nottee")
                 return new HubStatus(HubKind.Down, "nottee is not running", $"Another program answers on port {_paths.Port}.", false, "", true);
             using var v2 = JsonDocument.Parse(await _http.GetStringAsync("/api/v2/status", _stop.Token));
-            return Describe(health.RootElement, v2.RootElement);
+            return Describe(v2.RootElement);
         }
         catch (Exception)
         {
@@ -203,11 +203,8 @@ public sealed class Hub
         }
     }
 
-    private static HubStatus Describe(JsonElement health, JsonElement v2)
+    private static HubStatus Describe(JsonElement v2)
     {
-        var mode = Text(v2, "mode");
-        var live = health.TryGetProperty("live", out var l) && l.TryGetInt32(out var count) ? count : 0;
-
         if (v2.TryGetProperty("recording", out var rec) && rec.ValueKind == JsonValueKind.Object)
         {
             var title = Text(rec, "title");
@@ -220,13 +217,15 @@ public sealed class Hub
                 : new HubStatus(HubKind.Recording, named, "", true, title, false);
         }
 
-        if (mode == "recording" && v2.TryGetProperty("engine", out var engine))
+        if (v2.TryGetProperty("engine", out var engine))
         {
             var state = Text(engine, "state");
+            if (state == "setup")
+                return new HubStatus(HubKind.Starting, "Setting up the recording engine", "Nothing is recorded until the setup has finished.", false, "", false);
             if (state == "failed" || state == "missing")
             {
                 var error = Text(engine, "error");
-                return new HubStatus(HubKind.Problem, "Recording mode is on, but nothing can be recorded",
+                return new HubStatus(HubKind.Problem, "Nothing can be recorded",
                     state == "missing" ? "The recording engine is not installed. Open nottee, Setup." : "The recording engine is not running. " + error, false, "", true);
             }
         }
@@ -239,10 +238,7 @@ public sealed class Hub
             return new HubStatus(HubKind.Transcribing, $"Transcribing, {percent}%{more}", Text(first, "step"), false, "", false);
         }
 
-        if (mode != "recording" && live > 0)
-            return new HubStatus(HubKind.Captions, live == 1 ? "Capturing the captions of 1 meeting" : $"Capturing the captions of {live} meetings", "", false, "", false);
-
-        return new HubStatus(HubKind.Idle, mode == "recording" ? "Ready to record (Recording mode)" : "Ready (Captions mode)", "", false, "", false);
+        return new HubStatus(HubKind.Idle, "Ready to record", "", false, "", false);
     }
 
     private static string Text(JsonElement element, string name) =>

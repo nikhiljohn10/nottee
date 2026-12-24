@@ -1,0 +1,226 @@
+# Publishing the nottee extension
+
+How to get the browser extension into the Chrome Web Store and signed by
+Mozilla, so a browser installs it with one click instead of "Load unpacked".
+Written on 24 December 2026 from the stores' own documentation (links at the
+end). Nothing here has been submitted: the accounts, the fee and the submit
+buttons are the owner's.
+
+## What publishing gives
+
+| Browser | Today | After publishing |
+| --- | --- | --- |
+| Chrome, Brave | Developer mode, Load unpacked, pick the folder | One click on "Add to Chrome" on the store page. Brave installs from the Chrome Web Store too. |
+| Edge | The same three steps | Edge can install from the Chrome Web Store after allowing other stores once. Its own store (Edge Add-ons) is a separate submission and is not covered here. |
+| Firefox | A temporary add-on that Firefox forgets when it closes | A signed file that stays installed. One click on "Add". |
+
+Updates also arrive by themselves from the stores.
+
+## The two routes
+
+**Chrome Web Store, visibility "Unlisted".** The extension gets a store page
+that only people with the link can find. It goes through the same review as a
+public one. This suits nottee: the extension is useless without the nottee
+hub on the same computer, so a public listing would mostly confuse people.
+
+**Firefox, "On your own" (self-distribution).** Mozilla signs the file and
+you get it back as an `.xpi`; it is not shown on addons.mozilla.org. The
+check is automatic and the signed file is normally ready within 24 hours.
+nottee's installer can then carry that file.
+
+## What the owner has to do
+
+### Chrome Web Store
+
+1. Sign in at <https://chrome.google.com/webstore/devconsole> with the Google
+   account that should own the extension. The developer email cannot be
+   changed later.
+2. Accept the developer agreement and pay the one-time registration fee
+   (5 US dollars according to Google's help pages; the registration page does
+   not state the amount).
+3. "New item", upload `extension\dist\nottee-chromium-<version>.zip`.
+4. Fill in the store listing and the Privacy practices tab with the texts
+   below. At least one screenshot is required, 1280x800 or 640x400 pixels.
+5. Under Distribution choose **Unlisted**.
+6. Submit for review. Google says most reviews finish within a few days and
+   can take up to a few weeks; a new developer and a new extension are both
+   looked at more closely.
+7. Note the extension id (32 letters) and the store link. Give both to
+   whoever builds the next nottee version.
+
+### Firefox
+
+1. Sign in at <https://addons.mozilla.org/developers/> with a Mozilla
+   account. No fee is mentioned in Mozilla's documentation.
+2. "Submit a New Add-on", choose **On your own**.
+3. Upload `extension\dist\nottee-firefox-<version>.zip`. The page validates
+   it at once.
+4. When the email about the signature arrives, download the signed `.xpi`
+   from the version page.
+5. Install it in Firefox: Add-ons and themes, the cog, "Install Add-on From
+   File". Keep the `.xpi`; the installer can ship it.
+
+## Changes made to the extension for publishing
+
+Made on 24 December 2026 in extension version 1.2.0; the packages in
+`extension\dist` contain them.
+
+| Change | Why |
+| --- | --- |
+| The hub address is accepted only when it is `http://127.0.0.1` or `http://localhost` (any port). Anything else is refused with a message, and an address on another machine stored by an older version is not used. | The privacy text below says captions go only to the hub on the same computer. |
+| Firefox: `strict_min_version` raised from 121 to 140. | Mozilla requires new extensions to declare the data they send (`data_collection_permissions`, already in the manifest). Firefox shows that consent itself from version 140. |
+| New description in both manifests. | The old one described captions only. |
+| The captions shortcut is pressed only while the captions button is found and says "off". If the button cannot be found, nothing is pressed and a note asks the user. | Finding X4 in `docs/REVIEW-2026-12-24.md`: the extension could toggle captions repeatedly when it could not read their state. |
+| Version 1.2.0. | Every upload needs a higher version than the last. |
+
+Checked with `npm run test:e2e` (a real Chromium with the extension, a test
+hub and the simulated Meet page): all 12 checks pass, including two new ones
+for the hub address and for a page without a captions button. Not checked: a
+real Meet call, Firefox, and either store's own validation.
+
+**Still to decide before the first Firefox upload:** the add-on id. The
+manifest says `nottee@nottee.local`. It is permanent once Mozilla has signed a
+file with it. It is left unchanged.
+
+## Texts for the Chrome Web Store
+
+**Name:** nottee: Google Meet transcripts
+
+**Short description (132 characters at most):**
+Keeps your Google Meet captions on your own computer, through the nottee app.
+Nothing is sent to a server.
+
+**Detailed description:**
+
+> nottee keeps transcripts of your Google Meet calls on your own computer.
+>
+> This extension is one half of it. It needs the nottee app for Windows,
+> which runs on the same computer. Without that app the extension does
+> nothing useful.
+>
+> What the extension does:
+> - notices when you join and leave a Google Meet call,
+> - switches Meet's live captions on,
+> - reads the captions Meet shows, with the speaker names, and
+> - hands them to the nottee app on the same computer (address 127.0.0.1).
+>
+> What it does not do: it sends nothing to any server, it has no account, no
+> analytics and no advertising, and it does not record audio. If the nottee
+> app is not running, the captions wait in the browser and are handed over
+> later.
+>
+> A small note in the Meet tab shows whenever nottee is capturing.
+
+**Category:** Workflow & Planning (or Tools).
+
+**Single purpose:**
+Hand the live captions of the user's own Google Meet calls to the nottee app
+running on the same computer, so a transcript is kept locally.
+
+**Permission justifications:**
+
+| Permission | Justification |
+| --- | --- |
+| `storage` | Keeps the captions of a meeting in the browser until the nottee app on the same computer has received them, and the extension's three settings. |
+| `unlimitedStorage` | A long meeting, or several meetings while the nottee app is not running, can exceed the default storage limit. Nothing would be lost silently. |
+| `alarms` | Retries the hand-over to the nottee app once a minute when the app was not running. A service worker cannot keep its own timer. |
+| Host `https://meet.google.com/*` | The content script reads the live captions and the join and leave state on Google Meet pages. It runs nowhere else. |
+| Host `http://127.0.0.1/*`, `http://localhost/*` | The nottee app listens on this computer only. The extension sends the captions there and nowhere else. |
+
+**Remote code:** No. All code is in the package; nothing is loaded from the
+network and there is no `eval`.
+
+**Data usage:** tick "Personal communications" (the captions are what people
+said in a meeting) and "Website content". Certify all three statements: not
+sold, not used for purposes unrelated to the single purpose, not used for
+creditworthiness or lending.
+
+**Notes for the reviewer (the "Test instructions" field):**
+
+> The extension needs the nottee app on the same computer. To test: install
+> nottee for Windows from <link to the installer>, start it, then join any
+> Google Meet call. A note "nottee is capturing" appears in the tab and the
+> captions appear in the nottee window. Without the app the popup shows that
+> the app was not found and captions are kept in the browser.
+
+A place to download the installer is needed for that note. A reviewer who
+cannot run nottee may reject the extension as not working.
+
+## Privacy policy
+
+The Chrome Web Store requires a link to a privacy policy for an extension
+that handles user data. It must be on a public web page. Draft:
+
+> **nottee privacy policy**
+>
+> nottee is a program that runs on your own computer. The nottee browser
+> extension reads the live captions that Google Meet shows during your calls,
+> together with the names Meet shows for the speakers, the meeting's title and
+> its start and end time.
+>
+> The extension sends this to one place only: the nottee app running on the
+> same computer, at the address 127.0.0.1. It is stored there in a folder you
+> choose. Until the app has received it, it is kept in the browser's storage
+> for the extension.
+>
+> Nothing is sent to the author of nottee or to anyone else. There are no
+> accounts, no analytics, no advertising and no tracking. The author cannot
+> see your meetings.
+>
+> If you switch on the optional Google Drive upload in the nottee app, the
+> app (not the extension) uploads transcripts to your own Google Drive, using
+> access you grant and can withdraw in your Google account.
+>
+> To delete your data, delete the meetings in the nottee window or remove the
+> nottee folder; removing the extension deletes what it kept in the browser.
+>
+> The people you meet with should know that the call is being transcribed.
+> Telling them is your responsibility and, in many places, the law.
+>
+> Contact: <an email address>
+
+## Still needed from the owner
+
+- A public web page for the privacy policy.
+- A public place to download the installer (for the reviewer and for the
+  store description).
+- At least one screenshot of 1280x800 pixels, for example the nottee window
+  with a transcript of a test meeting. No real meeting content.
+- The decision whether the listing is Unlisted (recommended) or Public.
+
+## After the stores have accepted it
+
+These are not built. They need the extension id and the signed file.
+
+- **Setup page:** the button for Chrome and Brave opens the store page
+  instead of the extensions page. One click on "Add to Chrome" installs it.
+  No administrator rights.
+- **Firefox:** the installer ships the signed `.xpi` and the button opens it
+  in Firefox. One click on "Add".
+- **No click at all (Chrome):** an installer step with administrator rights
+  can write the extension id under
+  `HKEY_LOCAL_MACHINE\Software\Wow6432Node\Google\Chrome\Extensions` with the
+  store's update address. Chrome then installs it at its next start and asks
+  the user once to enable it. This is the part that needs elevated rights.
+- **No click at all (Firefox):** Firefox's `ExtensionSettings` policy can
+  install an add-on from a file. Whether it can be set for one user without
+  administrator rights was not confirmed from Mozilla's documentation.
+- **The hub** can then accept only nottee's own extension id instead of any
+  extension (finding H6 in the review).
+
+## Sources
+
+- Chrome Web Store: [register](https://developer.chrome.com/docs/webstore/register),
+  [distribution and visibility](https://developer.chrome.com/docs/webstore/cws-dashboard-distribution),
+  [privacy practices tab](https://developer.chrome.com/docs/webstore/cws-dashboard-privacy),
+  [images](https://developer.chrome.com/docs/webstore/images),
+  [review process](https://developer.chrome.com/docs/webstore/review-process),
+  [privacy policy rules](https://developer.chrome.com/docs/webstore/program-policies/privacy),
+  [installing from the registry](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions)
+- Chrome 137 and `--load-extension`:
+  [announcement](https://groups.google.com/a/chromium.org/g/chromium-extensions/c/1-g8EFx2BBY)
+- Firefox: [signing and distribution](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/),
+  [submitting an add-on](https://extensionworkshop.com/documentation/publish/submitting-an-add-on/),
+  [installing a self-distributed add-on](https://extensionworkshop.com/documentation/publish/install-self-distributed/),
+  [data consent declaration](https://extensionworkshop.com/documentation/develop/firefox-builtin-data-consent/),
+  [policy templates](https://mozilla.github.io/policy-templates/)

@@ -237,12 +237,7 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
   .line time { text-align: left; padding-top: 0; }
 }
 
-/* ---------- v2: the switch, the recording bar ---------- */
-.mode { display: flex; margin: 0 1.25rem 0.75rem; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
-.mode button { flex: 1; padding: 0.4rem 0.5rem; border: 0; background: none; cursor: pointer; font-size: var(--s1); color: var(--muted); }
-.mode button + button { border-left: 1px solid var(--line); }
-.mode button[aria-checked="true"] { background: var(--ink); color: var(--paper); font-weight: 600; }
-.mode button:focus-visible { outline-offset: -3px; }
+/* ---------- v2: the recording bar ---------- */
 .rail-nav a[hidden] { display: none; }
 
 .recbar { margin: 0 1.25rem 0.75rem; padding: 0.65rem 0.75rem; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; font-size: var(--s1); display: grid; gap: 0.45rem; }
@@ -362,3 +357,10 @@ canvas.wave-over { display: block; width: 100%; height: 26px; background: var(--
 .wave-now { min-height: 3.4rem; margin-top: 0.5rem; }
 .wave-now p { margin: 0; font: var(--s3)/1.45 var(--read); max-width: 80ch; overflow-wrap: anywhere; }
 
+
+/* ---------- Setup: engine setup output, browsers ---------- */
+.setup-log { max-height: 18rem; overflow: auto; margin-top: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--s1); }
+.engine-setup { margin: 0.75rem 0; }
+.browsers { list-style: none; padding: 0; display: grid; gap: 1rem; }
+.browsers .formrow { margin-top: 0.4rem; }
+.browsers p { margin: 0; }

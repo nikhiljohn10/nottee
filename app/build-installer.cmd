@@ -1,0 +1,48 @@
+@echo off
+rem Builds the nottee installer: app\installer\out\nottee-setup-<version>.exe.
+rem It first builds the Windows app (build.cmd), then packs it with the hub,
+rem the extensions, the engine's source and a copy of this PC's Node.
+rem Needs Inno Setup 6 (https://jrsoftware.org/isinfo.php), looked for in
+rem app\.tools\innosetup, on PATH and in the usual install folders.
+rem   build-installer.cmd         the real installer
+rem   build-installer.cmd test    a copy named "nottee test" with its own id,
+rem                               for trying an install next to a real one
+setlocal EnableExtensions
+cd /d "%~dp0"
+
+set "ISCC=%~dp0.tools\innosetup\ISCC.exe"
+if not exist "%ISCC%" for %%I in (ISCC.exe) do set "ISCC=%%~$PATH:I"
+if not exist "%ISCC%" set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
+if not exist "%ISCC%" set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
+if not exist "%ISCC%" (
+  echo Inno Setup 6 was not found. Install it from https://jrsoftware.org/isinfo.php
+  echo or with:  winget install --id JRSoftware.InnoSetup -e
+  exit /b 1
+)
+
+set "NODE="
+for %%I in (node.exe) do set "NODE=%%~$PATH:I"
+if not defined NODE (
+  echo Node.js was not found on PATH. The installer bundles this PC's node.exe.
+  exit /b 1
+)
+"%NODE%" -e "process.exit(Number(process.versions.node.split('.')[0])>=20?0:1)"
+if errorlevel 1 (
+  echo The Node.js on PATH is older than version 20. Install Node.js 20 or newer.
+  exit /b 1
+)
+for /f "delims=" %%V in ('node -p "require('../package.json').version"') do set "VERSION=%%V"
+if not defined VERSION (
+  echo Could not read the version from package.json.
+  exit /b 1
+)
+
+call "%~dp0build.cmd"
+if errorlevel 1 exit /b 1
+
+set "EXTRA="
+if /i "%~1"=="test" set "EXTRA=/DTestBuild"
+"%ISCC%" /Qp %EXTRA% "/DNodeExe=%NODE%" "/DAppVersion=%VERSION%" "%~dp0installer\nottee.iss"
+if errorlevel 1 exit /b 1
+echo.
+echo Built: %~dp0installer\out

@@ -14,6 +14,7 @@ const format = require('./format');
 const { Store } = require('./store');
 const { Drive } = require('./drive');
 const { createV2 } = require('./v2');
+const browsers = require('./browsers');
 
 const VERSION = require('../package.json').version;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -35,6 +36,12 @@ function createHub() {
     configFile.save(config);
   };
   const store = new Store(config.dataDir, getConfig);
+  if (config.wasCaptionsMode) {
+    // The Markdown copies were last written from Meet's captions. Write them
+    // once more so recorded meetings show their transcript, and drop the key.
+    delete config.wasCaptionsMode;
+    try { store.rebuildAll(); configFile.save(config); } catch (err) { console.error(`[nottee] ${err.message}`); }
+  }
   const drive = new Drive(getConfig, saveConfig);
   const clients = new Map(); // "chrome" -> { version, lastSeen }
   const streams = new Set(); // open Server-Sent Events responses
@@ -153,7 +160,6 @@ function createHub() {
   function status() {
     return {
       ok: true,
-      mode: config.mode === 'recording' ? 'recording' : 'captions',
       name: 'nottee',
       version: VERSION,
       meetings: store.index.size,
@@ -292,7 +298,7 @@ function createHub() {
       if (parts[2] === 'export' && method === 'GET') {
         const kind = url.searchParams.get('format') || 'md';
         const opts = { myName: config.myName };
-        // Exports follow the v1 / v2 switch; the raw data always holds both.
+        // Exports show the transcript when there is one; the raw data always holds both.
         const shown = store.effective(meeting);
         const out = kind === 'txt' ? [format.toText(shown, opts), 'text/plain', 'txt']
           : kind === 'srt' ? [format.toSrt(shown, opts), 'application/x-subrip', 'srt']
@@ -311,11 +317,15 @@ function createHub() {
       }
     }
 
+    if (parts[0] === 'setup' && parts[1] === 'browsers' && parts[3] === 'open' && method === 'POST') {
+      return send(res, 200, browsers.openExtensionsPage(String(parts[2] || '')));
+    }
     if (parts[0] === 'settings' && method === 'GET') {
       const root = configFile.ROOT;
       return send(res, 200, {
         settings: configFile.publicView(config),
         status: status(),
+        browsers: browsers.publicList(Object.fromEntries(clients)),
         paths: {
           chromium: path.join(root, 'extension', 'chromium'),
           firefoxManifest: path.join(root, 'extension', 'firefox', 'manifest.json'),

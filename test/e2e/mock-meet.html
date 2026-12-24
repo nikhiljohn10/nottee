@@ -29,7 +29,9 @@
     const mock = {
       region: null,
       current: null,
-      join() {
+      // join({ button: false }) is a Meet page whose captions button nottee
+      // cannot find: the state of the captions is then unknown to it.
+      join({ button = true } = {}) {
         document.getElementById('prejoin').remove();
         const title = document.createElement('div');
         title.className = 'u6vdEc';
@@ -40,7 +42,7 @@
         cc.setAttribute('aria-label', 'Turn on captions');
         cc.setAttribute('aria-pressed', 'false');
         cc.innerHTML = '<i class="google-symbols" aria-hidden="true">closed_caption_off</i>';
-        document.getElementById('bar').prepend(cc);
+        if (button) document.getElementById('bar').prepend(cc);
         const region = document.createElement('div');
         region.setAttribute('role', 'region');
         region.setAttribute('tabindex', '0');
@@ -90,7 +92,7 @@
       },
     };
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'c' && !event.ctrlKey && !event.metaKey) mock.toggleCaptions();
+      if (event.key === 'c' && !event.ctrlKey && !event.metaKey) { window.captionKeys = (window.captionKeys || 0) + 1; mock.toggleCaptions(); }
     });
     window.mock = mock;
   </script>

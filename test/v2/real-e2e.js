@@ -121,7 +121,6 @@ const mainGroup = (map) => [...map.entries()].sort((a, b) => b[1] - a[1])[0];
   const hub = createHub();
   await new Promise((resolve) => hub.server.listen(PORT, '127.0.0.1', resolve));
   try {
-    await call('PUT', '/api/v2/mode', { mode: 'recording' });
     for (;;) {
       const s = await call('GET', '/api/v2/status');
       if (s.engine.state === 'ready') {

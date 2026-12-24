@@ -1,9 +1,9 @@
-// nottee web GUI, v2 (recording): the Captions / Recording switch, the
-// recording bar, the waveform reader with speaker labelling, the People page,
-// and the v2 parts of Setup and Settings.
+// nottee web GUI, recording: the recording bar, the waveform reader with
+// speaker labelling, the People page, and the recording parts of Setup and
+// Settings.
 //
-// app.js (v1) calls into this module through a handful of hooks and passes
-// its helpers to init(). Nothing here runs in Captions mode except the switch.
+// app.js calls into this module through a handful of hooks and passes its
+// helpers to init().
 // Everything that came out of a meeting is inserted with textContent.
 
 const COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];
@@ -21,29 +21,13 @@ let status = null;          // answer of /api/v2/status
 let levels = null;          // latest recorder status pushed by the hub
 const jobs = new Map();     // meeting id -> { progress, step, state }
 const reader = { id: '', view: null, peaks: null, audio: {}, playing: false, span: 0, left: 0, sel: null, cuts: [], savedCuts: '[]', undo: [], redo: [], drafts: new Map(), drag: null, hideCut: false, hear: 'both', current: -1, editing: null, raf: 0, showOriginal: false, canvas: null, keyHandler: null, show: 'both', hasAudio: false };
-const setup = { devices: null, meters: false, test: null, testing: false };
+const setup = { devices: null, meters: false, test: null, testing: false, log: [], logFor: '' };
 let people = { list: null, samples: new Map(), open: '' };
 
-const modeButtons = () => [...document.querySelectorAll('.mode [data-mode]')];
 const recbar = () => document.getElementById('recbar');
-const mode = () => (status ? status.mode : 'captions');
 
 export function init(context) {
   ctx = context;
-  for (const button of modeButtons()) {
-    button.addEventListener('click', () => switchMode(button.dataset.mode));
-  }
-}
-
-async function switchMode(wanted) {
-  if (wanted === mode()) return;
-  try {
-    const answer = await ctx.api('/api/v2/mode', { method: 'PUT', body: { mode: wanted } });
-    ctx.toast(wanted === 'recording' ? 'Recording is on: meetings are recorded and transcribed on this computer.'
-      : answer && answer.paused ? `Captions is on. The transcription of ${ctx.plural(answer.paused, 'meeting')} was interrupted; it starts again when you switch back to Recording.`
-        : 'Captions is on: nothing is recorded.');
-    await ctx.reload();
-  } catch (err) { ctx.toast(err.message); }
 }
 
 // Called by app.js whenever it reloads its settings.
@@ -60,13 +44,17 @@ export async function refresh() {
   else levels = null;
   // The browser tab says so while a recording runs.
   document.title = status && status.recording ? '● REC nottee' : 'nottee';
-  for (const button of modeButtons()) button.setAttribute('aria-checked', String(button.dataset.mode === mode()));
-  for (const link of document.querySelectorAll('[data-v2]')) link.hidden = mode() !== 'recording';
+  // The output of an engine setup that started before this page was opened.
+  const run = status && status.setup;
+  if (run && run.startedAt && setup.logFor !== run.startedAt) {
+    setup.logFor = run.startedAt;
+    try { setup.log = (await ctx.api('/api/v2/setup')).lines || []; } catch { setup.log = []; }
+  }
   renderRecbar();
 }
 
 export function busy() {
-  return setup.meters || setup.testing;
+  return setup.meters || setup.testing || Boolean(status && status.setup && status.setup.running);
 }
 
 /* ---------- small helpers ---------- */
@@ -102,7 +90,7 @@ function meterBar(label, track) {
 function renderRecbar() {
   const bar = recbar();
   if (!bar) return;
-  if (mode() !== 'recording' || !status) { bar.hidden = true; bar.replaceChildren(); return; }
+  if (!status) { bar.hidden = true; bar.replaceChildren(); return; }
   bar.hidden = false;
   const engine = status.engine;
   const kids = [];
@@ -110,6 +98,8 @@ function renderRecbar() {
     kids.push(el('p', { class: 'rec-note warn' }, 'The recording engine is not installed. ', el('a', { href: '#/setup', text: 'See Setup.' })));
   } else if (engine.state === 'failed') {
     kids.push(el('p', { class: 'rec-note warn', text: engine.error || 'The recording engine stopped.' }));
+  } else if (engine.state === 'setup') {
+    kids.push(el('p', { class: 'rec-note warn' }, 'Setting up the recording engine. Nothing is recorded until it has finished. ', el('a', { href: '#/setup', text: 'See Setup.' })));
   } else if (engine.state !== 'ready') {
     kids.push(el('p', { class: 'rec-note', text: 'Starting the recording engine…' }));
   } else if (status.recording) {
@@ -169,21 +159,30 @@ export function onEvent(event) {
     jobs.set(event.id, event);
     renderRecbar();
     if (reader.id === event.id) updateReaderJob(event);
+  } else if (event.type === 'v2:setup') {
+    setup.log.push(event.line);
+    if (setup.log.length > 600) setup.log.shift();
+    const box = document.getElementById('setup-log');
+    if (box) {
+      const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+      box.textContent = setup.log.join('\n');
+      if (atEnd) box.scrollTop = box.scrollHeight;
+    }
   } else if (event.type === 'v2:status') {
     refresh().then(() => { if (window.location.hash.startsWith('#/setup')) ctx.rerenderSetup(); });
   }
 }
 
-// In Captions mode, a meeting without captions may still have a recording.
+// A meeting that was not recorded is read from Meet's captions. This is the
+// note above them that says why there is no recording.
 export function captionsNote(meeting) {
-  if (!meeting || !meeting.whisper || !Array.isArray(meeting.segments) || !meeting.segments.length) return null;
-  return el('p', { class: 'banner', style: { 'margin-top': '1.25rem' } }, 'This meeting was also recorded and has a Whisper transcript. ',
-    el('button', { class: 'linkish', type: 'button', text: 'Switch to Recording to read it.', onclick: () => switchMode('recording') }));
+  if (!meeting || !meeting.v2 || meeting.v2.state !== 'not-recorded') return null;
+  return el('p', { class: 'banner warn', style: { 'margin-top': '1.25rem' }, text: `${meeting.v2.error || 'This meeting was not recorded.'} What you see below are the captions Google Meet showed.` });
 }
 
 // One line under a meeting in the list.
 export function listMeta(m) {
-  if (mode() !== 'recording' || !m.v2) return '';
+  if (!m.v2) return '';
   const job = jobs.get(m.id);
   const when = ctx.clock(m.startedAt, false);
   if (m.v2.state === 'recording') return `Recording since ${when}`;
@@ -196,10 +195,11 @@ export function listMeta(m) {
 
 /* ---------- the recording reader ---------- */
 
+// Recorded meetings get the recording reader. A meeting that was not
+// recorded has only Meet's captions and is read in the plain reader.
 export function handlesMeeting(id) {
-  if (mode() !== 'recording') return false;
   const summary = ctx.state.meetings.find((m) => m.id === id);
-  return Boolean(summary ? summary.v2 : reader.id === id);
+  return Boolean(summary ? summary.v2 && summary.v2.state !== 'not-recorded' : reader.id === id);
 }
 
 export function leaveReader() {
@@ -354,7 +354,7 @@ function buildReader(view) {
   } else if (state === 'error') {
     notes.append(el('p', { class: 'banner warn', role: 'alert', text: view.v2.stopped ? view.v2.error : `The transcription failed: ${view.v2.error}` }));
   } else if (state === 'not-recorded') {
-    notes.append(el('p', { class: 'banner warn', text: `${view.v2.error || 'This meeting was not recorded.'}${view.captionCount ? ' Its captions were captured: switch to Captions to read them.' : ''}` }));
+    notes.append(el('p', { class: 'banner warn', text: `${view.v2.error || 'This meeting was not recorded.'}` }));
   }
   if (view.v2 && view.v2.error && state === 'done') notes.append(el('p', { class: 'banner warn', text: view.v2.error }));
   const warningText = {
@@ -1194,7 +1194,7 @@ function tick(force) {
   for (let i = 0; i < lines.length; i += 1) {
     if (now >= lines[i].start - 0.05 && now <= lines[i].end + 0.25) { index = i; break; }
   }
-  // In the captions-only view the caption being said is marked instead.
+  // In the view with Meet's captions alone, the caption being said is marked instead.
   const captionsOnly = reader.show === 'captions' && !document.getElementById('review-sum');
   const captions = (reader.view && reader.view.captionLines) || [];
   let spoken = -1;
@@ -1709,7 +1709,6 @@ function speakerPanel(view) {
 /* ---------- People ---------- */
 
 export async function renderPeople() {
-  if (mode() !== 'recording') { window.location.hash = '#/'; return; }
   let data;
   let storage = null;
   try {
@@ -1818,20 +1817,70 @@ function updateSetupMeters() {
     (levels.warnings || []).map((w) => el('p', { class: 'rec-note warn', text: w.text })));
 }
 
+/* ---------- engine setup from the window ---------- */
+
+async function startEngineSetup() {
+  const yes = window.confirm('Set up the recording engine now?\n\n'
+    + 'This downloads about 1.5 GB of Python packages into the nottee program folder (about 3 GB on disk). '
+    + 'If the models are not on this computer yet, it also downloads about 1.6 GB (Whisper medium and the speaker models) into your nottee data folder.\n\n'
+    + 'It needs Python 3.11 and takes several minutes. Nothing is recorded while it runs.');
+  if (!yes) return;
+  try {
+    setup.log = [];
+    await ctx.api('/api/v2/setup/start', { method: 'POST', body: { agreed: true, models: true } });
+    await refresh();
+  } catch (err) { ctx.toast(err.message); }
+  ctx.rerenderSetup();
+}
+
+function engineSetupBox(engine) {
+  const run = status.setup || {};
+  const box = el('div', { class: 'engine-setup' });
+  if (run.running) {
+    box.append(el('p', { class: 'banner warn', text: 'Setting up the recording engine. This takes several minutes, longer on a slow connection. Nothing is recorded until it has finished. You can leave this page; the setup carries on.' }),
+      el('div', { class: 'formrow' }, el('button', { class: 'btn', type: 'button', text: 'Stop the setup', onclick: async () => {
+        if (!window.confirm('Stop the setup? What was downloaded so far is kept, and starting it again continues from there.')) return;
+        try { await ctx.api('/api/v2/setup/stop', { method: 'POST', body: {} }); } catch (err) { ctx.toast(err.message); }
+      } })));
+  } else {
+    if (run.endedAt) {
+      box.append(el('p', { class: run.exitCode === 0 ? 'seen ok' : 'banner warn', role: run.exitCode === 0 ? null : 'alert',
+        text: run.exitCode === 0 ? 'The setup finished.' : `The setup did not finish. ${run.error} The lines below say more.` }));
+    }
+    const buttons = el('div', { class: 'formrow' },
+      el('button', { class: 'btn', type: 'button', text: engine.installed ? 'Repair or update the recording engine' : 'Install the recording engine', disabled: Boolean(status.recording), onclick: startEngineSetup }));
+    if (engine.installed && engine.state === 'failed') {
+      buttons.append(el('button', { class: 'btn', type: 'button', text: 'Start the engine again', onclick: async () => {
+        try { await ctx.api('/api/v2/engine/start', { method: 'POST', body: {} }); } catch (err) { ctx.toast(err.message); }
+        await refresh();
+        ctx.rerenderSetup();
+      } }));
+    }
+    box.append(buttons);
+  }
+  if (setup.log.length && (run.running || run.endedAt)) {
+    const log = el('pre', { id: 'setup-log', class: 'setup-log', tabindex: '0', 'aria-label': 'Output of the setup', text: setup.log.join('\n') });
+    box.append(log);
+    requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
+  }
+  return box;
+}
+
 export function setupSection() {
-  const section = el('div', { class: 'v2-setup' }, el('h2', { text: 'Recording (v2)' }));
-  if (mode() !== 'recording' || !status) {
-    section.append(el('p', { text: 'With the switch at the top left set to Recording, nottee records your microphone and what the computer plays, transcribes both with Whisper on this computer, and recognises speakers by voice. Captions keeps working exactly as described above; you can switch back at any time and nothing is lost.' }));
+  const section = el('div', { class: 'v2-setup' }, el('h2', { text: 'Recording' }));
+  if (!status) {
+    section.append(el('p', { text: 'The recording part of nottee did not answer. Reload this page; if it stays like this, restart nottee.' }));
     return section;
   }
   const engine = status.engine;
   const facts = el('ul', {});
   if (!engine.installed) {
-    section.append(el('p', { class: 'seen', text: 'The recording engine is not installed yet.' }),
-      el('ol', {}, el('li', {}, 'Double-click ', el('code', { text: 'engine\\setup.cmd' }), ' in the nottee folder. It installs Python packages (about 1.5 GB) and asks before downloading the models (about 1.6 GB).'), el('li', { text: 'Come back here; the engine starts by itself.' })));
+    section.append(el('p', { class: 'seen', text: engine.state === 'setup' ? 'The recording engine is being installed.' : 'The recording engine is not installed yet. Until it is, nottee keeps only the captions Meet shows.' }),
+      engineSetupBox(engine),
+      el('p', { class: 'facts' }, 'It needs Python 3.11 (64-bit) and an NVIDIA graphics driver. The same setup can be run by hand: ', el('code', { text: 'engine\\setup.cmd' }), ' in the nottee folder.'));
     return section;
   }
-  facts.append(el('li', { class: engine.state === 'ready' ? 'seen ok' : 'seen', text: engine.state === 'ready' ? 'The recording engine is running.' : engine.state === 'failed' ? `The engine is not running: ${engine.error}` : 'The recording engine is starting…' }));
+  facts.append(el('li', { class: engine.state === 'ready' ? 'seen ok' : 'seen', text: engine.state === 'ready' ? 'The recording engine is running.' : engine.state === 'setup' ? 'The recording engine is being set up.' : engine.state === 'failed' ? `The engine is not running: ${engine.error}` : 'The recording engine is starting…' }));
   if (engine.state === 'ready') {
     facts.append(el('li', { class: engine.gpu ? 'seen ok' : 'seen', text: engine.gpu ? `Graphics card: ${engine.gpu.name}, driver ${engine.gpu.driver}.` : engine.standIn ? 'Test engine with stand-in models.' : 'No NVIDIA graphics card answered; Whisper will run on the processor, slowly.' }));
     const models = engine.models || {};
@@ -1839,7 +1888,7 @@ export function setupSection() {
     if (!engine.standIn) facts.append(el('li', { class: missing.length ? 'seen' : 'seen ok', text: missing.length ? `Missing models: ${missing.join(', ')}. Run engine\\setup.cmd.` : 'Whisper and the speaker models are installed.' }));
   }
   section.append(facts);
-  if (engine.state !== 'ready') return section;
+  if (engine.state !== 'ready') { section.append(engineSetupBox(engine)); return section; }
 
   const pick = (kind, label, hint) => {
     const options = (setup.devices && setup.devices[kind]) || [];
@@ -1885,6 +1934,7 @@ export function setupSection() {
       el('p', { class: 'hint', text: 'Play both. If the computer\'s sound is silent, make sure something was playing during the test.' })));
   }
   setTimeout(updateSetupMeters, 0);
+  section.append(el('h3', { text: 'The engine itself' }), el('p', { class: 'facts', text: 'Run the setup again if a package or a model is missing or broken. It keeps what is already there.' }), engineSetupBox(engine));
   return section;
 }
 
@@ -1912,7 +1962,7 @@ async function testRecording() {
 /* ---------- Settings ---------- */
 
 export function settingsSection() {
-  if (mode() !== 'recording' || !status) return null;
+  if (!status) return null;
   const s = status.settings;
   const language = el('select', { id: 'v2-language' }, LANGUAGES.map(([value, label]) => el('option', { value, text: label, selected: value === s.language })));
   const task = el('select', { id: 'v2-task' },
@@ -1927,7 +1977,7 @@ export function settingsSection() {
   const storage = el('p', { class: 'hint', text: '' });
   ctx.api('/api/v2/storage').then((info) => { storage.textContent = `Recordings use ${megabytes(info.audioBytes)} on this computer right now.`; }).catch(() => {});
   return el('div', {},
-    el('h2', { text: 'Recording (v2)' }),
+    el('h2', { text: 'Recording' }),
     el('form', { onsubmit: async (event) => {
       event.preventDefault();
       try {

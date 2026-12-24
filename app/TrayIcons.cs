@@ -7,7 +7,7 @@ using System.IO;
 namespace Nottee;
 
 // The tray icon is nottee's icon with a coloured dot for the state:
-// red = recording, blue = transcribing, green = capturing captions,
+// red = recording, blue = transcribing,
 // amber = something needs a look, grey = not running. No dot = idle.
 public static class TrayIcons
 {
@@ -19,7 +19,6 @@ public static class TrayIcons
         {
             HubKind.Recording => (status.Warned ? Color.FromArgb(240, 160, 20) : Color.FromArgb(225, 45, 45), status.Warned ? "!" : ""),
             HubKind.Transcribing => (Color.FromArgb(50, 120, 235), ""),
-            HubKind.Captions => (Color.FromArgb(40, 170, 90), ""),
             HubKind.Problem => (Color.FromArgb(240, 160, 20), "!"),
             HubKind.Down => (Color.FromArgb(130, 130, 130), "!"),
             HubKind.Starting => (Color.FromArgb(130, 130, 130), ""),

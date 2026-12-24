@@ -122,20 +122,8 @@ test.after(async () => {
 
 const v2test = (name, fn) => test(name, { skip: available ? false : 'engine\\.venv is not installed' }, fn);
 
-v2test('in captions mode (v1) the engine is off and nothing is recorded', async () => {
-  const status = (await call('GET', '/api/v2/status')).json;
-  assert.equal(status.mode, 'captions');
-  assert.equal(status.engine.state, 'off');
-  await call('PUT', '/api/ingest/20260302-0900-v1only-aaaa', { title: 'Captions only', startedAt: '2026-03-02T09:00:00.000Z', status: 'ended', entries: [{ seq: 0, speaker: 'Alice', text: 'Caption line', at: '2026-03-02T09:00:05.000Z' }] });
-  assert.equal(fs.existsSync(path.join(tmp, 'data', 'audio')), false);
-  assert.equal(hub.v2.engine.child, null);
-  const refused = await call('POST', '/api/v2/record/start', { title: 'x' });
-  assert.equal(refused.status, 409);
-});
-
-v2test('switching to recording starts the engine, which only the hub can talk to', async () => {
-  const res = await call('PUT', '/api/v2/mode', { mode: 'recording' });
-  assert.equal(res.status, 200);
+v2test('the hub starts the engine by itself, and only the hub can talk to it', async () => {
+  assert.equal((await call('PUT', '/api/v2/mode', { mode: 'captions' })).status, 404, 'the captions-only mode is gone');
   const status = await waitFor(async () => {
     const s = (await call('GET', '/api/v2/status')).json;
     return s.engine.state === 'ready' ? s : null;
@@ -200,7 +188,7 @@ v2test('the waveform and the audio can be fetched, with byte ranges', async () =
   assert.equal((await call('GET', '/api/v2/meetings/..%2F..%2Fconfig/audio/mic')).status, 400);
 });
 
-v2test('the switch decides what is read; both transcripts stay stored', async () => {
+v2test('the transcript is what is read; the captions stay stored next to it', async () => {
   const id = first.id;
   const md = () => fs.readFileSync(path.join(tmp, 'data', 'transcripts', stored(id).mdFile), 'utf8');
   assert.match(md(), /Recorded and transcribed on this computer by nottee/);
@@ -210,21 +198,8 @@ v2test('the switch decides what is read; both transcripts stay stored', async ()
   assert.equal(list.source, 'recording');
   assert.equal((await call('GET', '/api/meetings?q=english%20line')).json.meetings.some((m) => m.id === id), true);
 
-  assert.equal((await call('PUT', '/api/v2/mode', { mode: 'captions' })).status, 200);
-  assert.match(md(), /Google Meet live captions/);
-  assert.match(md(), /caption 0/);
-  assert.doesNotMatch(md(), /english line 1/);
-  list = (await call('GET', '/api/meetings')).json.meetings.find((m) => m.id === id);
-  assert.equal(list.source, 'captions');
-  assert.equal((await call('GET', '/api/meetings?q=english%20line')).json.meetings.length, 0);
-  assert.equal((await call('GET', '/api/meetings?q=caption%200')).json.meetings.some((m) => m.id === id), true);
   const raw = stored(id);
-  assert.ok(raw.segments.length > 0 && raw.entries.length > 0, 'switching changes no stored data');
-  assert.equal(hub.v2.engine.child, null, 'the engine is stopped in captions mode');
-
-  assert.equal((await call('PUT', '/api/v2/mode', { mode: 'recording' })).status, 200);
-  await waitFor(async () => (await call('GET', '/api/v2/status')).json.engine.state === 'ready', 'the engine after switching back');
-  assert.match(md(), /english line 1/);
+  assert.ok(raw.segments.length > 0 && raw.entries.length > 0, 'the captions stay stored next to the transcript');
   const exported = await call('GET', `/api/meetings/${id}/export?format=txt`);
   assert.match(exported.buffer.toString('utf8'), /english line 1/);
 });
@@ -318,7 +293,7 @@ v2test('rename, move one line, merge people, and delete a person with all voice 
   }
 });
 
-v2test('the MCP server follows the switch', async () => {
+v2test('the MCP server reads the transcript of a recorded meeting', async () => {
   const { spawnSync: run } = require('node:child_process');
   const ask = () => {
     const input = `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_transcript', arguments: { id: first.id } } })}\n`;
@@ -327,10 +302,6 @@ v2test('the MCP server follows the switch', async () => {
   };
   assert.match(ask(), /english line 1/);
   assert.match(ask(), /Recorded and transcribed on this computer/);
-  const config = JSON.parse(fs.readFileSync(process.env.NOTTEE_CONFIG, 'utf8'));
-  fs.writeFileSync(process.env.NOTTEE_CONFIG, JSON.stringify({ ...config, mode: 'captions' }));
-  assert.match(ask(), /caption 0/);
-  fs.writeFileSync(process.env.NOTTEE_CONFIG, JSON.stringify(config));
 });
 
 v2test('retention: audio stays lossless until labelled, then follows the setting', async () => {
@@ -503,7 +474,6 @@ v2test('a recording is trimmed by storing cuts: the audio and the lines stay, th
   const stamp = fs.statSync(path.join(tmp, 'data', 'meetings', `${id}.json`)).mtimeMs;
   assert.deepEqual((await cut(saved.json.cuts)).json.cuts, saved.json.cuts);
   assert.equal(fs.statSync(path.join(tmp, 'data', 'meetings', `${id}.json`)).mtimeMs, stamp);
-  // Captions mode reads the captions, which trimming does not touch.
   assert.equal((await cut('everything')).status, 400);
   assert.equal((await cut([{ start: 'a', end: 2 }])).status, 400);
   assert.equal((await call('PUT', '/api/v2/meetings/20260101-0000-none/cuts', { cuts: [] })).status, 404);
@@ -559,7 +529,13 @@ v2test('a second live meeting during a recording is marked as not recorded and t
   // The first recording is untouched and the hub still answers.
   const status = (await call('GET', '/api/v2/status')).json;
   assert.equal(status.recording.meetingId, firstId);
-  await call('PUT', `/api/ingest/${otherId}`, { ...live, status: 'ended' });
+  // It keeps the captions Meet showed, and they are what people read.
+  await call('PUT', `/api/ingest/${otherId}`, { ...live, status: 'ended', entries: [{ seq: 0, speaker: 'Alice', text: 'Only a caption', at: new Date().toISOString() }] });
+  const summary = (await call('GET', '/api/meetings')).json.meetings.find((m) => m.id === otherId);
+  assert.equal(summary.v2.state, 'not-recorded');
+  assert.equal(summary.source, 'captions');
+  assert.equal(summary.hasAudio, false);
+  assert.match((await call('GET', `/api/meetings/${otherId}/export?format=txt`)).buffer.toString('utf8'), /Only a caption/);
   assert.equal((await call('POST', '/api/v2/record/stop', {})).status, 200);
   await waitFor(async () => !(await call('GET', '/api/v2/status')).json.recording, 'the recorder to stop');
 });
@@ -650,20 +626,6 @@ v2test('a transcription that is stuck twice stops with the reason, and can be st
   const done = await waitFor(async () => { const v = await view(id); return v.v2.state === 'done' ? v : null; }, 'the restarted transcription');
   assert.ok(done.lines.length > 0);
   assert.equal(done.v2.stopped, undefined);
-});
-
-v2test('switching to Captions during a transcription interrupts it, and switching back finishes it', async () => {
-  const id = await recordStuck('Switched away', 1);
-  const away = await call('PUT', '/api/v2/mode', { mode: 'captions' });
-  assert.equal(away.status, 200);
-  assert.equal(away.json.paused, 1);
-  const paused = stored(id);
-  assert.equal(paused.v2.state, 'recorded');
-  assert.match(paused.v2.error, /interrupted when nottee was switched to Captions/);
-  assert.equal((await call('GET', '/api/v2/status')).json.jobs.length, 0, 'no job is left showing a frozen percentage');
-  assert.equal((await call('PUT', '/api/v2/mode', { mode: 'recording' })).status, 200);
-  const done = await waitFor(async () => { const v = await view(id); return v.v2.state === 'done' ? v : null; }, 'the transcript after switching back');
-  assert.ok(done.lines.length > 0);
 });
 
 v2test('a broken engine does not break caption capture', async () => {

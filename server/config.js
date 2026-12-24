@@ -6,12 +6,26 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
-const CONFIG_PATH = process.env.NOTTEE_CONFIG || path.join(ROOT, 'nottee.config.json');
+const HOME = home();
+const CONFIG_PATH = process.env.NOTTEE_CONFIG || path.join(HOME, 'nottee.config.json');
+
+// Where the settings file and the data folder live. That is the nottee folder
+// itself, unless the installer left a file "nottee.home" in it: one line with
+// the folder the owner chose for their meetings. An installed copy keeps
+// nothing of the owner's inside the program folder, so updating or removing
+// the program cannot touch it.
+function home() {
+  try {
+    const line = fs.readFileSync(path.join(ROOT, 'nottee.home'), 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/)[0].trim();
+    if (line && path.isAbsolute(line)) return path.resolve(line);
+  } catch { /* no such file: not an installed copy */ }
+  return ROOT;
+}
 
 function defaults() {
   return {
     port: 4317,
-    dataDir: path.join(ROOT, 'data'),
+    dataDir: path.join(HOME, 'data'),
     // Optional second folder that receives a copy of every finished transcript
     // (.md). Point it at a Google Drive for desktop / OneDrive / Dropbox folder
     // to get cloud sync without any API setup.
@@ -20,10 +34,6 @@ function defaults() {
     myName: '',
     // Minutes without updates before a "live" meeting is closed automatically.
     staleMinutes: 10,
-    // The v1 / v2 switch. 'captions' is v1: Meet's live captions, no engine,
-    // nothing recorded. 'recording' is v2: the engine records both sides and
-    // transcribes with Whisper. Switching never changes stored meetings.
-    mode: 'captions',
     engine: {
       port: 4318,
       language: 'auto', // or a Whisper language code such as 'en' or 'ml'
@@ -77,6 +87,10 @@ function load() {
     }
   }
   const config = merge(defaults(), stored);
+  // Up to version 1.0 there was a switch between a captions-only mode and
+  // recording. It is gone; a settings file may still carry the key.
+  if (config.mode === 'captions') config.wasCaptionsMode = true;
+  delete config.mode;
   if (process.env.NOTTEE_PORT) config.port = Number(process.env.NOTTEE_PORT);
   if (process.env.NOTTEE_DATA_DIR) config.dataDir = path.resolve(process.env.NOTTEE_DATA_DIR);
   return config;
@@ -96,7 +110,6 @@ function publicView(config) {
     mirrorDir: config.mirrorDir,
     myName: config.myName,
     staleMinutes: config.staleMinutes,
-    mode: config.mode === 'recording' ? 'recording' : 'captions',
     engine: { ...config.engine },
     drive: {
       enabled: config.drive.enabled,
@@ -111,4 +124,4 @@ function publicView(config) {
   };
 }
 
-module.exports = { ROOT, CONFIG_PATH, defaults, load, save, merge, publicView };
+module.exports = { ROOT, HOME, CONFIG_PATH, defaults, load, save, merge, publicView };

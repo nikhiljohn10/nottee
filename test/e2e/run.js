@@ -46,7 +46,7 @@ async function hubJson(pathname) {
 
 function startHub(tmp) {
   const child = spawn(process.execPath, [path.join(ROOT, 'server', 'index.js')], {
-    env: { ...process.env, NOTTEE_PORT: String(PORT), NOTTEE_DATA_DIR: path.join(tmp, 'data'), NOTTEE_CONFIG: path.join(tmp, 'config.json') },
+    env: { ...process.env, NOTTEE_PORT: String(PORT), NOTTEE_DATA_DIR: path.join(tmp, 'data'), NOTTEE_CONFIG: path.join(tmp, 'config.json'), NOTTEE_ENGINE_PYTHON: path.join(tmp, 'no-engine', 'python.exe'), NOTTEE_ENGINE_PORT: '4393' },
     stdio: 'ignore',
   });
   return child;
@@ -210,6 +210,28 @@ function startHub(tmp) {
     assert.equal(await page3.evaluate(() => window.captionToggles || 0), 0, 'captions untouched when capture is off');
     assert.equal((await hubJson('/api/meetings')).meetings.length, 2, 'no meeting created when capture is off');
     step('nothing is captured when capture is switched off');
+
+    /* --- 8. captions button not found: the shortcut is never pressed blind --- */
+    await worker.evaluate(() => chrome.storage.local.set({ settings: { hubUrl: 'http://127.0.0.1:4398', capture: true, autoCaptions: true } }));
+    const page4 = await context.newPage();
+    await page4.goto('https://meet.google.com/nob-uttn-nob');
+    await page4.evaluate(() => window.mock.join({ button: false }));
+    await until('the meeting without a captions button to reach the hub', async () => (await hubJson('/api/meetings')).meetings.some((m) => m.code === 'nob-uttn-nob'));
+    await sleep(7000);
+    assert.equal(await page4.evaluate(() => window.captionKeys || 0), 0, 'the captions shortcut is not pressed when the state cannot be read');
+    step('captions are left alone when their state cannot be read');
+
+    /* --- 9. the hub address must be on this computer --- */
+    const refused = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'nottee:set-settings', settings: { hubUrl: 'https://example.com' } }));
+    assert.match(String(refused.error), /must be on this computer/);
+    const kept = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'nottee:status' }));
+    assert.equal(kept.settings.hubUrl, 'http://127.0.0.1:4398', 'a refused address changes nothing');
+    const local = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'nottee:set-settings', settings: { hubUrl: 'http://localhost:4398/some/path/' } }));
+    assert.equal(local.settings.hubUrl, 'http://localhost:4398');
+    await worker.evaluate(() => chrome.storage.local.set({ settings: { hubUrl: 'http://192.168.1.20:4317', capture: true, autoCaptions: true } }));
+    const stored = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'nottee:status' }));
+    assert.equal(stored.settings.hubUrl, 'http://127.0.0.1:4317', 'an address on another machine stored earlier is not used');
+    step('the hub address is refused unless it is on this computer');
 
     console.log('\nAll end-to-end checks passed.');
   } finally {

@@ -231,7 +231,6 @@ public partial class App : Application
                     ("recording", new HubStatus(HubKind.Recording, "", "", true, "", false)),
                     ("recording-warning", new HubStatus(HubKind.Recording, "", "", true, "", true)),
                     ("transcribing", new HubStatus(HubKind.Transcribing, "", "", false, "", false)),
-                    ("captions", new HubStatus(HubKind.Captions, "", "", false, "", false)),
                     ("problem", new HubStatus(HubKind.Problem, "", "", false, "", true)),
                     ("down", new HubStatus(HubKind.Down, "", "", false, "", true)),
                 })

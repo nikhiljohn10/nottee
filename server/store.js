@@ -62,13 +62,13 @@ class Store extends EventEmitter {
     return [...this.index.values()].sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)));
   }
 
-  // The meeting as it should be read under the v1 / v2 switch. In captions
-  // mode, and for meetings without a Whisper transcript, that is the meeting
-  // itself. In recording mode the Whisper lines stand in for the captions.
-  // Always a copy: the stored record keeps both.
+  // The meeting as people read it: the Whisper lines stand in for Meet's
+  // captions. A meeting without a Whisper transcript (not recorded, or not
+  // transcribed yet) is read from its captions. Always a copy: the stored
+  // record keeps both.
   effective(meeting) {
     const config = this.getConfig();
-    if (config.mode !== 'recording' || !v2view.hasTranscript(meeting)) return meeting;
+    if (!v2view.hasTranscript(meeting)) return meeting;
     return v2view.asCaptionShape(meeting, { myName: config.myName || '', dataDir: this.dataDir });
   }
 

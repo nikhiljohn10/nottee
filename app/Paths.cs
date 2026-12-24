@@ -53,7 +53,7 @@ public sealed class Paths
     {
         if (int.TryParse(Environment.GetEnvironmentVariable("NOTTEE_PORT"), out var fromEnv) && fromEnv > 0) return fromEnv;
         var config = Environment.GetEnvironmentVariable("NOTTEE_CONFIG");
-        if (string.IsNullOrEmpty(config) && root != "") config = Path.Combine(root, "nottee.config.json");
+        if (string.IsNullOrEmpty(config) && root != "") config = Path.Combine(Home(root), "nottee.config.json");
         try
         {
             if (!string.IsNullOrEmpty(config) && File.Exists(config))
@@ -64,6 +64,25 @@ public sealed class Paths
         }
         catch { /* an unreadable settings file: the hub reports it, use the default here */ }
         return 4317;
+    }
+
+    // The folder with the settings file and the data folder: the nottee folder,
+    // unless the installer left "nottee.home" in it (the hub reads the same
+    // file in server\config.js).
+    public static string Home(string root)
+    {
+        try
+        {
+            var marker = Path.Combine(root, "nottee.home");
+            if (File.Exists(marker))
+            {
+                using var reader = new StreamReader(marker, System.Text.Encoding.UTF8, true);
+                var line = (reader.ReadLine() ?? "").Trim();
+                if (line != "" && Path.IsPathRooted(line)) return Path.GetFullPath(line);
+            }
+        }
+        catch { /* unreadable: fall back to the nottee folder, as the hub does */ }
+        return root;
     }
 
     // A Node that ships next to nottee (runtime\node.exe) wins over the one on PATH.

@@ -38,7 +38,7 @@ Target machine: Windows 10, GeForce GTX 1080 Ti (11 GB), 64 GB RAM.
 | D6 | The extension stays and gains one job: tell the hub when a meeting starts and ends | It already detects join and leave reliably; the recorder follows that signal |
 | D7 | Meet caption names become **suggestions** for speaker labels | The extension already knows who Meet says is talking at each moment |
 | D8 | Never record silently with a dead source | The Anarlog failure mode: the microphone stream failed and the app carried on with silence |
-| D9 | v1 (captions) and v2 (recording) stay **separate and switchable in one GUI** | The owner must be able to go back to captions at any time without losing anything. See "v1 and v2 side by side" |
+| D9 | **Withdrawn on 24 December 2026** (see "Added on 24 December 2026: the captions-only mode removed"). Was: v1 (captions) and v2 (recording) stay **separate and switchable in one GUI** | The owner must be able to go back to captions at any time without losing anything. See "v1 and v2 side by side" |
 | D10 | cuDNN is pinned to **9.10.2**, not the newest 9.x | NVIDIA removed support for GPUs older than the RTX 20 series in cuDNN 9.11.0. 9.10.2 is the last release that runs on a GTX 1080 Ti |
 
 ## Architecture
@@ -581,8 +581,122 @@ the stand-in engine and fake audio devices, through the app's self-test:
 - `npm test`: 34 of 34, including a new test for `--managed`.
 
 Not verified: the tray menu and notifications as a person sees them, a start
-at a real login, the app on the owner's real data, and another PC. An
-installer (Inno Setup, with Node carried along) is not built.
+at a real login, the app on the owner's real data, and another PC.
+
+### Added on 23 December 2026: the installer
+
+`app\build-installer.cmd` builds `app\installer\out\nottee-setup-1.0.0.exe`
+(80 MB; 304 MB installed) with Inno Setup 6.7.3.
+
+What was decided and why:
+
+- **Per user, no administrator rights.** No Windows prompt naming an
+  "unknown publisher" appears, and the engine's setup can write its Python
+  environment into the program folder.
+- **The owner's folder is separate from the program folder.** The installer
+  asks for it and writes its place into `nottee.home`. The hub, the engine and
+  the app read that file. Choosing the existing nottee folder keeps the
+  existing meetings with no copying.
+- **Node is carried along** (this PC's `node.exe`, 22.20.0, with its licence
+  text). The Python engine (2.3 GB) and the models are not: Recording mode is
+  set up after the install, as before.
+- **Not signed.** A certificate has to be bought; a self-made one helps only
+  on PCs that are told to trust it. Without one, a copy downloaded from the
+  internet shows the SmartScreen box.
+
+What was run, all with a test copy under its own name and id in a temporary
+folder on this PC: silent install (574 files, no errors in the log); update
+over it (kept the owner's folder and the Python environment, removed a stale
+file); the installed app on a test port (hub started from the bundled Node,
+page loaded, meetings folder created in the chosen folder and nothing in the
+program folder); the stand-in engine and the MCP server from the installed
+copy; an install attempt while the app ran (refused); removal (program folder,
+Start menu, uninstall entry and start-at-login entry gone, the owner's folder
+kept). The pages were stepped through once: the folder page appears, and a
+folder inside the program folder is refused.
+
+Not verified: the real installer on the owner's profile, another PC, a
+downloaded copy, Recording mode set up inside an installed copy, a path with
+non-English letters.
+
+### Added on 24 December 2026: the captions-only mode removed (version 1.1.0)
+
+The owner asked for the captions-only section (v1) to be removed completely
+and for the caption-only data to go with it. This withdraws decision D9.
+
+- **No switch.** `config.mode`, the Captions | Recording switch in the window
+  and `PUT /api/v2/mode` are gone. The hub starts the engine when it starts.
+  A settings file that still holds `mode` is read without it; if it said
+  `captions`, the Markdown copies are written once more so recorded meetings
+  show their transcript.
+- **What stays of the caption side.** The extension is unchanged: it reports
+  when a meeting starts and ends (decision D6) and pushes Meet's captions.
+  The captions are the live view, the lines next to the transcript, the name
+  suggestions (D7) and half of the checks by ear, so `entries` are still
+  stored and never rewritten.
+- **A meeting that could not be recorded** (engine not installed or failed, a
+  second meeting at the same time) keeps its captions, is marked
+  `not-recorded` with the reason, and is read in the plain reader with that
+  reason above the captions. Dropping such a meeting would hide that
+  something went wrong.
+- **Readers of a meeting** (`store.effective()`): the Whisper transcript when
+  there is one, otherwise the captions.
+- **The Windows app** no longer has a "capturing captions" state; its idle
+  text is "Ready to record".
+- **The owner's data.** One meeting had captions only (21 December 2026, 304
+  caption lines, never recorded). It was moved to `data\trash` through the
+  running hub's delete route, not erased. The two recorded meetings were not
+  touched.
+- **Tests.** The two tests for the switch were removed; the test with two
+  meetings at once now also checks that the unrecorded one is read from its
+  captions. `test/hub.test.js` and the e2e runner point
+  `NOTTEE_ENGINE_PYTHON` at a file that does not exist, so they run without
+  an engine and never start the real one.
+
+Earlier sections of this document describe the switch as it was built; they
+are left as the record of that time.
+
+### Added on 24 December 2026: engine setup from the window, browsers found (version 1.2.0)
+
+The owner found `engine\setup.cmd` inconvenient and asked for the setup to be
+started from the app, and for the extension to be installed automatically
+where a browser exists.
+
+- **Engine setup.** The Setup page has a button, "Install the recording
+  engine" ("Repair or update" once it is installed). It asks with the
+  download sizes, then the hub runs `engine\setup.cmd auto models` and the
+  page shows the output line by line, with a Stop button. `setup.cmd` got
+  the `auto` argument for this (no key presses, no questions); run by hand it
+  behaves as before. The engine is stopped for the duration and started
+  again afterwards. The tray shows "Setting up the recording engine".
+  A failed engine can be started again from the page.
+- **Browsers.** `server/browsers.js` looks for Chrome, Edge, Brave, Vivaldi
+  and Firefox in the usual folders and in Windows' "App Paths" registry
+  entries (read only). The Setup page lists the ones found, whether each
+  one's extension has checked in, a button that opens that browser at its
+  extensions page and a button that copies the folder to pick.
+- **Why not fully automatic.** Checked on 24 December 2026 in the vendors'
+  documentation. Chrome on Windows installs an extension from the registry
+  only when its update address is the Chrome Web Store, and never from a
+  local file; the key is under HKLM, which needs administrator rights.
+  Chrome 137 removed `--load-extension` from branded builds. Edge documents
+  the same registry route. Firefox does not keep an unsigned extension.
+  So an install without clicks needs the extension published in the Chrome
+  Web Store and Edge Add-ons and signed by Mozilla first. That is the
+  owner's step (accounts, review); after it, an elevated installer step
+  could register the store ids. Not built.
+- **Verified.** With stand-ins in `npm test`: the setup run (output, a
+  failure, stop, one at a time, a meeting during the setup is marked as not
+  recorded) and the browser list (only the browser's own page is opened).
+  For real: a test copy installed in a folder with a space in its name, the
+  engine set up through the route in 7 minutes (packages from the pip cache,
+  the 1.56 GB of models downloaded and their checksum checked), and the
+  engine then starting by itself and finding the graphics card. The test
+  copy and its folder were removed afterwards. Detection on this PC found Edge, Brave and Firefox.
+- **Not verified.** The button pressed by a person in the app window; a
+  setup that downloads the packages on a PC without a pip cache; a PC
+  without Python 3.11; what each browser shows when the button opens
+  it; Chrome (not installed on this PC); Vivaldi.
 
 ### Deferred to v3: training on the checked lines
 

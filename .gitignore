@@ -21,3 +21,9 @@ app/.packages/
 app/bin/
 app/obj/
 app/dist/
+
+app/.tools/
+app/installer/out/
+
+# Store upload packages made by npm run pack:ext
+extension/dist/

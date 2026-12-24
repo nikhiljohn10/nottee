@@ -4,10 +4,9 @@
 // Whisper transcription, and keeps speaker labels and the voiceprint library
 // in step with the meeting records.
 //
-// Everything here is behind the switch `config.mode`. In 'captions' mode
-// (v1) the engine is not started and nothing is recorded. If the engine is
-// missing or broken, caption capture keeps working: nothing in v1 calls into
-// this file except through the hooks at the bottom of createV2().
+// If the engine is missing or broken, the captions the extension pushes are
+// still stored: the caption side calls into this file only through the hooks
+// at the bottom of createV2().
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -37,8 +36,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   let pollTimer = null;
   let closed = false;
   let testing = false;
+  // engine\setup.cmd started from the window (see "engine setup" below).
+  const setupScript = process.env.NOTTEE_SETUP_CMD || path.join(root, 'engine', 'setup.cmd');
+  const setupRun = { running: false, child: null, lines: [], exitCode: null, startedAt: '', endedAt: '', error: '', stopped: false };
 
-  const mode = () => (getConfig().mode === 'recording' ? 'recording' : 'captions');
   const engineConfig = () => ({ ...configFile.defaults().engine, ...(getConfig().engine || {}) });
   const enginePort = () => Number(process.env.NOTTEE_ENGINE_PORT) || Number(engineConfig().port) || 4318;
   const installed = () => fs.existsSync(python);
@@ -85,6 +86,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   function startEngine() {
     if (engine.starting) return engine.starting;
     if (engine.state === 'ready') return Promise.resolve();
+    // Python files cannot be replaced while an engine runs from them.
+    if (setupRun.running) return Promise.reject(fail(503, 'The recording engine is being set up. Nothing can be recorded until that has finished.'));
     if (!installed()) {
       engine.state = 'missing';
       engine.error = 'The recording engine is not installed. Run engine\\setup.cmd once.';
@@ -191,11 +194,11 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         m.audio = { ...(m.audio || {}), warnings: [...new Set([...((m.audio && m.audio.warnings) || []), 'engine-lost'])] };
       });
     }
-    if (mode() !== 'recording' || closed || !wasReady) return;
+    if (closed || !wasReady) return;
     engine.restarts += 1;
     if (engine.restarts > 5) return;
     setTimeout(() => {
-      if (closed || mode() !== 'recording') return;
+      if (closed) return;
       startEngine().then(() => {
         const meeting = id && store.get(id);
         if (meeting && meeting.status === 'live') startRecording(id).catch(() => {});
@@ -204,7 +207,6 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   }
 
   async function ready() {
-    if (mode() !== 'recording') throw fail(409, 'Recording (v2) is switched off. Switch to Recording first.');
     await startEngine();
   }
 
@@ -576,7 +578,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   }
 
   // After the engine comes up: carry on with meetings that were recorded but
-  // never transcribed (the hub was closed, or v2 was switched off).
+  // never transcribed (the hub was closed before it got to them).
   function resumePending() {
     for (const summary of store.list()) {
       if (!summary.v2 || summary.status === 'live') continue;
@@ -853,7 +855,6 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   // What happens to audio once a meeting is labelled is the owner's setting.
   // Until a meeting is labelled its audio stays lossless and is never removed.
   async function applyRetention(onlyId) {
-    if (mode() !== 'recording') return;
     const policy = RETENTION.has(engineConfig().retention) ? engineConfig().retention : 'compress';
     for (const summary of store.list()) {
       if (onlyId && summary.id !== onlyId) continue;
@@ -901,11 +902,14 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   /* ---------- views ---------- */
 
   function statusView() {
+    // The engine was missing when the hub started and has been set up since
+    // (by engine\setup.cmd run by hand; a setup started here starts it itself).
+    if (engine.state === 'missing' && installed() && !closed && !setupRun.running) startEngine().catch(() => {});
     const live = recording.id ? store.index.get(recording.id) : null;
     return {
-      mode: mode(),
+      setup: { running: setupRun.running, exitCode: setupRun.exitCode, error: setupRun.error, startedAt: setupRun.startedAt, endedAt: setupRun.endedAt, stopped: setupRun.stopped },
       engine: {
-        state: mode() === 'recording' ? engine.state : 'off',
+        state: setupRun.running ? 'setup' : engine.state,
         installed: installed(),
         error: engine.error,
         gpu: engine.health && engine.health.gpu,
@@ -1014,34 +1018,76 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     saveConfig(next);
   }
 
-  async function setMode(wanted) {
-    if (wanted !== 'captions' && wanted !== 'recording') throw fail(400, 'Mode must be "captions" or "recording".');
-    if (wanted === mode()) return 0;
-    if (wanted === 'captions' && recording.id) throw fail(409, 'A meeting is being recorded. Stop the recording before switching to Captions.');
-    let paused = 0;
-    saveConfig({ ...getConfig(), mode: wanted });
-    // Markdown files, the mirror folder and the list follow the switch.
-    store.rebuildAll();
-    if (wanted === 'recording') {
-      startEngine().catch(() => {});
-      for (const summary of store.list()) if (summary.status === 'live') startRecording(summary.id).catch(() => {});
-    } else {
-      monitor.on = false;
-      for (const timer of settleTimers.values()) clearTimeout(timer);
-      settleTimers.clear();
-      // Captions mode runs no engine, so a transcription in progress ends
-      // here. Say so on the meeting and forget the job: it starts again from
-      // the recording when Recording is switched back on. (Left in the list,
-      // it would be shown at its last percentage for ever.)
-      paused = jobs.size;
-      for (const id of [...jobs.keys()]) {
-        jobs.delete(id);
-        mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'recorded', error: 'The transcription was interrupted when nottee was switched to Captions. It starts again by itself in Recording mode.' }; });
-      }
-      await stopEngine();
-    }
-    broadcast({ type: 'reloaded' });
-    return paused;
+  /* ---------- engine setup, started from the window ---------- */
+
+  // Runs engine\setup.cmd without its questions. The owner has agreed to the
+  // downloads in the window (`models` says whether that includes the models).
+  // The output goes to the window line by line.
+  function setupLine(text) {
+    const line = String(text).replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').replace(/\s+$/, '').slice(0, 400);
+    setupRun.lines.push(line);
+    if (setupRun.lines.length > 600) setupRun.lines.shift();
+    broadcast({ type: 'v2:setup', line });
+  }
+
+  async function startSetup({ models }) {
+    if (setupRun.running) throw fail(409, 'The setup is already running.');
+    if (recording.id || recording.starting) throw fail(409, 'A meeting is being recorded. Start the setup when it has ended.');
+    if ([...jobs.values()].some((j) => j.state === 'running' || j.state === 'queued')) throw fail(409, 'A meeting is being transcribed. Start the setup when that has finished.');
+    if (!fs.existsSync(setupScript)) throw fail(500, `The setup file is missing: ${setupScript}`);
+    Object.assign(setupRun, { running: true, lines: [], exitCode: null, error: '', stopped: false, startedAt: new Date().toISOString(), endedAt: '' });
+    monitor.on = false;
+    try { await stopEngine(); } catch { /* it was not running */ }
+    broadcast({ type: 'v2:status' });
+    // cmd.exe needs the whole command in one pair of quotes when the path of
+    // the file has spaces in it.
+    const command = `""${setupScript}" auto ${models ? 'models' : 'nomodels'}"`;
+    const child = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', command], {
+      cwd: path.dirname(setupScript),
+      env: { ...process.env, PYTHONUNBUFFERED: '1', PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      windowsVerbatimArguments: true,
+    });
+    setupRun.child = child;
+    const feed = (stream) => {
+      let rest = '';
+      stream.setEncoding('utf8');
+      stream.on('data', (text) => {
+        const parts = (rest + text).split(/\r?\n|\r/);
+        rest = parts.pop();
+        for (const part of parts) setupLine(part);
+      });
+      stream.on('end', () => { if (rest.trim()) setupLine(rest); });
+    };
+    feed(child.stdout);
+    feed(child.stderr);
+    const finish = (code, message) => {
+      if (!setupRun.running || setupRun.child !== child) return;
+      setupRun.running = false;
+      setupRun.child = null;
+      setupRun.exitCode = code;
+      setupRun.endedAt = new Date().toISOString();
+      const stopped = [...setupRun.lines].reverse().find((line) => line.startsWith('STOPPED:'));
+      setupRun.error = code === 0 ? '' : setupRun.stopped ? 'The setup was stopped.' : (message || (stopped ? stopped.replace(/^STOPPED:\s*/, '') : `The setup ended with code ${code}.`));
+      if (closed) return;
+      engine.restarts = 0;
+      // Start the engine again, also after a setup that failed: an engine
+      // that worked before may still work.
+      startEngine().catch(() => {}).then(() => broadcast({ type: 'v2:status' }));
+      broadcast({ type: 'v2:status' });
+    };
+    child.on('error', (err) => finish(-1, `The setup could not be started: ${err.message}`));
+    child.on('close', (code) => finish(code == null ? -1 : code));
+  }
+
+  function stopSetup() {
+    const child = setupRun.child;
+    if (!setupRun.running || !child) return false;
+    setupRun.stopped = true;
+    // pip runs as a grandchild: end the whole tree.
+    try { spawn('taskkill.exe', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true }).on('error', () => { try { child.kill(); } catch { /* gone */ } }); } catch { try { child.kill(); } catch { /* gone */ } }
+    return true;
   }
 
   async function api(req, res, url, parts) {
@@ -1049,9 +1095,19 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const body = async () => (method === 'GET' ? {} : readJson(req));
 
     if (parts[0] === 'status' && method === 'GET') return send(res, 200, statusView());
-    if (parts[0] === 'mode' && method === 'PUT') {
-      const paused = await setMode((await body()).mode);
-      return send(res, 200, { ok: true, mode: mode(), paused: paused || 0 });
+    if (parts[0] === 'setup' && !parts[1] && method === 'GET') return send(res, 200, { ...statusView().setup, lines: setupRun.lines });
+    if (parts[0] === 'setup' && parts[1] === 'start' && method === 'POST') {
+      const input = await body();
+      // The window shows the sizes and asks before it sends this.
+      if (!input || input.agreed !== true) throw fail(400, 'The setup downloads about 1.5 GB of packages. Confirm that first.');
+      await startSetup({ models: input.models === true });
+      return send(res, 200, { ok: true, ...statusView().setup });
+    }
+    if (parts[0] === 'setup' && parts[1] === 'stop' && method === 'POST') return send(res, 200, { ok: true, stopped: stopSetup() });
+    if (parts[0] === 'engine' && parts[1] === 'start' && method === 'POST') {
+      engine.restarts = 0;
+      await startEngine();
+      return send(res, 200, { ok: true, state: engine.state });
     }
     if (parts[0] === 'settings' && method === 'PUT') {
       applySettings(await body());
@@ -1260,7 +1316,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   store.on('change', (event) => {
     if (closed) return;
     if (event.type === 'deleted') {
-      // The audio follows the meeting into the trash folder, in either mode.
+      // The audio follows the meeting into the trash folder.
       // A meeting deleted while it is being recorded is closed first.
       const moveAudio = () => {
         const dir = path.join(store.dataDir, 'audio', event.id);
@@ -1274,7 +1330,6 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       else moveAudio();
       return;
     }
-    if (mode() !== 'recording') return;
     if (event.status === 'live' && recording.id !== event.id) {
       clearTimeout(settleTimers.get(event.id));
       settleTimers.delete(event.id);
@@ -1288,10 +1343,11 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     }
   });
 
-  if (mode() === 'recording') startEngine().catch((err) => console.error(`[nottee] ${err.message}`));
+  startEngine().catch((err) => console.error(`[nottee] ${err.message}`));
 
   async function close() {
     closed = true;
+    stopSetup();
     clearInterval(retentionTimer);
     clearInterval(pollTimer);
     for (const timer of settleTimers.values()) clearTimeout(timer);

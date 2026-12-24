@@ -1,8 +1,9 @@
 // nottee web GUI. Plain modules, no build step.
 // Everything that came out of a meeting is inserted with textContent, never as HTML.
 //
-// This file is v1 (captions). Everything for v2 (recording) is in v2.js and
-// reaches this file only through the few hooks marked "v2 hook".
+// This file is the frame: the list, search, the plain reader for a meeting
+// that has only Meet's captions, Setup and Settings. Everything for recording
+// is in v2.js and reaches this file only through the hooks marked "v2 hook".
 
 import * as v2 from './v2.js';
 
@@ -200,7 +201,7 @@ function meetingActions(id, titleText, meeting, copyText, rerender) {
 }
 
 async function renderReader(id, focusSeq) {
-  // v2 hook: in Recording mode, meetings that were recorded get the v2 reader.
+  // v2 hook: meetings that were recorded get the recording reader.
   if (v2.handlesMeeting(id)) { await v2.renderReader(id, focusSeq); return; }
   v2.leaveReader();
   let data;
@@ -320,21 +321,50 @@ function renderSetup() {
     const hit = keys.map((k) => seen[k]).find(Boolean);
     return h('p', { class: `seen${hit ? ' ok' : ''}`, text: hit ? `${label} extension checked in ${ago(hit.lastSeen)} (version ${hit.version}).` : `${label} extension has not checked in yet.` });
   };
+  // The browsers found on this computer, each with a button that opens its
+  // extensions page. nottee cannot press "Load unpacked" for the owner.
+  const copy = async (text, what) => {
+    try { await navigator.clipboard.writeText(text); toast(`Copied the ${what}. Paste it into the folder box.`); } catch { toast('Copying is blocked here. Select the path below and copy it by hand.'); }
+  };
+  const found = state.browsers || [];
+  const browserItem = (b) => {
+    const firefox = b.family === 'firefox';
+    const pick = firefox ? (p.firefoxManifest || 'extension/firefox/manifest.json') : (p.chromium || 'extension/chromium');
+    const status = b.seen ? `connected, last heard from ${ago(b.seen.lastSeen)} (extension version ${b.seen.version})`
+      : b.tellsApart ? 'extension not connected yet' : 'installed; nottee cannot tell this browser apart from Chrome';
+    return h('li', { class: 'browser' },
+      h('p', {}, h('strong', { text: b.name }), ': ', h('span', { class: `seen${b.seen ? ' ok' : ''}`, text: status })),
+      h('div', { class: 'formrow' },
+        h('button', { class: 'btn', type: 'button', text: `Open ${b.name}'s extensions page`, onclick: async () => {
+          try { await api(`/api/setup/browsers/${b.id}/open`, { method: 'POST', body: {} }); toast(`${b.name} opens at ${b.page}`); } catch (err) { toast(err.message); }
+        } }),
+        h('button', { class: 'btn', type: 'button', text: firefox ? 'Copy the file to pick' : 'Copy the folder to pick', onclick: () => copy(pick, firefox ? 'file path' : 'folder path') })),
+      h('p', { class: 'facts' }, firefox
+        ? 'In the page that opens: Load Temporary Add-on, then paste the file path. Firefox forgets it when it closes.'
+        : 'In the page that opens: switch on Developer mode (top right), choose Load unpacked, and paste the folder path.'));
+  };
+  const browsersBlock = [
+    h('h2', { text: 'Browsers on this computer' }),
+    found.length ? h('ul', { class: 'browsers' }, found.map(browserItem)) : h('p', { class: 'seen', text: 'No browser was found in the usual places. The steps below work in any of them.' }),
+    h('p', { class: 'facts', text: 'nottee cannot add its extension to a browser by itself. Chrome, Edge and Firefox allow that only for extensions from their own stores, and nottee is not in them. The buttons open the right page; the last clicks are yours.' }),
+  ];
   main.replaceChildren(h('div', { class: 'page doc' },
     h('a', { class: 'back', href: '#/', text: 'All meetings' }),
     h('h1', { text: 'Setup' }),
-    h('p', { class: 'lede', text: 'nottee has two parts. This hub keeps your transcripts. A small browser extension reads the live captions in your Google Meet tab and hands them over. Nothing leaves your computer unless you connect Google Drive.' }),
+    h('p', { class: 'lede', text: 'nottee has three parts. This hub keeps your transcripts. A small browser extension tells it when a Google Meet starts and ends and hands over the live captions. The recording engine records the meeting and writes the transcript on this computer. Nothing leaves your computer unless you connect Google Drive.' }),
 
-    h('h2', { text: 'Chrome and Brave' }),
+    browsersBlock,
+
+    h('h2', { text: 'By hand: Chrome, Edge and Brave' }),
     h('ol', {},
-      h('li', {}, 'Open ', h('code', { text: 'chrome://extensions' }), ' (in Brave: ', h('code', { text: 'brave://extensions' }), ').'),
+      h('li', {}, 'Open ', h('code', { text: 'chrome://extensions' }), ' (in Edge: ', h('code', { text: 'edge://extensions' }), ', in Brave: ', h('code', { text: 'brave://extensions' }), ').'),
       h('li', { text: 'Switch on Developer mode, top right.' }),
       h('li', {}, 'Choose Load unpacked and pick this folder: ', h('span', { class: 'path', text: p.chromium || 'extension/chromium' })),
       h('li', { text: 'Pin nottee to the toolbar so you can see its status.' }),
     ),
     seenLine(['chrome', 'brave', 'edge', 'chromium'], 'Chrome or Brave'),
 
-    h('h2', { text: 'Firefox' }),
+    h('h2', { text: 'By hand: Firefox' }),
     h('ol', {},
       h('li', {}, 'Open ', h('code', { text: 'about:debugging#/runtime/this-firefox' }), '.'),
       h('li', {}, 'Choose Load Temporary Add-on and pick ', h('span', { class: 'path', text: p.firefoxManifest || 'extension/firefox/manifest.json' })),
@@ -344,7 +374,7 @@ function renderSetup() {
     seenLine(['firefox'], 'Firefox'),
 
     h('h2', { text: 'Then just join a meeting' }),
-    h('p', { text: 'When you join a Google Meet, nottee switches captions on, shows a small “nottee is capturing” note in the tab, and the transcript appears in this window while people talk. When you leave, it is saved as a Markdown file.' }),
+    h('p', { text: 'When you join a Google Meet, nottee switches captions on, shows a small “nottee is capturing” note in the tab, and starts recording. The captions appear in this window while people talk. When you leave, the recording is transcribed and saved as a Markdown file.' }),
     h('p', {}, 'Transcripts are stored in ', h('span', { class: 'path', text: (state.status && state.status.transcriptsDir) || '' })),
     v2.setupSection(), // v2 hook
   ));
@@ -440,8 +470,9 @@ async function loadSettings() {
   state.settings = data.settings;
   state.status = data.status;
   state.paths = data.paths;
+  state.browsers = data.browsers || [];
   renderHubLine();
-  await v2.refresh(); // v2 hook: the switch, the recording bar
+  await v2.refresh(); // v2 hook: the recording bar
 }
 
 /* ---------- routing ---------- */
