@@ -350,7 +350,11 @@ canvas.wave-over { display: block; width: 100%; height: 26px; background: var(--
 .line.meet-row p { font-size: var(--s2); color: var(--muted); }
 .review { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.9rem; margin-top: 0.2rem; min-height: 1.2rem; }
 .review .linkish { opacity: 0; }
-.line:hover .review .linkish, .line.now .review .linkish, .review .linkish:focus-visible, .review.done .linkish { opacity: 1; }
+/* "aim" is the line that the keys W, M and E would check right now. It is
+   mostly the line being played (.now), but for the first moment of a new
+   line it is still the line just heard (checkTarget() in v2.js). */
+.line:hover .review .linkish, .line.aim .review .linkish, .review .linkish:focus-visible, .review.done .linkish { opacity: 1; }
+.line.aim { box-shadow: inset 3px 0 0 var(--action); }
 .tag.ok { color: var(--ink); border-color: var(--ink); }
 .text-form { margin-top: 0.4rem; max-width: 68ch; }
 .text-form textarea { width: 100%; box-sizing: border-box; padding: 0.5rem 0.65rem; font: var(--s3)/1.5 var(--read); color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 6px; resize: vertical; }

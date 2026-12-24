@@ -37,11 +37,24 @@ function createHub() {
     configFile.save(config);
   };
   const store = new Store(config.dataDir, getConfig);
+  let refreshDriveCopies = false;
   if (config.wasCaptionsMode) {
     // The Markdown copies were last written from Meet's captions. Write them
-    // once more so recorded meetings show their transcript, and drop the key.
-    delete config.wasCaptionsMode;
-    try { store.rebuildAll(); configFile.save(config); } catch (err) { console.error(`[nottee] ${err.message}`); }
+    // once more so recorded meetings show their transcript, and drop the key
+    // only when every copy could be written: otherwise the next start tries
+    // again.
+    try {
+      const failed = store.rebuildAll();
+      if (failed) {
+        console.error(`[nottee] ${failed} transcript file(s) could not be rewritten. The next start tries again.`);
+      } else {
+        delete config.wasCaptionsMode;
+        refreshDriveCopies = true;
+      }
+      configFile.save(config);
+    } catch (err) {
+      console.error(`[nottee] ${err.message}`);
+    }
   }
   const drive = new Drive(getConfig, saveConfig);
   const clients = new Map(); // "chrome" -> { version, lastSeen }
@@ -56,6 +69,19 @@ function createHub() {
   store.on('ended', (meeting) => {
     if (config.drive.enabled && config.drive.autoUpload && drive.isConnected()) scheduleUpload(meeting.id, 4000);
   });
+
+  // After the one-time rewrite above: the copies in Google Drive were made
+  // from the captions too. Upload them again, one after the other.
+  if (refreshDriveCopies) {
+    setImmediate(() => {
+      if (!(config.drive.enabled && drive.isConnected())) return;
+      let delay = 5000;
+      for (const summary of store.list()) {
+        const meeting = summary.status === 'ended' && store.get(summary.id);
+        if (meeting && meeting.drive && meeting.drive.fileId) { scheduleUpload(summary.id, delay); delay += 3000; }
+      }
+    });
+  }
 
   // Uploads are debounced: an ended meeting can be pushed again a moment later.
   function scheduleUpload(id, delay) {
@@ -282,7 +308,12 @@ function createHub() {
     let reopen = false;
     if (typeof patch.dataDir === 'string' && patch.dataDir.trim() && path.resolve(patch.dataDir.trim()) !== config.dataDir) {
       const dir = path.resolve(patch.dataDir.trim());
-      try {
+      // The recording engine works inside the data folder it was started
+      // with. Moving the folder under a recording or a transcription would
+      // leave it writing into the old one.
+      const busy = v2.busy() || (backupJob.running ? 'A backup or a restore is running.' : '');
+      if (busy) errors.push(`The data folder cannot be changed right now: ${busy} Try again when that has finished.`);
+      else try {
         fs.mkdirSync(dir, { recursive: true });
         fs.accessSync(dir, fs.constants.W_OK);
         next.dataDir = dir;
@@ -308,6 +339,8 @@ function createHub() {
     if (reopen) {
       store.open(next.dataDir);
       broadcast({ type: 'reloaded' });
+      // The engine was started with the old folder: start it with the new one.
+      v2.restartEngine().catch((err) => console.error(`[nottee] ${err.message}`));
     } else if (rebuild) {
       store.rebuildAll();
     }
@@ -362,7 +395,7 @@ function createHub() {
       if (!meeting) return send(res, 404, { error: 'Meeting not found' });
 
       if (parts.length === 2 && method === 'GET') {
-        const names = {};
+        const names = Object.create(null); // a speaker may be called "constructor"
         for (const e of meeting.entries) names[e.speaker] = format.speakerName(meeting, e.speaker, config.myName);
         return send(res, 200, { meeting, speakerNames: names, title: format.displayTitle(meeting) });
       }

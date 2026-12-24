@@ -12,6 +12,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -24,8 +25,8 @@ sys.path.insert(0, str(ROOT / "engine"))
 os.environ["NOTTEE_ENGINE_STUB"] = "1"
 os.environ["NOTTEE_FAKE_SPEED"] = "20"
 
-from nottee_engine import echo, pipeline  # noqa: E402
-from nottee_engine.audio_io import compress_track, read_mono16k  # noqa: E402
+from nottee_engine import api, echo, pipeline  # noqa: E402
+from nottee_engine.audio_io import Source, compress_track, read_mono16k  # noqa: E402
 from nottee_engine.people import AUTO_START, People  # noqa: E402
 from nottee_engine import recorder as recorder_module  # noqa: E402
 from nottee_engine.recorder import Recorder, merge_parts  # noqa: E402
@@ -122,6 +123,63 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(codes, ["system-silent"])
         self.assertEqual(status["tracks"]["system"]["state"], "silent")
         self.assertEqual(status["tracks"]["mic"]["state"], "ok")
+
+    def test_computer_sound_that_stops_for_a_long_time_is_reported(self):
+        # What a change of the Windows output device looks like: the device
+        # that was opened delivers nothing any more. (The limit is 5 minutes;
+        # 10 seconds here.)
+        self.devices.write("mic", tone_bursts(4, RATE, 17))         # the microphone is quiet for as long
+        self.devices.write("system", tone_bursts(4, RATE, 18))
+        limit = recorder_module.QUIET_AFTER_S
+        recorder_module.QUIET_AFTER_S = 10.0
+        try:
+            recorder = Recorder()
+            recorder.start("m1", self.out, mic="none")
+            early = None
+            deadline = time.time() + 30
+            while time.time() < deadline:
+                status = recorder.status()
+                if early is None and status["elapsedS"] >= 8:
+                    early = status
+                if status["elapsedS"] >= 16:
+                    break
+                time.sleep(0.02)
+            recorder.stop()
+        finally:
+            recorder_module.QUIET_AFTER_S = limit
+        self.assertEqual(early["warnings"], [], "no warning before the limit")
+        self.assertEqual([w["code"] for w in status["warnings"]], ["system-quiet"])
+        self.assertIn("headset", status["warnings"][0]["text"])
+        self.assertEqual(status["tracks"]["system"]["state"], "silent")
+        self.assertTrue(status["tracks"]["system"]["heard"])
+
+    def test_a_quiet_microphone_is_not_reported_after_it_was_heard(self):
+        self.devices.write("mic", np.concatenate([tone_bursts(4, RATE, 19), np.zeros(RATE * 20, dtype=np.float32)]))
+        self.devices.write("system", tone_bursts(24, RATE, 20))
+        limit = recorder_module.QUIET_AFTER_S
+        recorder_module.QUIET_AFTER_S = 10.0
+        try:
+            status, _ = record(Recorder(), self.out, 18)
+        finally:
+            recorder_module.QUIET_AFTER_S = limit
+        self.assertEqual(status["warnings"], [], "the owner listening is not a fault")
+
+    def test_no_chunk_is_lost_between_the_device_and_the_recorder(self):
+        source = Source("mic", "test", RATE, 1)
+        count = 200000
+
+        def deliver():
+            for number in range(count):
+                source.chunks.append((float(number), b""))
+
+        thread = threading.Thread(target=deliver)
+        thread.start()
+        got = []
+        while thread.is_alive():
+            got += source.take()
+        thread.join()
+        got += source.take()
+        self.assertEqual([int(at) for at, _ in got], list(range(count)), "every chunk arrives once, in order")
 
     def test_a_microphone_that_disappears_is_reported_and_the_track_stays_aligned(self):
         self.devices.write("mic", tone_bursts(4, RATE, 2))          # the fake microphone stops after 4 s
@@ -540,6 +598,18 @@ class PeopleTests(unittest.TestCase):
         self.assertEqual(self.people.match(voice(0))["decision"], "none")
         self.assertNotIn(a["id"], (self.folder / "people.json").read_text(encoding="utf-8"))
 
+    def test_deleting_a_person_removes_a_leftover_temporary_voice_file(self):
+        alice = self.people.create("Alice")
+        bob = self.people.create("Bob")
+        self.people.add_samples(alice["id"], voice(0), refs("m1", 0))
+        self.people.add_samples(bob["id"], voice(1), refs("m1", 1))
+        # What a save leaves behind when the engine is ended in the middle of it.
+        leftover = self.folder / f"{alice['id']}.4242.tmp.npz"
+        shutil.copyfile(self.folder / f"{alice['id']}.npz", leftover)
+        self.people.delete(alice["id"])
+        self.assertFalse(leftover.exists())
+        self.assertEqual(sorted(p.name for p in self.folder.iterdir()), [f"{bob['id']}.npz", "people.json"])
+
     def test_the_library_survives_a_restart_and_stays_bounded(self):
         alice = self.people.create("Alice")
         rng = np.random.default_rng(5)
@@ -615,6 +685,73 @@ class RegroupTests(unittest.TestCase):
         self.assertNotIn(labels[2], (labels[0], labels[3]), "nobody spoke near it: it stays on its own")
 
 
+class LongTurnTests(unittest.TestCase):
+    def test_a_normal_turn_is_embedded_whole_and_a_very_long_one_in_part(self):
+        from nottee_engine.speakers import EMBED_MAX_S, turn_audio
+        audio = np.arange(RATE * 900, dtype=np.float32)
+        normal = turn_audio(audio, 10.0, 55.5)
+        np.testing.assert_array_equal(normal, audio[10 * RATE: int(55.5 * RATE)])
+        whole_minute = turn_audio(audio, 100.0, 100.0 + EMBED_MAX_S)
+        self.assertEqual(len(whole_minute), int(EMBED_MAX_S * RATE))
+        long = turn_audio(audio, 100.0, 700.0)
+        self.assertEqual(len(long), int(EMBED_MAX_S * RATE))
+        self.assertEqual(int(long[0]), int((400.0 - EMBED_MAX_S / 2) * RATE), "the middle of the turn is taken")
+
+
+class FakeChild:
+    """A transcription process that writes `result` and ends with `code`."""
+
+    def __init__(self, folder: Path, result, code: int):
+        if result is not None:
+            pipeline.write_json_atomic(folder / "result.json", result)
+        self.stdout = ['{"progress": 0.5, "step": "Transcribing"}\n']
+        self.code = code
+
+    def wait(self):
+        return self.code
+
+    def poll(self):
+        return self.code
+
+    def kill(self):
+        pass
+
+
+class JobTests(unittest.TestCase):
+    """What the engine makes of the way a transcription process ended."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="nottee-job-"))
+        self.popen = api.subprocess.Popen
+
+    def tearDown(self):
+        api.subprocess.Popen = self.popen
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def run_job(self, result, code: int) -> dict:
+        api.subprocess.Popen = lambda *args, **kwargs: FakeChild(self.folder, result, code)
+        jobs = api.Jobs()
+        job = jobs.add({"meetingId": "m1", "dir": str(self.folder)})
+        deadline = time.time() + 10
+        while jobs.get(job["id"])["state"] in ("queued", "running") and time.time() < deadline:
+            time.sleep(0.02)
+        return jobs.get(job["id"])
+
+    def test_a_finished_result_counts_even_when_the_process_then_ends_badly(self):
+        job = self.run_job({"ok": True, "segments": [], "durationMs": 1000}, 0xC0000005 - (1 << 32))
+        self.assertEqual((job["state"], job["error"], job["reason"]), ("done", "", ""))
+        self.assertTrue((self.folder / "result.json").is_file())
+
+    def test_a_crash_without_a_result_is_still_a_crash(self):
+        job = self.run_job(None, 0xC0000005 - (1 << 32))
+        self.assertEqual((job["state"], job["reason"]), ("error", "crashed"))
+        self.assertIn("0xc0000005", job["error"])
+
+    def test_a_result_that_reports_a_failure_is_not_taken_as_done(self):
+        job = self.run_job({"ok": False, "error": "RuntimeError: no audio"}, 1)
+        self.assertEqual(job["state"], "error")
+
+
 class PipelineTests(unittest.TestCase):
     def words(self, *pairs):
         return [{"start": s, "end": s + 0.4, "word": f" {w}"} for s, w in pairs]
@@ -642,6 +779,60 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(pipeline.split_by_speaker(segment, turns)[0]["cluster"], 4)
         far = {"start": 20.0, "end": 21.0, "text": "late", "words": []}
         self.assertIsNone(pipeline.split_by_speaker(far, turns)[0]["cluster"])
+
+    def meeting_folder(self) -> Path:
+        folder = Path(tempfile.mkdtemp(prefix="nottee-pipe-"))
+        for seed, track in enumerate(("mic", "system")):
+            tone = (tone_bursts(8, RATE, 90 + seed) * 32767).astype(np.int16)
+            sf.write(str(folder / f"{track}.flac"), tone, RATE, format="FLAC", subtype="PCM_16")
+        return folder
+
+    def test_the_second_pass_reports_progress_like_the_first(self):
+        folder = self.meeting_folder()
+        emitted = []
+        original_emit, original_transcribe = pipeline.emit, pipeline.Transcriber.transcribe
+
+        def transcribe(self, audio, language, task, progress=None, hints=""):
+            if progress:
+                progress(0.5)       # the stand-in for Whisper reports nothing by itself
+            return original_transcribe(self, audio, language, task, progress, hints)
+
+        pipeline.emit = lambda progress, step: emitted.append((round(float(progress), 3), step))
+        pipeline.Transcriber.transcribe = transcribe
+        try:
+            result = pipeline.process({"dir": str(folder), "keepOriginal": True, "task": "translate"})
+        finally:
+            pipeline.emit, pipeline.Transcriber.transcribe = original_emit, original_transcribe
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertTrue(result["ok"])
+        self.assertGreater(len(result["original"]), 0)
+        second = [(p, step) for p, step in emitted if step.startswith("Writing the text as spoken")]
+        self.assertEqual(len({step for _, step in second}), 2, "one step per track")
+        self.assertEqual(len(second), 4, "each track reports its start and how far it is")
+        self.assertEqual(len({p for p, _ in second}), 4, "and the number moves every time")
+        self.assertEqual([p for p, _ in emitted], sorted(p for p, _ in emitted), "progress never goes back")
+
+    def test_a_result_on_disk_is_not_replaced_when_the_last_message_cannot_be_sent(self):
+        folder = self.meeting_folder()
+        job_file = folder / "job.json"
+        pipeline.write_json_atomic(job_file, {"dir": str(folder)})
+        original_emit, argv, beat = pipeline.emit, sys.argv, pipeline._signs_of_life
+        pipeline._signs_of_life = lambda: None      # no thread that prints for the rest of the tests
+
+        def emit(progress, step):
+            if progress >= 1.0:
+                raise OSError(22, "the engine is not listening any more")
+
+        pipeline.emit = emit
+        sys.argv = ["pipeline", str(job_file)]
+        try:
+            code = pipeline.main()
+            result = pipeline.read_json(folder / "result.json")
+        finally:
+            pipeline.emit, sys.argv, pipeline._signs_of_life = original_emit, argv, beat
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertEqual(code, 0)
+        self.assertTrue(result["ok"])
 
     def test_cluster_samples_are_saved_merged_and_matched(self):
         folder = Path(tempfile.mkdtemp(prefix="nottee-clu-"))

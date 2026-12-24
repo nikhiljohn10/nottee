@@ -22,7 +22,7 @@ import numpy as np
 from . import __version__
 from . import pipeline
 from .audio_io import compress_track, track_path
-from .common import ENGINE_DIR, log, models_present, query_gpu, stub_mode, write_json_atomic
+from .common import ENGINE_DIR, log, models_present, query_gpu, read_json, stub_mode, write_json_atomic
 from .people import People
 from .recorder import Recorder, merge_parts
 
@@ -163,8 +163,14 @@ class Jobs:
             if job["reason"]:
                 job["state"] = "error"      # stopped on request or by the watchdog; the error says which
                 (folder / "result.json").unlink(missing_ok=True)
-            elif code == 0 and (folder / "result.json").is_file():
-                job["state"], job["progress"], job["step"] = "done", 1.0, "Done"
+            elif _result_complete(folder / "result.json"):
+                # The work is done and its result is on disk. A process that
+                # then ends badly (a native library failing while it is
+                # unloaded) must not make the whole transcription run again.
+                if code != 0:
+                    log(f"job {job['id']}: the transcription process ended with exit code "
+                        f"{code & 0xFFFFFFFF:#010x} after writing its result; the result is used")
+                job["state"], job["progress"], job["step"], job["error"] = "done", 1.0, "Done", ""
             else:
                 job["state"] = "error"
                 if not job["error"]:
@@ -191,6 +197,14 @@ class Jobs:
                 child.kill()
             except OSError:
                 pass
+
+
+def _result_complete(path: Path) -> bool:
+    """True when a transcription left a whole, successful result. The file is
+    written under another name and renamed, so it is never half there; this
+    also checks that it says "ok" and holds the transcript."""
+    result = read_json(path, None)
+    return isinstance(result, dict) and result.get("ok") is True and isinstance(result.get("segments"), list)
 
 
 def _last_lines(path: Path, count: int = 3, limit: int = 400) -> str:

@@ -23,6 +23,12 @@ PEAKS_PER_SECOND = 25
 PEAK_BLOCK = TARGET_RATE // PEAKS_PER_SECOND
 SIGNAL_DB = -50.0            # a block louder than this counts as sound
 SILENT_AFTER_S = 60.0        # warn when a track had no sound in its first minute
+# Warn when the computer's sound was there and then stays away this long. When
+# the owner plugs in a headset, Windows plays through it, but this recording
+# keeps listening to the device it opened: that track is silence from then on.
+# (The microphone is left out: it is quiet for as long as the owner listens.)
+QUIET_AFTER_S = 300.0
+QUIET_TRACKS = ("system",)
 MIC_LOST_AFTER_S = 3.0       # a microphone always delivers; this long without data means it is gone
 REOPEN_EVERY_S = 5.0
 LOW_DISK_BYTES = 2 * 1024 ** 3
@@ -50,6 +56,7 @@ class Track:
         self.remainder = np.zeros(0, dtype=np.int16)
         self.level = 0.0             # loudest sample of the last moment, 0..1
         self.heard_at: float | None = None
+        self.attached_at = 0.0       # when the source in use was opened
         self.last_chunk_at: float | None = None
         self.last_chunk_real = time.perf_counter()
         self.gaps = 0
@@ -62,6 +69,7 @@ class Track:
         continues at the current clock time."""
         self.source = source
         self.device = source.name
+        self.attached_at = now
         if self.resampler is not None:
             self._write(self.resampler.flush())
         self.resampler = MonoResampler(source.rate, source.channels)
@@ -374,10 +382,17 @@ class Recorder:
                 self._open_source(track)
             return
         elapsed = now - self.t0
-        if track.heard_at is None and elapsed >= SILENT_AFTER_S:
+        if track.heard_at is None:
+            silent = elapsed >= SILENT_AFTER_S
+        else:
+            # There was sound, and now there has been none for a long time
+            # (counted from when the device was opened again, if it was away).
+            silent = (track.name in QUIET_TRACKS
+                      and now - max(track.heard_at, track.attached_at) >= QUIET_AFTER_S)
+        if silent:
             track.state = "silent"
         elif track.state in ("silent", "ok"):
-            track.state = "ok" if (track.heard_at is not None or elapsed < SILENT_AFTER_S) else "silent"
+            track.state = "ok"
 
     def _check_disk(self, now: float) -> None:
         if self.folder is None or now - self.last_disk_check < 15:
@@ -469,9 +484,16 @@ class Recorder:
                 elif track.state == "failed":
                     warnings.append({"code": f"{name}-failed", "text":
                                      f"The {label} is NO LONGER being recorded: it could not be written to disk ({track.open_error})."})
-                elif track.state == "silent":
+                elif track.state == "silent" and track.heard_at is None:
                     warnings.append({"code": f"{name}-silent", "text":
                                      f"No sound has come from the {label} ({track.device}) since the recording started."})
+                elif track.state == "silent":
+                    minutes = max(1, int((now - max(track.heard_at, track.attached_at)) // 60))
+                    warnings.append({"code": f"{name}-quiet", "text":
+                                     f"No sound has come from the {label} ({track.device}) for {minutes} "
+                                     f"minute{'' if minutes == 1 else 's'}. If you changed the loudspeaker or headset "
+                                     "in Windows during the meeting, nottee is still listening to the old one: "
+                                     "stop the recording and start it again."})
             if self.disk_warning:
                 warnings.append({"code": "low-disk", "text": self.disk_warning})
             return {"mode": self.mode, "meetingId": self.meeting_id,

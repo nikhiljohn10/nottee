@@ -298,7 +298,12 @@
     state.dirty.clear();
     state.metaDirty = false;
     state.lastFlush = Date.now();
-    await send({ type: 'nottee:update', id: state.session.id, title: state.title, selfName: state.selfName, entries: changed });
+    const reply = await send({ type: 'nottee:update', id: state.session.id, title: state.title, selfName: state.selfName, entries: changed });
+    // The background script did not answer or could not store the lines:
+    // they are still to be handed over, so the next round sends them again.
+    if ((!reply || reply.error) && !state.dead) {
+      for (const entry of changed) state.dirty.add(entry.seq);
+    }
   }
 
   async function endSession() {

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -22,6 +23,13 @@ public partial class App : Application
     private TaskbarIcon? _tray;
     private HubStatus _shown = HubStatus.Starting;
     private bool _quitting;
+    // What the owner was told about the recording in progress: which one
+    // ("" = none), its title, the warnings already shown, and whether they
+    // were told that nottee stopped answering during it.
+    private string _toldRecording = "";
+    private string _toldTitle = "";
+    private readonly HashSet<string> _toldWarnings = new();
+    private bool _toldLost;
 
     public static new App? Current => Application.Current as App;
     public Log Log { get; }
@@ -47,10 +55,18 @@ public partial class App : Application
         Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(_paths.StateDir, "WebView2"));
 
         _window = new MainWindow(this, _paths);
-        StartTray();
+        var tray = StartTray();
         Hub.Changed += status => _ui.TryEnqueue(() => OnStatus(status));
         Hub.Start();
-        if (!_background) _window.BringToFront();
+        // Without a tray icon (at a login Windows may not be ready for one)
+        // nottee would run with nothing to see: the window is shown instead,
+        // also at a start in the background, and the icon is tried again.
+        if (!tray)
+        {
+            Log.Write("no tray icon: showing the window instead and trying the icon again");
+            RetryTray();
+        }
+        if (!_background || !tray) _window.BringToFront();
         if (_selfTestDir != "") StartSelfTest();
     }
 
@@ -68,10 +84,14 @@ public partial class App : Application
 
     /* ---------- tray icon ---------- */
 
-    private void StartTray()
+    // True when the icon is in the tray.
+    private bool StartTray()
     {
         try
         {
+            // For the self-test only: a start where the icon cannot be made.
+            if (_selfTestDir != "" && Environment.GetEnvironmentVariable("NOTTEE_APP_NO_TRAY") == "1")
+                throw new InvalidOperationException("switched off by NOTTEE_APP_NO_TRAY for the self-test");
             _tray = new TaskbarIcon
             {
                 ContextMenuMode = ContextMenuMode.PopupMenu,
@@ -79,11 +99,33 @@ public partial class App : Application
                 LeftClickCommand = new Do(() => _window?.BringToFront()),
                 DoubleClickCommand = new Do(() => _window?.BringToFront()),
             };
-            ShowStatus(HubStatus.Starting);
+            ShowStatus(_shown);
             _tray.ForceCreate();
             Log.Write("tray icon created=" + _tray.IsCreated);
+            if (_tray.IsCreated) return true;
         }
         catch (Exception ex) { Log.Write("tray icon failed: " + ex); }
+        try { _tray?.Dispose(); } catch { }
+        _tray = null;
+        return false;
+    }
+
+    // Every 10 seconds for 5 minutes, until the icon is there.
+    private void RetryTray()
+    {
+        var timer = _ui.CreateTimer();
+        timer.Interval = TimeSpan.FromSeconds(10);
+        var tries = 0;
+        timer.Tick += (_, _) =>
+        {
+            if (_quitting || _tray != null) { timer.Stop(); return; }
+            tries++;
+            if (StartTray()) Log.Write("tray icon created at try " + tries);
+            else if (tries < 30) return;
+            else Log.Write("tray icon: gave up after 5 minutes. The window stays the only way to see nottee.");
+            timer.Stop();
+        };
+        timer.Start();
     }
 
     private void ShowStatus(HubStatus status)
@@ -143,12 +185,59 @@ public partial class App : Application
         ShowStatus(status);
         _window?.Apply(status);
 
-        if (status.Recording && !before.Recording)
-            Notify("Recording started", status.Title == "" ? "nottee is recording." : status.Title, false);
-        else if (status.Recording && status.Warned && !before.Warned)
-            Notify("Recording: a sound source is missing", status.Detail, true);
-        else if (!status.Recording && before.Recording && status.Up)
-            Notify("Recording stopped", before.Title == "" ? "The recording has ended." : before.Title, false);
+        if (status.Recording)
+        {
+            // Warnings not shown yet for this recording, as text.
+            var recording = status.RecordingId == "" ? "?" : status.RecordingId;
+            var known = recording == _toldRecording;
+            if (!known) _toldWarnings.Clear();
+            var fresh = new List<string>();
+            foreach (var line in status.Warnings.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var tab = line.IndexOf('\t');
+                var code = tab < 0 ? line : line[..tab];
+                var text = tab < 0 ? "" : line[(tab + 1)..];
+                if (_toldWarnings.Add(code)) fresh.Add(text == "" ? status.Detail : text);
+            }
+            if (status.Warned && status.Warnings == "" && _toldWarnings.Add("?")) fresh.Add(status.Detail);
+            var title = status.Title == "" ? "" : status.Title + ". ";
+
+            if (!known)
+            {
+                // A recording is announced once, also when nottee did not
+                // answer for a while in between.
+                _toldRecording = recording;
+                _toldLost = false;
+                if (fresh.Count > 0) Notify("Recording started, with a warning", title + string.Join(" ", fresh), true);
+                else Notify("Recording started", status.Title == "" ? "nottee is recording." : status.Title, false);
+            }
+            else
+            {
+                if (_toldLost) Notify("Recording continues", title + "nottee answers again and is still recording.", false);
+                _toldLost = false;
+                if (fresh.Count > 0) Notify("Recording: " + (fresh.Count == 1 ? "a new warning" : "new warnings"), title + string.Join(" ", fresh), true);
+            }
+            _toldTitle = status.Title;
+        }
+        else if (_toldRecording != "")
+        {
+            var title = _toldTitle == "" ? "" : _toldTitle + ". ";
+            if (status.Up)
+            {
+                if (_toldLost) Notify("Recording ended", title + "nottee answers again and is no longer recording.", true);
+                else Notify("Recording stopped", _toldTitle == "" ? "The recording has ended." : _toldTitle, false);
+                _toldRecording = "";
+                _toldTitle = "";
+                _toldWarnings.Clear();
+                _toldLost = false;
+            }
+            else if (status.Kind == HubKind.Down && !_toldLost)
+            {
+                // The hub stopped or hangs in the middle of a recording.
+                _toldLost = true;
+                Notify("Recording interrupted", title + "nottee stopped answering during the recording (" + status.Headline + "). The sound may no longer be recorded.", true);
+            }
+        }
 
         if (status.Kind == HubKind.Problem && before.Kind != HubKind.Problem)
             Notify(status.Headline, status.Detail, true);
@@ -160,6 +249,13 @@ public partial class App : Application
     private void Notify(string title, string message, bool warning)
     {
         Log.Write($"notification: {title}: {message}");
+        if (_quitting) return;
+        // No tray icon, so no notification: the window comes up instead.
+        if (_tray == null)
+        {
+            _window?.BringToFront();
+            return;
+        }
         try
         {
             _tray?.ShowNotification(title: title, message: message.Length > 250 ? message[..250] : message,
@@ -221,7 +317,7 @@ public partial class App : Application
         switch (command)
         {
             case "state":
-                return $"kind={_shown.Kind}; headline={_shown.Headline}; owned={Hub.Owned}; visible={_window!.AppWindow.IsVisible}; page={_window.PageLoaded}; tray={_tray?.IsCreated}; tip={_tray?.ToolTipText}; menu={string.Join(" / ", _tray!.ContextFlyout is MenuFlyout m ? m.Items.Select(i => i is MenuFlyoutItem item ? item.Text : "-") : Array.Empty<string>())}";
+                return $"kind={_shown.Kind}; headline={_shown.Headline}; owned={Hub.Owned}; visible={_window!.AppWindow.IsVisible}; page={_window.PageLoaded}; tray={_tray?.IsCreated}; tip={_tray?.ToolTipText}; menu={string.Join(" / ", _tray?.ContextFlyout is MenuFlyout m ? m.Items.Select(i => i is MenuFlyoutItem item ? item.Text : "-") : Array.Empty<string>())}";
             case "capture":
                 return await _window!.CaptureAsync(Path.Combine(_selfTestDir, "window.png"));
             case "icons":
@@ -255,6 +351,9 @@ public partial class App : Application
                 return "enabled=" + Autostart.Enabled;
             case "stop-recording":
                 await StopRecordingAsync();
+                return "asked";
+            case "start-again":
+                Hub.StartAgain();
                 return "asked";
             case "quit":
                 Quit();

@@ -90,6 +90,16 @@ class People:
         os.replace(tmp, self._voice_path(person_id))
         self.cache[person_id] = voice
 
+    def _remove_voice(self, person_id: str) -> None:
+        """The person's voice file, and any temporary copy of it that a save
+        left behind when the engine was ended in the middle of it."""
+        self._voice_path(person_id).unlink(missing_ok=True)
+        if self.folder.is_dir():
+            for path in self.folder.iterdir():
+                if path.name.startswith(f"{person_id}.") and path.name.endswith(".tmp.npz"):
+                    path.unlink(missing_ok=True)
+        self.cache.pop(person_id, None)
+
     # --- reading ---
 
     def summary(self) -> dict:
@@ -152,8 +162,7 @@ class People:
             self._find(data, person_id)
             data["people"] = [p for p in data["people"] if p["id"] != person_id]
             data["history"] = [h for h in data["history"] if h.get("person") != person_id]
-            self._voice_path(person_id).unlink(missing_ok=True)
-            self.cache.pop(person_id, None)
+            self._remove_voice(person_id)
             self._save_index(data)
 
     def merge(self, source_id: str, target_id: str) -> dict:
@@ -172,8 +181,7 @@ class People:
             self._save_voice(target_id, b)
             target["sampleCount"] = len(b["refs"])
             data["people"] = [p for p in data["people"] if p["id"] != source_id]
-            self._voice_path(source_id).unlink(missing_ok=True)
-            self.cache.pop(source_id, None)
+            self._remove_voice(source_id)
             self._save_index(data)
             return target
 

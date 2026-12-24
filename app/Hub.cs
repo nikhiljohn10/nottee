@@ -9,13 +9,19 @@ using System.Threading.Tasks;
 
 namespace Nottee;
 
-public enum HubKind { Starting, Down, Problem, Recording, Transcribing, Idle }
+// Setup: the hub answers and is installing the recording engine.
+public enum HubKind { Starting, Down, Problem, Recording, Transcribing, Idle, Setup }
 
 // What the tray icon and the window show. Built from the hub's own answers
 // (/api/health and /api/v2/status); the app keeps no state of its own.
 public sealed record HubStatus(HubKind Kind, string Headline, string Detail, bool Recording, string Title, bool Warned)
 {
     public static readonly HubStatus Starting = new(HubKind.Starting, "nottee is starting", "", false, "", false);
+    // The meeting being recorded, so that one recording is announced once.
+    public string RecordingId { get; init; } = "";
+    // The recorder's warnings, one per line: its code, a tab, its text.
+    public string Warnings { get; init; } = "";
+    // True for every status the hub itself gave.
     public bool Up => Kind != HubKind.Starting && Kind != HubKind.Down;
 }
 
@@ -37,6 +43,12 @@ public sealed class Hub
     private bool _gaveUp;
     private string _failure = "";
     private DateTime _launchedAt = DateTime.UtcNow;
+    // One status request without an answer says little (a busy moment, a slow
+    // disk): only this many in a row count as "not answering".
+    private const int MissesBeforeDown = 3;
+    private int _misses;
+    private volatile bool _startAgain;
+    private string _loopError = "";
 
     public HubStatus Status { get; private set; } = HubStatus.Starting;
     public bool Owned { get; private set; }
@@ -47,45 +59,111 @@ public sealed class Hub
         _paths = paths;
         _log = log;
         _hubLog = new Log(paths.LogDir, "hub.log");
-        _http = new HttpClient { BaseAddress = new Uri(paths.BaseUrl), Timeout = TimeSpan.FromSeconds(4) };
+        // The hub is on this computer: a proxy set in Windows must not get the requests.
+        _http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = new Uri(paths.BaseUrl), Timeout = TimeSpan.FromSeconds(4) };
     }
 
     public void Start() => _ = Task.Run(RunAsync);
 
     private async Task RunAsync()
     {
-        if (_paths.Problem != "")
+        try
         {
-            _failure = _paths.Problem;
-            _gaveUp = true;
+            if (_paths.Problem != "")
+            {
+                _failure = _paths.Problem;
+                _gaveUp = true;
+            }
+            else if (await ReadAsync() is { Up: true } already)
+            {
+                _log.Write("a hub already answers on " + _paths.BaseUrl + ": using it, not starting another");
+                Set(already);
+            }
+            else
+            {
+                Launch();
+            }
         }
-        else if (await ReadAsync() is { Up: true } already)
-        {
-            _log.Write("a hub already answers on " + _paths.BaseUrl + ": using it, not starting another");
-            Set(already);
-        }
-        else
-        {
-            Launch();
-        }
+        catch (Exception ex) { _log.Write("status loop: the start failed: " + ex); }
 
+        // The loop runs until Quit. Whatever goes wrong in one round is
+        // written to the log and the next round is tried: a loop that ended
+        // would leave the tray icon on its last state for ever.
         while (!_stop.IsCancellationRequested)
         {
             try { await Task.Delay(1500, _stop.Token); } catch (OperationCanceledException) { break; }
-            var status = await ReadAsync();
-            if (status.Up) { Set(status); continue; }
-
-            if (_gaveUp) { Set(new HubStatus(HubKind.Down, "nottee is not running", _failure, false, "", true)); continue; }
-            var child = _child;
-            if (child != null && !child.HasExited)
+            try
             {
-                // Still starting, or busy: keep the last answer for a moment.
-                if (Status.Up || DateTime.UtcNow - _launchedAt > TimeSpan.FromSeconds(30)) Set(new HubStatus(HubKind.Down, "nottee is not answering", "The hub is running but does not answer. Waiting for it.", false, "", true));
-                continue;
+                await PollAsync();
+                _loopError = "";
             }
-            if (child != null) NoteExit(child);
-            if (!_quitting) Relaunch();
+            catch (Exception ex)
+            {
+                if (_stop.IsCancellationRequested) break;
+                if (ex.Message != _loopError) _log.Write("status loop: " + ex);
+                _loopError = ex.Message;
+            }
         }
+    }
+
+    private async Task PollAsync()
+    {
+        if (_startAgain)
+        {
+            _startAgain = false;
+            _starts.Clear();
+            _failure = "";
+            _gaveUp = _paths.Problem != "";
+            if (_gaveUp) _failure = _paths.Problem;
+            _misses = 0;
+            await EndHungAsync();
+        }
+
+        var status = await ReadAsync();
+        if (status.Up) { _misses = 0; Set(status); return; }
+        if (_misses < MissesBeforeDown) _misses++;
+
+        if (_gaveUp) { Set(new HubStatus(HubKind.Down, "nottee is not running", _failure, false, "", true)); return; }
+        var child = _child;
+        if (child != null && !child.HasExited)
+        {
+            // A hub that answered before: a few missed answers in a row.
+            // A hub that is still starting: half a minute.
+            var down = Status.Up ? _misses >= MissesBeforeDown : DateTime.UtcNow - _launchedAt > TimeSpan.FromSeconds(30);
+            if (down) Set(new HubStatus(HubKind.Down, "nottee is not answering", "The hub is running but does not answer. Waiting for it.", false, "", true));
+            return;
+        }
+        // A hub this app did not start, which answered before: the same few
+        // missed answers before it counts as gone and one is started here.
+        if (child == null && Status.Up && _misses < MissesBeforeDown) return;
+        if (child != null) NoteExit(child);
+        if (!_quitting) Relaunch();
+    }
+
+    // "Start again" while the hub runs but does not answer: the hub is asked
+    // to leave (its input is closed, which also closes a recording properly)
+    // and ended if it does not. Only a hub this app started; one that was
+    // already running is never stopped from here.
+    private async Task EndHungAsync()
+    {
+        var child = _child;
+        if (child == null || !Owned) return;
+        try
+        {
+            if (child.HasExited) return;
+            // A hub started a moment ago is not hung, and neither is one that answers.
+            if (DateTime.UtcNow - _launchedAt < TimeSpan.FromSeconds(30)) return;
+            if ((await ReadAsync()).Up) return;
+            _log.Write($"start again: hub process {child.Id} does not answer: asking it to leave");
+            try { child.StandardInput.Close(); } catch { }
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            wait.CancelAfter(TimeSpan.FromSeconds(5));
+            try { await child.WaitForExitAsync(wait.Token); } catch (OperationCanceledException) { }
+            if (_quitting || child.HasExited) return;
+            _log.Write("start again: the hub did not leave within 5 seconds: ending it");
+            child.Kill(true);
+        }
+        catch (Exception ex) { _log.Write("start again: " + ex.Message); }
     }
 
     private void Launch()
@@ -143,12 +221,11 @@ public sealed class Hub
         Launch();
     }
 
+    // The status loop does the work on its next round (see PollAsync), so
+    // that only one thread changes the hub's process and counters.
     public void StartAgain()
     {
-        _starts.Clear();
-        _failure = "";
-        _gaveUp = _paths.Problem != "";
-        if (_gaveUp) _failure = _paths.Problem;
+        _startAgain = true;
         Set(HubStatus.Starting);
     }
 
@@ -208,20 +285,29 @@ public sealed class Hub
         if (v2.TryGetProperty("recording", out var rec) && rec.ValueKind == JsonValueKind.Object)
         {
             var title = Text(rec, "title");
-            var warnings = 0;
+            var id = Text(rec, "meetingId");
+            var warnings = new List<string>();
             if (rec.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.Object
-                && st.TryGetProperty("warnings", out var w) && w.ValueKind == JsonValueKind.Array) warnings = w.GetArrayLength();
+                && st.TryGetProperty("warnings", out var w) && w.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in w.EnumerateArray())
+                {
+                    var text = OneLine(Text(item, "text"));
+                    var code = OneLine(Text(item, "code"));
+                    warnings.Add((code == "" ? text : code) + "\t" + text);
+                }
+            }
             var named = title == "" ? "Recording" : $"Recording \"{Short(title)}\"";
-            return warnings > 0
-                ? new HubStatus(HubKind.Recording, named + ", with a warning", "A sound source is missing or silent. Open nottee to see which.", true, title, true)
-                : new HubStatus(HubKind.Recording, named, "", true, title, false);
+            return warnings.Count > 0
+                ? new HubStatus(HubKind.Recording, named + ", with a warning", "A sound source is missing or silent. Open nottee to see which.", true, title, true) { RecordingId = id, Warnings = string.Join("\n", warnings) }
+                : new HubStatus(HubKind.Recording, named, "", true, title, false) { RecordingId = id };
         }
 
         if (v2.TryGetProperty("engine", out var engine))
         {
             var state = Text(engine, "state");
             if (state == "setup")
-                return new HubStatus(HubKind.Starting, "Setting up the recording engine", "Nothing is recorded until the setup has finished.", false, "", false);
+                return new HubStatus(HubKind.Setup, "Setting up the recording engine", "Nothing is recorded until the setup has finished.", false, "", false);
             if (state == "failed" || state == "missing")
             {
                 var error = Text(engine, "error");
@@ -243,6 +329,8 @@ public sealed class Hub
 
     private static string Text(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
+
+    private static string OneLine(string text) => text.Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ').Trim();
 
     private static string Short(string text) => text.Length > 40 ? text[..39] + "…" : text;
 

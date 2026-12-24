@@ -588,6 +588,77 @@ test('backups of older and newer versions: older settings are brought up, unknow
   assert.equal((await checkOf('restore')).ok, true);
 });
 
+test('a late push that still says "live" does not re-open a meeting that ended long ago', async () => {
+  const id = '20260310-0900-old-push-aaaa';
+  const entries = [{ seq: 0, speaker: 'Alice', text: 'Yesterday', at: '2026-03-10T09:00:05.000Z' }];
+  const ended = new Date(Date.now() - 3 * 3600000).toISOString();
+  assert.equal((await call('PUT', `/api/ingest/${id}`, { title: 'Old', startedAt: '2026-03-10T09:00:00.000Z', endedAt: ended, status: 'ended', entries })).status, 200);
+  // The browser was closed during the meeting; its stored snapshot arrives the next day.
+  assert.equal((await call('PUT', `/api/ingest/${id}`, { title: 'Old', startedAt: '2026-03-10T09:00:00.000Z', status: 'live', entries })).status, 200);
+  let meeting = (await call('GET', `/api/meetings/${id}`)).json.meeting;
+  assert.equal(meeting.status, 'ended');
+  assert.equal(meeting.endedAt, ended);
+  // A push with a new line is a meeting that really goes on.
+  await call('PUT', `/api/ingest/${id}`, { status: 'live', entries: [...entries, { seq: 1, speaker: 'Alice', text: 'Back again', at: new Date().toISOString() }] });
+  meeting = (await call('GET', `/api/meetings/${id}`)).json.meeting;
+  assert.equal(meeting.status, 'live');
+  await call('PUT', `/api/ingest/${id}`, { status: 'ended', entries: [] });
+  // A meeting that ended a moment ago is re-opened by a push without new lines (left and joined again).
+  await call('PUT', `/api/ingest/${id}`, { status: 'live', entries: [] });
+  assert.equal((await call('GET', `/api/meetings/${id}`)).json.meeting.status, 'live');
+  await call('PUT', `/api/ingest/${id}`, { status: 'ended', entries: [] });
+});
+
+test('odd names and titles: a speaker called "constructor", a title cut inside an emoji, two meetings with one file name', async () => {
+  const id = '20260311-0900-odd-names-aaaa';
+  const title = `${'a'.repeat(103)}\u{1F600}\u{1F600} end`;
+  const body = { title, code: 'odd-name-xyz', startedAt: '2026-03-11T09:00:00.000Z', status: 'ended', entries: [{ seq: 0, speaker: 'constructor', text: 'hello there', at: '2026-03-11T09:00:05.000Z' }] };
+  assert.equal((await call('PUT', `/api/ingest/${id}`, body)).status, 200);
+  const got = (await call('GET', `/api/meetings/${id}`)).json;
+  assert.equal(got.speakerNames.constructor, 'constructor');
+  assert.match((await call('GET', `/api/meetings/${id}/export?format=txt`)).text, /constructor: hello there/);
+  // The file name is cut at 120 characters, which falls inside the first emoji.
+  const md = await call('GET', `/api/meetings/${id}/export?format=md`);
+  assert.equal(md.status, 200, md.text.slice(0, 200));
+  const file = got.meeting.mdFile;
+  assert.ok(fs.existsSync(path.join(tmp, 'data', 'transcripts', file)), file);
+  assert.equal(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(file), false, 'no half emoji in the file name');
+  // A title the hub itself cut in the middle of an emoji (200 characters) is stored whole.
+  const long = '20260311-0900-odd-names-cccc';
+  await call('PUT', `/api/ingest/${long}`, { ...body, code: 'odd-long-xyz', title: `${'b'.repeat(199)}\u{1F600}` });
+  assert.equal((await call('GET', `/api/meetings/${long}/export?format=md`)).status, 200);
+
+  const twin = '20260311-0900-odd-names-bbbb';
+  assert.equal((await call('PUT', `/api/ingest/${twin}`, body)).status, 200);
+  const other = (await call('GET', `/api/meetings/${twin}`)).json.meeting.mdFile;
+  assert.notEqual(other, file);
+  assert.ok(fs.existsSync(path.join(tmp, 'data', 'transcripts', other)) && fs.existsSync(path.join(tmp, 'data', 'transcripts', file)));
+  for (const one of [id, twin, long]) await call('DELETE', `/api/meetings/${one}`);
+});
+
+test('a port or data folder forced by an environment variable is not written into the settings file', async () => {
+  assert.equal((await call('PUT', '/api/settings', { staleMinutes: 10 })).status, 200);
+  const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'config.json'), 'utf8'));
+  assert.notEqual(path.resolve(saved.dataDir), path.join(tmp, 'data'));
+  assert.notEqual(saved.port, PORT);
+  // The running hub still uses the forced folder.
+  assert.equal(path.resolve((await call('GET', '/api/health')).json.dataDir || path.join(tmp, 'data')), path.join(tmp, 'data'));
+});
+
+test('the MCP server answers a message that is not a request with an error and carries on', async () => {
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'mcp', 'server.js')], { env: process.env, stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (chunk) => { out += chunk; });
+  for (const line of ['5', 'null', '"text"', '{broken', JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/list' })]) child.stdin.write(`${line}\n`);
+  child.stdin.end();
+  const code = await new Promise((resolve) => child.on('close', resolve));
+  assert.equal(code, 0);
+  const replies = out.trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(replies.length, 5, out);
+  assert.deepEqual(replies.slice(0, 4).map((r) => r.error.code), [-32600, -32600, -32600, -32700]);
+  assert.equal(replies[4].result.tools.length, 3);
+});
+
 test('a hub started by the Windows app (--managed) leaves when the app closes its input', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nottee-managed-'));
   const port = 4394;

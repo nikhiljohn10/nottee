@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,12 +24,17 @@ def home_dir() -> Path:
     in it naming another folder (the hub reads the same file in config.js).
     """
     try:
-        lines = (ROOT_DIR / "nottee.home").read_text(encoding="utf-8-sig").splitlines()
-        line = lines[0].strip() if lines else ""
-        if line and Path(line).is_absolute():
-            return Path(line)
-    except OSError:
-        pass
+        text = (ROOT_DIR / "nottee.home").read_bytes().decode("utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return ROOT_DIR
+    # The same rule as home() in server/config.js: the first line that is not
+    # empty, and only a full path with a drive letter or a network path.
+    # Lines end at a line feed; only spaces, tabs and carriage returns are cut
+    # from their ends; a control character anywhere makes it unusable.
+    line = next((one.strip(" \t\r") for one in text.split("\n") if one.strip(" \t\r")), "")
+    full = re.match(r"^([A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*\\[^\\/])", line) if os.name == "nt" else Path(line).is_absolute()
+    if line and full and not re.search(r"[\x00-\x1f]", line):
+        return Path(os.path.abspath(line))
     return ROOT_DIR
 
 

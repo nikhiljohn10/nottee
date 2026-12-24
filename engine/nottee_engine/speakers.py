@@ -24,6 +24,11 @@ REGROUP_SMALL_S = 20.0   # a group with less speech than this is a leftover ...
 REGROUP_ATTACH = 0.35    # ... and joins the nearest large group when at least this similar
 REGROUP_GAP_S = 2.0      # a turn too short for a voice sample goes with its neighbour in time
 EMBED_MIN_S = 1.0
+# The most audio of one turn that is turned into one voice embedding. The
+# model's memory grows with the length, and a turn of many minutes (one person
+# presenting) would need gigabytes. A minute of speech describes a voice as
+# well as ten do; turns up to this length are used whole, as before.
+EMBED_MAX_S = 60.0
 
 
 def _threads() -> int:
@@ -99,7 +104,7 @@ class Speakers:
             return turns
         vectors = []
         for index, turn in enumerate(turns):
-            piece = audio[int(turn["start"] * TARGET_RATE): int(turn["end"] * TARGET_RATE)]
+            piece = turn_audio(audio, turn["start"], turn["end"])
             vectors.append(self.embed(piece) if len(piece) >= int(EMBED_MIN_S * TARGET_RATE) else None)
             if progress and index % 20 == 0:
                 progress(index / len(turns))
@@ -132,6 +137,17 @@ class Speakers:
             if samples:
                 out[speaker] = samples
         return out
+
+
+def turn_audio(audio: np.ndarray, start: float, end: float, max_s: float = EMBED_MAX_S) -> np.ndarray:
+    """The audio of one turn for its voice embedding: the whole turn, or the
+    middle `max_s` seconds of a turn that is longer."""
+    first, last = int(start * TARGET_RATE), int(end * TARGET_RATE)
+    most = int(max_s * TARGET_RATE)
+    if last - first > most:
+        first += (last - first - most) // 2
+        last = first + most
+    return audio[first:last]
 
 
 def regroup_labels(turns: list[dict], vectors: list, merge: float = REGROUP_MERGE,

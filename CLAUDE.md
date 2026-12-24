@@ -92,7 +92,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, requirements.txt,
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (28 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (45 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -221,7 +221,10 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   `HOME` in `server/config.js`, `home_dir()` in `engine/nottee_engine/common.py`
   (and `engine/preflight.py`) and `Paths.Home` in the app read it, and the
   settings file and `data` live in that folder. Without the file everything
-  is as before (the nottee folder itself). Keep the three readers the same.
+  is as before (the nottee folder itself). Keep the readers the same; the
+  rule is written out above `home()` in `server/config.js` (valid UTF-8, the
+  first line that is not empty, a full path with a drive letter or a network
+  path, anything else counts as no file).
 - The installer (`app/installer/nottee.iss`) asks whether to install for the
   current user (the default, no administrator rights) or for all users (the
   owner asked for that choice on 24 December 2026; Windows then asks for
@@ -242,7 +245,8 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   `app/.packages`, never into the user profile on drive C.
 - Test the app with `--selftest <folder>` and the env vars of the hub tests,
   plus `NOTTEE_APP_STATE_DIR` (logs and browser cache) and
-  `NOTTEE_APP_RUN_NAME` (the name of the start-at-login entry), so a test
+  `NOTTEE_APP_RUN_NAME` (the name of the start-at-login entry; a test copy
+  of the installer sets the same through `app\nottee.runname`), so a test
   never touches the owner's data, `%LOCALAPPDATA%\nottee` or their real
   start-at-login entry. Commands go in `<folder>\command.txt`, one at a time;
   outcomes are appended to `<folder>\results.log`.
@@ -347,7 +351,10 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - **Labelled.** A meeting is marked as labelled by itself only when the
   owner confirmed a name for every speaker group (`markLabelled()`); a name
   put there by voice does not count.
-- **Never record silently.** A source that is absent, silent for the first
+- **Never record silently.** A recording that starts after its meeting did
+  is marked `late-start`. The computer's sound going quiet for 5 minutes
+  after it had sound is warned about as `system-quiet` (the microphone is
+  left out: it is quiet while the owner listens). A source that is absent, silent for the first
   minute or lost shows a warning in the recorder status, in the GUI and on the
   meeting (`audio.warnings`). "Off" is only for a source the owner switched
   off on the Setup page.

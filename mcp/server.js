@@ -62,7 +62,8 @@ const TOOLS = [
 
 function describe(m) {
   const when = new Date(m.startedAt);
-  const date = Number.isNaN(when.getTime()) ? 'unknown date' : `${when.toISOString().slice(0, 10)} ${format.clock(m.startedAt).slice(0, 5)}`;
+  // The date and the time both in this PC's time zone, like the filters.
+  const date = Number.isNaN(when.getTime()) ? 'unknown date' : `${localDay(m.startedAt)} ${format.clock(m.startedAt).slice(0, 5)}`;
   return `- ${m.title} | ${date} | ${m.minutes} min | ${m.wordCount} words | speakers: ${m.speakers.join(', ') || 'none'}${m.status === 'live' ? ' | IN PROGRESS' : ''} | id: ${m.id}`;
 }
 
@@ -154,7 +155,17 @@ function main() {
       return;
     }
     for (const one of Array.isArray(message) ? message : [message]) {
-      const response = handle(one);
+      let response;
+      try {
+        // Valid JSON that is not a request (a number, null, a string) must
+        // get an error back, not end the server.
+        if (!one || typeof one !== 'object' || Array.isArray(one)) throw new Error('not a JSON-RPC message');
+        response = handle(one);
+      } catch (err) {
+        console.error(`[nottee-mcp] ${err && err.message}`);
+        const id = one && typeof one === 'object' && (typeof one.id === 'string' || typeof one.id === 'number') ? one.id : null;
+        response = { jsonrpc: '2.0', id, error: { code: -32600, message: 'Invalid request' } };
+      }
       if (response) process.stdout.write(`${JSON.stringify(response)}\n`);
     }
   });

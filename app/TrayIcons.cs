@@ -22,6 +22,7 @@ public static class TrayIcons
             HubKind.Problem => (Color.FromArgb(240, 160, 20), "!"),
             HubKind.Down => (Color.FromArgb(130, 130, 130), "!"),
             HubKind.Starting => (Color.FromArgb(130, 130, 130), ""),
+            HubKind.Setup => (Color.FromArgb(130, 130, 130), ""),
             _ => (Color.Empty, ""),
         };
         var key = dot.ToArgb() + mark;

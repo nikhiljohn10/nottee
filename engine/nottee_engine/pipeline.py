@@ -192,6 +192,9 @@ def process(job: dict) -> dict:
     if "mic" in tracks and "system" in tracks:
         emit(0.03, "Removing loudspeaker echo from the microphone track")
         mic_for_whisper, echo_info = echo_mod.remove_echo(tracks["mic"], tracks["system"])
+        # Only the cleaned track is used from here on; do not keep the raw one
+        # in memory next to it for the whole transcription.
+        tracks["mic"] = mic_for_whisper
 
     transcriber = Transcriber(job.get("model") or "medium", job.get("computeType") or "int8")
     emit(0.06, "Loading Whisper")
@@ -214,16 +217,29 @@ def process(job: dict) -> dict:
 
     original = []
     if job.get("keepOriginal") and task == "translate":
-        emit(0.74, "Writing the text as spoken")
+        # This second pass takes as long as the first, so it reports how far
+        # it is in the same way; without that the engine would take a long
+        # meeting for stuck and end it.
+        low, width = 0.74, 0.02 / len(raw)
         for name in raw:
+            label = "the computer's sound" if name == "system" else "your microphone"
+            step = f"Writing the text as spoken ({label})"
+            emit(low, step)
             audio = mic_for_whisper if name == "mic" else tracks[name]
-            lines, _ = transcriber.transcribe(audio, language, "transcribe", hints=hints)
+            lines, _ = transcriber.transcribe(
+                audio, language, "transcribe",
+                progress=lambda p, low=low, step=step: emit(low + width * p, step), hints=hints)
+            low += width
             original += [{"track": name, "start": s["start"], "end": s["end"], "text": s["text"]} for s in lines]
         original.sort(key=lambda s: s["start"])
 
     dropped = 0
     if "mic" in raw and "system" in raw:
         raw["mic"], dropped = drop_echo_lines(raw["mic"], raw["system"], echo_info)
+    # The microphone's audio is not needed for the speakers: let it go before
+    # the speaker models take their memory.
+    audio = mic_for_whisper = None
+    tracks.pop("mic", None)
 
     speakers = Speakers()
     turns: list[dict] = []
@@ -278,7 +294,6 @@ def process(job: dict) -> dict:
         "turns": [{"start": round(t["start"], 2), "end": round(t["end"], 2), "cluster": t["speaker"]} for t in turns],
     }
     write_json_atomic(folder / "result.json", result)
-    emit(1.0, "Done")
     return result
 
 
@@ -335,13 +350,19 @@ def main() -> int:
         _test_hang(Path(job["dir"]))
         _test_crash(Path(job["dir"]))
         process(job)
-        return 0
     except Exception as error:
         log(traceback.format_exc())
         write_json_atomic(Path(job["dir"]) / "result.json",
                           {"ok": False, "error": f"{type(error).__name__}: {error}"})
         print(json.dumps({"error": f"{type(error).__name__}: {error}"}), flush=True)
         return 1
+    # The result is on disk. Nothing after this point may turn it into a
+    # failure: if the engine no longer listens, the last message is dropped.
+    try:
+        emit(1.0, "Done")
+    except (OSError, ValueError):
+        pass
+    return 0
 
 
 if __name__ == "__main__":

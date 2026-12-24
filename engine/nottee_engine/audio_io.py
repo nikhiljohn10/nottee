@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import threading
+from collections import deque
 import time
 from pathlib import Path
 
@@ -26,7 +27,9 @@ class Source:
         self.name = name
         self.rate = rate
         self.channels = channels
-        self.chunks: list[tuple[float, bytes]] = []
+        # Filled by the device's own thread, emptied by the recorder's. A
+        # deque gives and takes single items safely between two threads.
+        self.chunks: deque[tuple[float, bytes]] = deque()
         self.error: str | None = None
 
     def start(self) -> None:
@@ -39,9 +42,16 @@ class Source:
         return self.error is None
 
     def take(self) -> list[tuple[float, bytes]]:
-        """Chunks that arrived since the last call."""
-        taken, self.chunks = self.chunks, []
-        return taken
+        """Chunks that arrived since the last call, oldest first. Each chunk
+        is taken out on its own: swapping the whole list for a new one could
+        lose a chunk that the device's thread was adding at that moment."""
+        taken = []
+        chunks = self.chunks
+        while True:
+            try:
+                taken.append(chunks.popleft())
+            except IndexError:
+                return taken
 
 
 # --- real devices -----------------------------------------------------------

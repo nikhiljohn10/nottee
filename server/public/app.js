@@ -9,7 +9,21 @@ import * as v2 from './v2.js';
 
 const VOICE_COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];
 
-const state = { meetings: [], query: '', settings: null, status: null, paths: null, currentId: '', editing: false };
+const state = {
+  meetings: [], query: '', settings: null, status: null, paths: null, currentId: '',
+  // Counts what was put on the page. A page that waited for the hub takes a
+  // number when it starts and gives up when a newer one was taken meanwhile,
+  // so a slow answer never replaces the page that was asked for after it.
+  turn: 0,
+  // True while the title of a meeting is being renamed. It is read from the
+  // page and not kept as a flag: a title that is taken off the page while it
+  // is being edited gets no blur event in every browser, and a flag would
+  // then stay set and stop every later refresh.
+  get editing() {
+    const at = document.activeElement;
+    return Boolean(at && at.isContentEditable && main.contains(at));
+  },
+};
 const main = document.getElementById('main');
 const listEl = document.getElementById('list');
 const searchEl = document.getElementById('search');
@@ -90,11 +104,22 @@ function highlight(text, query) {
 
 /* ---------- meeting list ---------- */
 
-async function loadList() {
+// Only the list that was asked for last is used: an older answer that comes
+// in late is dropped. Whoever waits for an older one waits for the newest.
+let listTurn = 0;
+let listNewest = null;
+function loadList() {
   const q = state.query.trim();
-  const data = await api(`/api/meetings${q ? `?q=${encodeURIComponent(q)}` : ''}`);
-  state.meetings = data.meetings;
-  renderList();
+  const turn = ++listTurn;
+  const mine = (async () => {
+    const data = await api(`/api/meetings${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+    if (turn !== listTurn) return listNewest;
+    state.meetings = data.meetings;
+    renderList();
+    return undefined;
+  })();
+  listNewest = mine;
+  return mine;
 }
 
 function renderList() {
@@ -141,7 +166,6 @@ function editableTitle(id, text) {
   const title = h('h1', { class: 'title', title: 'Click to rename', text, tabindex: '0' });
   const startEdit = () => {
     if (title.isContentEditable) return;
-    state.editing = true;
     title.contentEditable = 'true';
     title.focus();
     document.getSelection().selectAllChildren(title);
@@ -155,7 +179,6 @@ function editableTitle(id, text) {
   title.addEventListener('blur', async () => {
     if (!title.isContentEditable) return;
     title.contentEditable = 'false';
-    state.editing = false;
     const next = title.textContent.replace(/\s+/g, ' ').trim();
     title.textContent = next || text;
     if (!next || next === text) return;
@@ -195,22 +218,33 @@ function meetingActions(id, titleText, meeting, copyText, rerender) {
     meeting.url && h('a', { class: 'btn', href: meeting.url, target: '_blank', rel: 'noopener', text: 'Open meeting link' }),
     h('button', { class: 'btn danger', text: 'Delete', onclick: async () => {
       if (!window.confirm(`Delete “${titleText}”? It moves to the trash folder inside your nottee data folder.`)) return;
-      try { await api(`/api/meetings/${id}`, { method: 'DELETE' }); toast('Deleted'); window.location.hash = '#/'; } catch (err) { toast(err.message); }
+      try {
+        await api(`/api/meetings/${id}`, { method: 'DELETE' });
+        toast('Deleted');
+        // The list first, so that the home page does not open the meeting that was just deleted.
+        await loadList();
+        await showHome();
+      } catch (err) { toast(err.message); }
     } }),
   ];
 }
 
 async function renderReader(id, focusSeq) {
+  const turn = ++state.turn;
   // v2 hook: meetings that were recorded get the recording reader.
-  if (v2.handlesMeeting(id)) { await v2.renderReader(id, focusSeq); return; }
+  const isRecorded = await v2.handlesMeeting(id);
+  if (turn !== state.turn) return;
+  if (isRecorded) { await v2.renderReader(id, focusSeq); return; }
   v2.leaveReader();
   let data;
   try {
     data = await api(`/api/meetings/${id}`);
   } catch (err) {
+    if (turn !== state.turn) return;
     main.replaceChildren(h('div', { class: 'page doc' }, h('a', { class: 'back', href: '#/', text: 'All meetings' }), h('h1', { text: 'This transcript is gone' }), h('p', { class: 'lede', text: err.message })));
     return;
   }
+  if (turn !== state.turn) return; // another page was opened while this one loaded
   const { meeting, speakerNames } = data;
   const entries = meeting.entries.filter((e) => e.text.trim());
   const nameOf = (e) => speakerNames[e.speaker] || e.speaker;
@@ -315,6 +349,7 @@ async function renameSpeaker(id, meeting, voice) {
 /* ---------- setup ---------- */
 
 function renderSetup() {
+  state.turn += 1;
   const p = state.paths || {};
   const seen = (state.status && state.status.extensions) || {};
   const seenLine = (keys, label) => {
@@ -348,7 +383,7 @@ function renderSetup() {
     found.length ? h('ul', { class: 'browsers' }, found.map(browserItem)) : h('p', { class: 'seen', text: 'No browser was found in the usual places. The steps below work in any of them.' }),
     h('p', { class: 'facts', text: 'nottee cannot add its extension to a browser by itself. Chrome, Edge and Firefox allow that only for extensions from their own stores, and nottee is not in them. The buttons open the right page; the last clicks are yours.' }),
   ];
-  main.replaceChildren(h('div', { class: 'page doc' },
+  main.replaceChildren(h('div', { class: 'page doc', 'data-page': 'setup' },
     h('a', { class: 'back', href: '#/', text: 'All meetings' }),
     h('h1', { text: 'Setup' }),
     h('p', { class: 'lede', text: 'nottee has three parts. This hub keeps your transcripts. A small browser extension tells it when a Google Meet starts and ends and hands over the live captions. The recording engine records the meeting and writes the transcript on this computer. Nothing leaves your computer unless you connect Google Drive.' }),
@@ -382,25 +417,45 @@ function renderSetup() {
 
 /* ---------- settings ---------- */
 
-function renderSettings() {
+// What was typed into the Settings page and not saved yet, by field id. The
+// page is built anew after every save; without this, saving one form would
+// throw away what was typed into the others. `saved` is the form that was
+// just stored: its fields show the stored values again.
+function typedSettings(saved) {
+  const typed = new Map();
+  const page = main.querySelector('[data-page="settings"]');
+  if (!page) return typed;
+  for (const field of page.querySelectorAll('input[id], select[id]')) {
+    if (saved && saved.contains(field)) continue;
+    if (field.type === 'checkbox') { if (field.checked !== field.defaultChecked) typed.set(field.id, field.checked); }
+    else if (field.tagName === 'SELECT') { if ([...field.options].some((o) => o.selected !== o.defaultSelected)) typed.set(field.id, field.value); }
+    else if (field.value !== field.defaultValue) typed.set(field.id, field.value);
+  }
+  return typed;
+}
+
+function renderSettings(saved) {
   const s = state.settings;
   const p = state.paths || {};
   if (!s) return;
+  state.turn += 1;
+  const typed = typedSettings(saved);
   const field = (id, label, hint, input) => h('div', { class: 'field' }, h('label', { for: id, text: label }), input, hint && h('small', { text: hint }));
   const text = (id, value, extra = {}) => h('input', { id, type: 'text', value: value || '', spellcheck: 'false', ...extra });
 
-  const save = async (body, message = 'Saved') => {
+  const save = async (form, body, message = 'Saved') => {
     try {
       await api('/api/settings', { method: 'PUT', body });
       await loadSettings();
       toast(message);
-      renderSettings();
+      // Only when the Settings page is still the page on screen.
+      if (form.isConnected) renderSettings(form);
     } catch (err) { toast(err.message); }
   };
 
   const general = h('form', { onsubmit: (event) => {
     event.preventDefault();
-    save({
+    save(event.target, {
       myName: event.target.querySelector('#myName').value,
       mirrorDir: event.target.querySelector('#mirrorDir').value,
       dataDir: event.target.querySelector('#dataDir').value,
@@ -418,7 +473,7 @@ function renderSettings() {
   const driveForm = h('form', { onsubmit: (event) => {
     event.preventDefault();
     const f = event.target;
-    save({ drive: {
+    save(f, { drive: {
       clientId: f.querySelector('#clientId').value,
       clientSecret: f.querySelector('#clientSecret').value,
       folderName: f.querySelector('#folderName').value,
@@ -445,13 +500,13 @@ function renderSettings() {
         try { const { url } = await api('/api/drive/connect', { method: 'POST', body: {} }); window.location.href = url; } catch (err) { toast(err.message); }
       } }),
       d.connected && h('button', { class: 'btn danger', type: 'button', text: 'Disconnect Google Drive', onclick: async () => {
-        try { await api('/api/drive/disconnect', { method: 'POST', body: {} }); await loadSettings(); toast('Disconnected Google Drive'); renderSettings(); } catch (err) { toast(err.message); }
+        try { await api('/api/drive/disconnect', { method: 'POST', body: {} }); await loadSettings(); toast('Disconnected Google Drive'); if (showing('settings')) renderSettings(); } catch (err) { toast(err.message); }
       } }),
     ),
   );
 
   const snippet = JSON.stringify({ mcpServers: { nottee: { command: p.node || 'node', args: [p.mcp || 'mcp/server.js'] } } }, null, 2);
-  main.replaceChildren(h('div', { class: 'page doc' },
+  main.replaceChildren(h('div', { class: 'page doc', 'data-page': 'settings' },
     h('a', { class: 'back', href: '#/', text: 'All meetings' }),
     h('h1', { text: 'Settings' }),
     general,
@@ -464,6 +519,14 @@ function renderSettings() {
     v2.settingsSection(), // v2 hook
     backupSection(),
   ));
+  for (const [id, value] of typed) {
+    const field = document.getElementById(id);
+    if (!field || !main.contains(field)) continue;
+    if (field.type === 'checkbox') field.checked = value;
+    else field.value = value;
+    // The hint under a list follows its choice.
+    if (field.tagName === 'SELECT') field.dispatchEvent(new Event('change'));
+  }
   // What the backup folder holds is read on its own, so the page shows up at once.
   if (!backupUi.info && !backupUi.loading) refreshBackup();
 }
@@ -638,8 +701,15 @@ async function route() {
   else if (section === 'people') { state.currentId = ''; await v2.renderPeople(); } // v2 hook
   else if (section === 'm' && id) await renderReader(id, seq != null && seq !== '' ? Number(seq) : null);
   else if (state.meetings.length && !state.query) { await renderReader(state.meetings[0].id); }
-  else { state.currentId = ''; renderSetup(); }
+  else { v2.leaveReader(); state.currentId = ''; renderSetup(); } // v2 hook: a recording that was playing stops with its reader
   renderList();
+}
+
+// Show the home page, also when the address already is the home page (then
+// no hashchange comes and the page has to be drawn here).
+async function showHome() {
+  if (window.location.hash.replace(/^#\/?/, '')) window.location.hash = '#/';
+  else await route();
 }
 
 let searchTimer;
@@ -653,19 +723,28 @@ searchEl.addEventListener('input', () => {
 
 window.addEventListener('hashchange', () => { route().catch((err) => toast(err.message)); });
 
+// Hub events are gathered for a third of a second and then handled together.
+// Every meeting that changed in that time is remembered, not only the last.
 let refreshTimer;
+let pending = { changed: new Set(), deleted: new Set(), reloaded: false };
 function scheduleRefresh(event) {
+  if (event.type === 'reloaded') pending.reloaded = true;
+  else if (event.type === 'deleted') pending.deleted.add(event.id);
+  else if (event.id) { pending.changed.add(event.id); pending.deleted.delete(event.id); }
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(async () => {
+    const batch = pending;
+    pending = { changed: new Set(), deleted: new Set(), reloaded: false };
     try {
       await Promise.all([loadList(), loadSettings()]);
       const section = window.location.hash.replace(/^#\/?/, '').split('/')[0];
-      if (event.type === 'deleted' && event.id === state.currentId) { window.location.hash = '#/'; return; }
+      if (batch.deleted.has(state.currentId)) { await showHome(); return; }
       if (state.editing) return;
-      if (event.type === 'reloaded') { await route(); return; }
-      if (state.currentId && event.id === state.currentId) {
-        if (v2.handlesMeeting(state.currentId)) await v2.meetingChanged(state.currentId);
-        else await renderReader(state.currentId);
+      if (batch.reloaded) { await route(); return; }
+      if (state.currentId && batch.changed.has(state.currentId)) {
+        const id = state.currentId;
+        if (await v2.handlesMeeting(id)) await v2.meetingChanged(id); // v2 hook
+        else await renderReader(id);
       }
       else if (!section && !state.currentId) await route();
       else if (section === 'setup' && !v2.busy()) renderSetup();
@@ -693,7 +772,11 @@ function listen() {
   source.onopen = () => { if (state.status) renderHubLine(); v2.onHub(true); /* v2 hook */ };
 }
 
-v2.init({ h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, reload: async () => { await Promise.all([loadList(), loadSettings()]); await route(); }, rerenderSettings: () => renderSettings(), rerenderSetup: () => renderSetup() });
+// v2 asks for Setup or Settings to be drawn again after something it started
+// has finished. That may be seconds later: it is done only when that page is
+// still the one on screen, so it never lands on top of another page.
+const showing = (page) => Boolean(main.querySelector(`[data-page="${page}"]`));
+v2.init({ h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, reload: async () => { await Promise.all([loadList(), loadSettings()]); await route(); }, rerenderSettings: (saved) => { if (showing('settings')) renderSettings(saved); }, rerenderSetup: () => { if (showing('setup')) renderSetup(); } });
 
 (async function start() {
   try {

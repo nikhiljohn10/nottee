@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using Microsoft.Win32;
 
 namespace Nottee;
@@ -9,8 +10,27 @@ namespace Nottee;
 public static class Autostart
 {
     private const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private static string Name => Environment.GetEnvironmentVariable("NOTTEE_APP_RUN_NAME") is { Length: > 0 } name ? name : "nottee";
     private static string Command => $"\"{Environment.ProcessPath}\" --background";
+
+    // The name of the value: "nottee". A copy installed by the test installer
+    // (build-installer.cmd test) has a file "nottee.runname" next to
+    // nottee.exe holding its own name, so that it can never write or remove
+    // the entry of a real install. If that file is there but gives no usable
+    // name, this throws and nothing is written: the callers log it.
+    // NOTTEE_APP_RUN_NAME, set by tests of the app, comes first.
+    private static string Name
+    {
+        get
+        {
+            if (Environment.GetEnvironmentVariable("NOTTEE_APP_RUN_NAME") is { Length: > 0 } fromEnv) return fromEnv;
+            var file = Path.Combine(AppContext.BaseDirectory, "nottee.runname");
+            if (!File.Exists(file)) return "nottee";
+            var name = File.ReadAllText(file).Trim('\uFEFF', ' ', '\t', '\r', '\n');
+            if (name == "" || name.Length > 60 || name.IndexOfAny(new[] { '\\', '\r', '\n' }) >= 0)
+                throw new InvalidOperationException("nottee.runname next to nottee.exe holds no usable name");
+            return name;
+        }
+    }
 
     public static bool Enabled
     {

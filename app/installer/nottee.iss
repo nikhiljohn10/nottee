@@ -15,7 +15,9 @@
 ; either is for the current user. An update keeps the choice of the install
 ; it finds, without asking.
 ; /DTestBuild makes a copy under another name and id, for trying an install
-; without touching a real one.
+; without touching a real one. It leaves the file "nottee.runname" next to
+; nottee.exe, which makes that copy's "Start at login" use the entry name
+; "nottee test" and never the real "nottee" (see app\Autostart.cs).
 
 #ifndef NodeExe
   #error Pass /DNodeExe=<path to node.exe>
@@ -116,6 +118,9 @@ Filename: "{app}\app\nottee.exe"; Description: "Start {#AppName}"; Flags: nowait
 ; owner's data: the place of the data folder, and the engine's Python
 ; environment with its compiled files.
 Type: files; Name: "{app}\nottee.home"
+#ifdef TestBuild
+Type: files; Name: "{app}\app\nottee.runname"
+#endif
 Type: filesandordirs; Name: "{app}\engine\.venv"
 Type: filesandordirs; Name: "{app}\engine\__pycache__"
 Type: filesandordirs; Name: "{app}\engine\nottee_engine\__pycache__"
@@ -129,18 +134,85 @@ begin
   Result := AddBackslash(Dir) + 'nottee.home';
 end;
 
-{ The data folder an earlier install in Dir wrote down, or '' }
-function StoredHome(const Dir: String): String;
+{ True for a full Windows path: a drive letter, a colon and a slash or
+  backslash, or \\server\share. }
+function IsFullPath(const S: String): Boolean;
 var
-  Lines: TArrayOfString;
+  I, Slash: Integer;
+begin
+  Result := False;
+  for I := 1 to Length(S) do
+    if Ord(S[I]) < 32 then exit;
+  if Length(S) >= 3 then
+    if (((S[1] >= 'A') and (S[1] <= 'Z')) or ((S[1] >= 'a') and (S[1] <= 'z'))) and (S[2] = ':') and ((S[3] = '\') or (S[3] = '/')) then
+    begin
+      Result := True;
+      exit;
+    end;
+  if (Length(S) >= 5) and (S[1] = '\') and (S[2] = '\') and (S[3] <> '\') and (S[3] <> '/') and (S[3] <> '?') and (S[3] <> '.') then
+  begin
+    Slash := 0;
+    for I := 4 to Length(S) do
+      if (S[I] = '\') or (S[I] = '/') then
+      begin
+        Slash := I;
+        break;
+      end;
+    Result := (Slash > 0) and (S[Slash] = '\') and (Slash < Length(S)) and (S[Slash + 1] <> '\') and (S[Slash + 1] <> '/');
+  end;
+end;
+
+{ The data folder an earlier install in Dir wrote down, or '' .
+  Read by the same rule as the app, the hub and the engine (it is written
+  out in app\Paths.cs): the file is UTF-8, whatever the code page of this
+  Windows is; the first line that is not empty counts; it must be a full
+  path. Anything else is as if there were no file. }
+function MultiByteToWideChar(CodePage: Cardinal; Flags: Cardinal; const Source: AnsiString; SourceBytes: Integer; Target: String; TargetChars: Integer): Integer;
+  external 'MultiByteToWideChar@kernel32.dll stdcall';
+
+{ UTF-8 bytes as text, by Windows itself and whatever the code page of this
+  PC is; '' when the bytes are not valid UTF-8 (flag 8 = fail on those). }
+function Utf8ToText(const Raw: AnsiString): String;
+var
+  Count: Integer;
 begin
   Result := '';
-  if LoadStringsFromFile(MarkerFile(Dir), Lines) and (GetArrayLength(Lines) > 0) then
+  if Raw = '' then exit;
+  Count := MultiByteToWideChar(65001, 8, Raw, Length(Raw), Result, 0);
+  if Count <= 0 then exit;
+  SetLength(Result, Count);
+  if MultiByteToWideChar(65001, 8, Raw, Length(Raw), Result, Count) <> Count then Result := '';
+end;
+
+function StoredHome(const Dir: String): String;
+var
+  Raw: AnsiString;
+  Text, Line: String;
+  At: Integer;
+begin
+  Result := '';
+  if not LoadStringFromFile(MarkerFile(Dir), Raw) then exit;
+  if (Length(Raw) >= 3) and (Ord(Raw[1]) = $EF) and (Ord(Raw[2]) = $BB) and (Ord(Raw[3]) = $BF) then
+    Delete(Raw, 1, 3);
+  if Raw = '' then exit;
+  { strict: bytes that are not UTF-8 give nothing }
+  Text := Utf8ToText(Raw);
+  if Text = '' then exit;
+  while Text <> '' do
   begin
-    Result := Trim(Lines[0]);
-    { a UTF-8 byte order mark read as three ANSI characters }
-    if (Length(Result) >= 3) and (Ord(Result[1]) = $EF) and (Ord(Result[2]) = $BB) and (Ord(Result[3]) = $BF) then
-      Delete(Result, 1, 3);
+    At := Pos(#10, Text);
+    if At = 0 then At := Length(Text) + 1;
+    Line := Copy(Text, 1, At - 1);
+    Delete(Text, 1, At);
+    while (Line <> '') and ((Line[1] = ' ') or (Line[1] = #9) or (Line[1] = #13)) do
+      Delete(Line, 1, 1);
+    while (Line <> '') and ((Line[Length(Line)] = ' ') or (Line[Length(Line)] = #9) or (Line[Length(Line)] = #13)) do
+      Delete(Line, Length(Line), 1);
+    if Line <> '' then
+    begin
+      if IsFullPath(Line) then Result := Line;
+      exit;
+    end;
   end;
 end;
 
@@ -274,6 +346,12 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
+#ifdef TestBuild
+    { the test copy's own name for its start-at-login entry: see app\Autostart.cs.
+      Written at every install, because [InstallDelete] empties this folder. }
+    if not SaveStringToFile(ExpandConstant('{app}\app\nottee.runname'), '{#AppName}', False) then
+      SuppressibleMsgBox('Could not write nottee.runname. Do not tick "Start at login" in this test copy.', mbError, MB_OK, IDOK);
+#endif
     { an update keeps the folder the install already uses: leave the file alone }
     if ShouldSkipPage(HomePage.ID) then exit;
     ForceDirectories(TheHome());

@@ -707,6 +707,11 @@ v2test('a backup or a restore does not start while a meeting is being recorded',
   assert.ok(check.checks.some((c) => c.group === 'requirements' && c.level === 'block' && /being recorded/.test(c.text)));
   assert.equal((await call('POST', '/api/backup/run', { action: 'backup', confirmed: true })).status, 409);
   assert.equal(fs.existsSync(path.join(tmp, 'backups', 'nottee-backup')), false);
+  // Nor can the data folder be moved from under the recording.
+  const moved = await call('PUT', '/api/settings', { dataDir: path.join(tmp, 'other-data') });
+  assert.equal(moved.status, 400);
+  assert.match(moved.json.error, /data folder cannot be changed right now/);
+  assert.equal(fs.existsSync(path.join(tmp, 'other-data')), false);
   assert.equal((await call('POST', '/api/v2/record/stop', {})).status, 200);
   await waitFor(async () => { const v = await view(started.json.id); return v.v2 && v.v2.state === 'done'; }, 'its transcript');
   // With the engine installed and nothing running, the checks pass and the recording is in the backup.
@@ -741,6 +746,54 @@ v2test('a recording that could not be closed is not written off: its audio is co
   assert.ok(record.audio.durationMs >= 8000, `the audio recorded before is there (${record.audio.durationMs} ms)`);
   assert.deepEqual(audioFiles(id).filter((name) => /\.part\d+\.flac$/.test(name)), []);
   assert.ok(done.lines.length > 0);
+});
+
+v2test('a meeting that could not be recorded at first says so when its recording starts later', async () => {
+  const started = await call('POST', '/api/v2/record/start', { title: 'Busy call' });
+  assert.equal(started.status, 200, JSON.stringify(started.json));
+  await waitFor(async () => { const s = await recStatus(); return s.recording && s.recording.meetingId === started.json.id && s.recording.status; }, 'the first recording');
+  const lateId = '20260306-1300-late-start-dddd';
+  const live = { title: 'Late call', startedAt: new Date().toISOString(), status: 'live', entries: [] };
+  await call('PUT', `/api/ingest/${lateId}`, live);
+  await waitFor(async () => { const v = await view(lateId); return v.v2 && v.v2.error ? v : null; }, 'the second meeting to be marked');
+  assert.equal((await call('POST', '/api/v2/record/stop', {})).status, 200);
+  // The meeting still runs: its next push starts the recording, part-way in.
+  await waitFor(async () => {
+    await call('PUT', `/api/ingest/${lateId}`, live);
+    const s = await recStatus();
+    return s.recording && s.recording.meetingId === lateId && s.recording.status && s.recording.status.elapsedS >= 5;
+  }, 'the late recording');
+  const during = stored(lateId);
+  assert.ok(during.audio.warnings.includes('late-start'), JSON.stringify(during.audio));
+  assert.match(during.v2.lateNote, /beginning of this meeting was not recorded.*another meeting was being recorded/);
+  await call('PUT', `/api/ingest/${lateId}`, { ...live, status: 'ended' });
+  await waitFor(async () => { const v = await view(lateId); return v.v2 && v.v2.state === 'done'; }, 'its transcript');
+  assert.ok(stored(lateId).audio.warnings.includes('late-start'), 'the mark stays on the finished meeting');
+  await waitFor(async () => { const v = await view(started.json.id); return v.v2 && v.v2.state === 'done'; }, 'the first transcript');
+});
+
+v2test('deleting a meeting while it is transcribed ends the transcription and moves its audio to the trash', async () => {
+  const id = await recordStuck('Deleted while transcribing', 1);
+  assert.equal((await call('DELETE', `/api/meetings/${id}`)).status, 200);
+  await waitFor(() => !fs.existsSync(path.join(tmp, 'data', 'audio', id)), 'the audio to leave the audio folder');
+  assert.ok(fs.readdirSync(path.join(tmp, 'data', 'trash')).some((name) => name.startsWith(id) && name.endsWith('.audio')));
+  // Nothing is left running for it.
+  await waitFor(async () => (await call('POST', '/api/backup/check', { action: 'backup' })).json.ok, 'the hub to be free again');
+});
+
+v2test('transcribing again clears the confirmed names and takes their voice samples back', async () => {
+  const id = '20260307-1400-again-eeee';
+  const done = await runMeeting(id, { seconds: 30 });
+  const cluster = done.clusters[0];
+  const named = await call('POST', `/api/v2/meetings/${id}/clusters/${cluster.id}/name`, { name: 'Carol Again' });
+  assert.equal(named.status, 200, JSON.stringify(named.json));
+  const person = named.json.person;
+  const samplesOf = async () => (await call('GET', `/api/v2/people/${person.id}/samples`)).json.samples.filter((s) => s.meeting === id);
+  assert.ok((await samplesOf()).length >= 1);
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/transcribe`, {})).status, 200);
+  await waitFor(() => { const m = stored(id); return m.v2.state === 'done' && (m.v2.notes || []).some((n) => /names you had confirmed.*were cleared/.test(n)); }, 'the second transcript');
+  assert.ok(Object.values(stored(id).clusters).every((c) => c.labelSource !== 'manual'));
+  await waitFor(async () => (await samplesOf()).length === 0, 'the samples of the old name to be taken back');
 });
 
 v2test('a broken engine does not break caption capture', async () => {

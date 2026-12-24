@@ -92,6 +92,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (!installed()) {
       engine.state = 'missing';
       engine.error = 'The recording engine is not installed. Run engine\\setup.cmd once.';
+      setImmediate(parkPending);
       return Promise.reject(fail(503, engine.error));
     }
     engine.state = 'starting';
@@ -161,7 +162,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       };
       setTimeout(probe, 300);
     }).finally(() => { engine.starting = null; });
-    engine.starting.catch(() => {});
+    engine.starting.catch(() => { parkPending(); });
     return engine.starting;
   }
 
@@ -209,6 +210,25 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   async function ready() {
     await startEngine();
+  }
+
+  // The engine could not be started. A meeting whose record still says
+  // "transcribing" has no transcription behind it: say that it waits.
+  // (resumePending() starts these as soon as an engine is ready.)
+  function parkPending() {
+    if (closed) return;
+    for (const summary of store.list()) {
+      if (!summary.v2 || summary.v2.state !== 'transcribing' || jobs.has(summary.id)) continue;
+      try {
+        mutate(summary.id, (m) => {
+          if (!m.v2 || m.v2.state !== 'transcribing') return false;
+          m.v2 = { ...m.v2, state: 'recorded', error: 'Waiting to be transcribed: the recording engine is not running.' };
+          return true;
+        });
+      } catch (err) {
+        console.error(`[nottee] ${summary.id}: ${err.message}`);
+      }
+    }
   }
 
   /* ---------- recording ---------- */
@@ -266,9 +286,16 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       recording.manual = meeting.platform === 'manual';
       recording.lastSound = Date.now();
       recording.warnings = new Set((meeting.audio && meeting.audio.warnings) || []);
+      // This meeting was running before and could not be recorded then
+      // (another meeting was being recorded, or the engine was not there).
+      // Its beginning is missing: keep saying so after the recording starts.
+      const late = Boolean(meeting.v2 && meeting.v2.state === 'not-recorded' && !(meeting.audio && meeting.audio.startedAt));
+      const lateNote = late ? `The beginning of this meeting was not recorded. ${String(meeting.v2.error || '').replace(/^Not recorded: /, 'Reason: ')}`.trim() : (meeting.v2 && meeting.v2.lateNote) || '';
+      if (lateNote) recording.warnings.add('late-start');
       mutate(id, (m) => {
         m.audio = { ...(m.audio || {}), startedAt, sampleRate: 16000 };
-        m.v2 = { state: 'recording' };
+        if (lateNote) m.audio.warnings = [...new Set([...(m.audio.warnings || []), 'late-start'])];
+        m.v2 = lateNote ? { state: 'recording', lateNote } : { state: 'recording' };
       });
       schedulePoll();
     } catch (err) {
@@ -408,13 +435,15 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         if (err.status === 404) {
           transcriptionFailed(id, job, 'The engine lost track of the transcription.', true);
         } else {
-          job.misses = (job.misses || 0) + 1;
-          if (job.misses * POLL_MS > 120000) transcriptionFailed(id, job, 'The engine stopped answering during the transcription.', false);
+          // By the clock: each round that gets no answer also waits for a
+          // timeout, so counting rounds would take many times longer.
+          job.silentSince = job.silentSince || Date.now();
+          if (Date.now() - job.silentSince > 120000) transcriptionFailed(id, job, 'The engine stopped answering during the transcription.', false);
         }
         continue;
       }
       if (jobs.get(id) !== job) continue;
-      job.misses = 0;
+      job.silentSince = 0;
       Object.assign(job, { state: info.state, progress: info.progress, step: info.step, stalledS: info.stalledS || 0 });
       broadcast({ type: 'v2:job', id, state: info.state, progress: info.progress, step: info.step, stalledS: job.stalledS });
       try {
@@ -546,6 +575,11 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       return;
     }
     const rev = v2view.loadPeople(store.dataDir).rev;
+    // The speaker groups are made anew, so the names on the old groups go.
+    // The voice samples those names gave to people must go with them, or a
+    // wrong name could never be taken back.
+    const before = store.get(id);
+    const dropped = Object.entries((before && before.clusters) || {}).filter(([, c]) => confirmed(c)).map(([key, c]) => ({ cluster: Number(key), personId: c.personId }));
     mutate(id, (m) => {
       // Lines the owner checked by ear are not lost when a meeting is
       // transcribed again: a check moves to the new line that covers the same
@@ -577,7 +611,12 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       const hints = v2view.captionHints(m);
       for (const [key, name] of Object.entries(hints)) if (m.clusters[key]) m.clusters[key].captionHint = name;
       m.v2 = { state: 'done', error: '', notes: (result.whisper && result.whisper.notes) || [] };
+      if (dropped.length) m.v2.notes = [...m.v2.notes, 'The speakers were split anew, so the names you had confirmed in this meeting were cleared. Name them again to keep their voices.'];
     });
+    for (const label of dropped) {
+      call('POST', '/unlabel', { meetingId: id, cluster: label.cluster, personId: label.personId })
+        .catch((err) => console.error(`[nottee] ${id}: the voice samples of an earlier name could not be taken back: ${err.message}`));
+    }
     onTranscribed(id);
   }
 
@@ -829,7 +868,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const source = clusterOf(meeting, from);
     clusterOf(meeting, into);
     if (String(from) === String(into)) throw fail(400, 'Choose two different speakers.');
-    if (confirmed(source)) await call('POST', '/unlabel', { meetingId: id, cluster: Number(from), personId: source.personId });
+    // The join comes first: if it fails, nothing has changed anywhere.
     await call('POST', '/clusters/merge', { dir: audioDir(id), from: Number(from), to: Number(into) });
     const target = store.get(id).clusters[String(into)];
     mutate(id, (m) => {
@@ -842,9 +881,17 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       delete m.clusters[String(from)];
       m.matchedRev = -1;
     });
-    // The merged group has more samples now: refresh them on the person.
-    if (confirmed(target)) {
-      await call('POST', '/label', { dir: audioDir(id), meetingId: id, cluster: Number(into), personId: target.personId, kind: 'manual' });
+    // The meeting is right from here on. What follows only tidies the voice
+    // library, so a failure there is logged and does not undo the merge.
+    try {
+      // The group that is gone gave samples to its person: take them back.
+      if (confirmed(source)) await call('POST', '/unlabel', { meetingId: id, cluster: Number(from), personId: source.personId });
+      // The merged group has more samples now: refresh them on the person.
+      if (confirmed(target)) {
+        await call('POST', '/label', { dir: audioDir(id), meetingId: id, cluster: Number(into), personId: target.personId, kind: 'manual' });
+      }
+    } catch (err) {
+      console.error(`[nottee] ${id}: the voice samples were not refreshed after a merge: ${err.message}`);
     }
     await rematch(id);
   }
@@ -1396,15 +1443,23 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (event.type === 'deleted') {
       // The audio follows the meeting into the trash folder.
       // A meeting deleted while it is being recorded is closed first.
-      const moveAudio = () => {
+      // A program that still has a file open there (a transcription that is
+      // just ending) makes the move fail: try again a few times.
+      const moveAudio = (attempt = 0) => {
         const dir = path.join(store.dataDir, 'audio', event.id);
         if (!Store.validId(event.id) || !fs.existsSync(dir)) return;
-        try { fs.renameSync(dir, path.join(store.trashDir, `${event.id}.${Date.now()}.audio`)); } catch (err) { console.error(`[nottee] Could not move the audio of ${event.id} to the trash: ${err.message}`); }
+        try {
+          fs.renameSync(dir, path.join(store.trashDir, `${event.id}.${Date.now()}.audio`));
+        } catch (err) {
+          if (attempt < 8 && !closed) setTimeout(() => moveAudio(attempt + 1), 500).unref();
+          else console.error(`[nottee] Could not move the audio of ${event.id} to the trash: ${err.message}`);
+        }
       };
       clearTimeout(settleTimers.get(event.id));
       settleTimers.delete(event.id);
-      jobs.delete(event.id);
-      if (recording.id === event.id) stopRecording(event.id, { transcribe: false }).catch(() => {}).then(moveAudio);
+      if (recording.id === event.id) stopRecording(event.id, { transcribe: false }).catch(() => {}).then(() => moveAudio());
+      // A running transcription is ended first; it reads the audio files.
+      else if (jobs.has(event.id)) stopTranscription(event.id, { quiet: true }).catch(() => {}).then(() => moveAudio());
       else moveAudio();
       return;
     }

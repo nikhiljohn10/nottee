@@ -14,6 +14,10 @@ const v2view = require('./v2view');
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{5,99}$/;
 
+// An ended meeting is not re-opened by a push that comes this long after it
+// ended and brings nothing new (see ingest()).
+const LATE_PUSH_MS = 60 * 60 * 1000;
+
 class Store extends EventEmitter {
   constructor(dataDir, getConfig = () => ({})) {
     super();
@@ -153,7 +157,8 @@ class Store extends EventEmitter {
       speakerAliases: {},
     };
 
-    const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : undefined);
+    const text = (v, max) => (typeof v === 'string' ? format.wellFormed(v.slice(0, max)) : undefined);
+    const endedBefore = meeting.endedAt;
     const fields = {
       code: text(incoming.code, 60),
       url: text(incoming.url, 500),
@@ -169,9 +174,11 @@ class Store extends EventEmitter {
     if (incomingTitle && !meeting.titleEdited) meeting.title = incomingTitle;
 
     const bySeq = new Map((Array.isArray(meeting.entries) ? meeting.entries : []).map((e) => [e.seq, e]));
+    let added = 0;
     for (const raw of Array.isArray(incoming.entries) ? incoming.entries : []) {
       const seq = Number(raw && raw.seq);
       if (!Number.isInteger(seq) || seq < 0) continue;
+      if (!bySeq.has(seq)) added += 1;
       const entry = {
         seq,
         speaker: text(raw.speaker, 120) || 'Unknown',
@@ -184,7 +191,16 @@ class Store extends EventEmitter {
     meeting.entries = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
 
     const wasEnded = meeting.status === 'ended';
-    meeting.status = incoming.status === 'ended' ? 'ended' : 'live';
+    // A push that still says "live" re-opens an ended meeting: that is how a
+    // meeting that was left and joined again continues. The extension does
+    // that within ten minutes. A push that arrives much later and brings no
+    // new line is an old snapshot (the browser was closed during the meeting
+    // and opened again the next day): the meeting stays ended, so nothing
+    // starts recording for it.
+    const endedAgo = wasEnded ? Date.now() - Date.parse(endedBefore || meeting.updatedAt || now) : 0;
+    const lateEcho = wasEnded && incoming.status !== 'ended' && added === 0 && endedAgo > LATE_PUSH_MS;
+    if (lateEcho && endedBefore) meeting.endedAt = endedBefore;
+    meeting.status = incoming.status === 'ended' || lateEcho ? 'ended' : 'live';
     if (meeting.status === 'ended' && !meeting.endedAt) meeting.endedAt = now;
     if (meeting.status === 'live') delete meeting.endedAt;
     meeting.updatedAt = now;
@@ -280,7 +296,11 @@ class Store extends EventEmitter {
 
   write(meeting) {
     const myName = this.getConfig().myName || '';
-    const mdName = `${format.fileBaseName(meeting)}.md`;
+    let mdName = `${format.fileBaseName(meeting)}.md`;
+    // Two meetings with the same minute, title and code would share one file.
+    for (const other of this.index.values()) {
+      if (other.id !== meeting.id && other.mdFile === mdName) { mdName = `${format.fileBaseName(meeting, ` [${String(meeting.id).slice(-6)}]`)}.md`; break; }
+    }
     if (meeting.mdFile && meeting.mdFile !== mdName) removeQuietly(path.join(this.transcriptsDir, meeting.mdFile));
     meeting.mdFile = mdName;
     // The record first: it is the source of truth. The Markdown copy is made
@@ -324,11 +344,18 @@ class Store extends EventEmitter {
   }
 
   // Rewrite every Markdown file, e.g. after "my name" changed.
+  // Writes every meeting again. Returns how many Markdown copies could not
+  // be written (the records themselves are saved either way).
   rebuildAll() {
+    let failed = 0;
     for (const id of [...this.index.keys()]) {
       const meeting = this.get(id);
-      if (meeting) this.write(meeting);
+      if (!meeting) continue;
+      this.lastMarkdownError = '';
+      this.write(meeting);
+      if (this.lastMarkdownError) failed += 1;
     }
+    return failed;
   }
 }
 

@@ -75,24 +75,63 @@ const megabytes = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : 
 const percent = (value) => `${Math.round(value * 100)}%`;
 
 function meterBar(label, track) {
+  const node = el('div', { class: 'meter' },
+    el('span', { class: 'meter-label', text: label }),
+    el('span', { class: 'meter-track' }, el('span', { class: 'meter-fill' })),
+    el('span', { class: 'meter-state' }),
+  );
+  fillMeter(node, track);
+  return node;
+}
+
+// Put a new level into a meter that is already on the page.
+function fillMeter(node, track) {
   const db = track ? track.levelDb : -120;
   const width = Math.max(0, Math.min(1, (db + 60) / 60)) * 100;
   const state = track ? track.state : 'absent';
-  return el('div', { class: `meter ${state}` },
-    el('span', { class: 'meter-label', text: label }),
-    el('span', { class: 'meter-track' }, el('span', { class: 'meter-fill', style: { width: `${width}%` } })),
-    el('span', { class: 'meter-state', text: state === 'ok' ? '' : state === 'silent' ? 'silent' : state === 'lost' ? 'lost' : state === 'off' ? 'off' : 'none' }),
-  );
+  node.className = `meter ${state}`;
+  node.querySelector('.meter-fill').style.width = `${width}%`;
+  node.querySelector('.meter-state').textContent = state === 'ok' ? '' : state === 'silent' ? 'silent' : state === 'lost' ? 'lost' : state === 'off' ? 'off' : 'none';
 }
 
 /* ---------- recording bar in the rail ---------- */
 
+const jobText = (job) => (job.state === 'queued' ? 'Waiting to transcribe' : `${job.step || 'Transcribing'} ${percent(job.progress || 0)}`);
+
+// Levels arrive about once a second while a recording runs. The bar is built
+// anew only when what it consists of changes (another state, another
+// warning, another transcription). Otherwise the time, the meters and the
+// progress are written into what is there, so that "Stop recording" keeps
+// the keyboard focus and a click on it is never lost in a rebuild.
 function renderRecbar() {
   const bar = recbar();
   if (!bar) return;
-  if (!status) { bar.hidden = true; bar.replaceChildren(); return; }
+  if (!status) { bar.hidden = true; bar.replaceChildren(); bar.removeAttribute('data-shape'); return; }
   bar.hidden = false;
   const engine = status.engine;
+  const rec = engine.installed && engine.state === 'ready' ? status.recording : null;
+  const live = rec ? (levels && levels.mode === 'recording' ? levels : rec.status) : null;
+  const waiting = [...jobs].filter(([, job]) => job.state === 'running' || job.state === 'queued');
+  const shape = JSON.stringify([engine.installed, engine.state, engine.error, engine.standIn,
+    rec ? [rec.meetingId, rec.title, rec.manual] : null,
+    live ? (live.warnings || []).map((warning) => warning.text) : null,
+    waiting.map(([id]) => id)]);
+  if (bar.getAttribute('data-shape') === shape) {
+    const time = bar.querySelector('.rec-time');
+    if (time) time.textContent = live ? stamp(live.elapsedS) : '';
+    const meters = bar.querySelectorAll('.meter');
+    if (live && meters.length === 2) {
+      fillMeter(meters[0], live.tracks && live.tracks.mic);
+      fillMeter(meters[1], live.tracks && live.tracks.system);
+    }
+    const rows = bar.querySelectorAll('.rec-job');
+    waiting.forEach(([, job], i) => {
+      if (!rows[i]) return;
+      rows[i].firstElementChild.textContent = jobText(job);
+      rows[i].querySelector('.progress > span').style.width = percent(job.progress || 0);
+    });
+    return;
+  }
   const kids = [];
   if (engine.state === 'missing' || !engine.installed) {
     kids.push(el('p', { class: 'rec-note warn' }, 'The recording engine is not installed. ', el('a', { href: '#/setup', text: 'See Setup.' })));
@@ -102,9 +141,7 @@ function renderRecbar() {
     kids.push(el('p', { class: 'rec-note warn' }, 'Setting up the recording engine. Nothing is recorded until it has finished. ', el('a', { href: '#/setup', text: 'See Setup.' })));
   } else if (engine.state !== 'ready') {
     kids.push(el('p', { class: 'rec-note', text: 'Starting the recording engine…' }));
-  } else if (status.recording) {
-    const rec = status.recording;
-    const live = levels && levels.mode === 'recording' ? levels : rec.status;
+  } else if (rec) {
     kids.push(el('div', { class: 'rec-live' },
       el('span', { class: 'livedot' }),
       el('a', { class: 'rec-title', href: `#/m/${rec.meetingId}`, text: rec.title || 'Recording' }),
@@ -122,13 +159,19 @@ function renderRecbar() {
       el('button', { class: 'btn', type: 'button', text: 'Record now', title: 'Record a call that is not in Google Meet', onclick: startRecording }),
       el('span', { class: 'rec-hint', text: engine.standIn ? 'Test engine (stand-in models).' : 'Meet calls are recorded automatically.' })));
   }
-  for (const [id, job] of jobs) {
-    if (job.state !== 'running' && job.state !== 'queued') continue;
+  for (const [id, job] of waiting) {
     kids.push(el('a', { class: 'rec-job', href: `#/m/${id}` },
-      el('span', { text: job.state === 'queued' ? 'Waiting to transcribe' : `${job.step || 'Transcribing'} ${percent(job.progress || 0)}` }),
+      el('span', { text: jobText(job) }),
       el('span', { class: 'progress' }, el('span', { style: { width: percent(job.progress || 0) } }))));
   }
+  // When the bar does have to be built anew, the focus goes to the same button again.
+  const held = bar.contains(document.activeElement) ? document.activeElement.textContent : null;
+  bar.setAttribute('data-shape', shape);
   bar.replaceChildren(...kids);
+  if (held != null) {
+    const again = [...bar.querySelectorAll('button, a')].find((node) => node.textContent === held);
+    if (again) again.focus();
+  }
 }
 
 async function startRecording() {
@@ -197,9 +240,18 @@ export function listMeta(m) {
 
 // Recorded meetings get the recording reader. A meeting that was not
 // recorded has only Meet's captions and is read in the plain reader.
-export function handlesMeeting(id) {
+// The list on the left holds only what matches the search, so a meeting that
+// is not in it is asked for from the hub.
+export async function handlesMeeting(id) {
+  const recorded = (m) => Boolean(m.v2 && m.v2.state !== 'not-recorded');
   const summary = ctx.state.meetings.find((m) => m.id === id);
-  return Boolean(summary ? summary.v2 && summary.v2.state !== 'not-recorded' : reader.id === id);
+  if (summary) return recorded(summary);
+  if (reader.id === id) return true;
+  try {
+    return recorded((await ctx.api(`/api/meetings/${id}`)).meeting);
+  } catch {
+    return false; // gone: the plain reader says so
+  }
 }
 
 export function leaveReader() {
@@ -213,8 +265,12 @@ export function leaveReader() {
   reader.sel = null;
   reader.drag = null;
   reader.loop = null;
+  reader.heard = null;
+  reader.stale = false;
   for (const audio of Object.values(reader.audio)) { audio.removeAttribute('src'); audio.load(); }
   reader.audio = {};
+  // Without this, opening the same meeting again would find its audio "already loaded" and stay silent.
+  reader.audioKey = '';
   reader.id = '';
   reader.view = null;
   reader.peaks = null;
@@ -223,20 +279,70 @@ export function leaveReader() {
   if (reader.keyHandler) { document.removeEventListener('keydown', reader.keyHandler); reader.keyHandler = null; }
 }
 
+// Whether the name of a speaker is being typed. Read from the page and not
+// kept as a flag set on focus and cleared on blur: a box that is taken off
+// the page while it has the focus gets no blur event in every browser, and
+// the flag would then stop every later refresh.
+const namingSpeaker = () => {
+  const input = document.getElementById('name-input');
+  return Boolean(input && document.activeElement === input);
+};
+
+const typingLine = () => Boolean(reader.editing && reader.editing.kind === 'text' && ctx.main.querySelector('.text-form textarea'));
+
 export async function meetingChanged(id) {
-  if (ctx.state.editing || reader.nameInputFocused || reader.drag) return;
+  if (ctx.state.editing || namingSpeaker() || reader.drag) return;
+  // While the text of a line is being typed the page is left as it is; the
+  // refresh follows when the box closes (afterTyping()).
+  if (reader.id === id && typingLine()) { reader.stale = true; return; }
   await renderReader(id, null, true);
 }
 
+function afterTyping() {
+  if (reader.stale && reader.id && !typingLine()) renderReader(reader.id, null, true);
+}
+
+// What is typed in the reader and not stored yet: the text of a line and the
+// name of a speaker. Building the page anew must not lose it.
+function typedInReader() {
+  const kept = [];
+  for (const field of ctx.main.querySelectorAll('[data-typing]')) {
+    kept.push({ key: field.getAttribute('data-typing'), value: field.value, focused: document.activeElement === field, from: field.selectionStart, to: field.selectionEnd });
+  }
+  return kept;
+}
+
+function restoreTyped(kept) {
+  for (const was of kept) {
+    const field = [...ctx.main.querySelectorAll('[data-typing]')].find((node) => node.getAttribute('data-typing') === was.key);
+    if (!field) continue;
+    field.value = was.value;
+    if (was.focused) {
+      field.focus({ preventScroll: true });
+      try { field.setSelectionRange(was.from, was.to); } catch { /* not a text box */ }
+    }
+  }
+}
+
+const sameLines = (a, b) => a.length === b.length && a.every((line, i) => line.seq === b[i].seq);
+
 export async function renderReader(id, focusSeq, keepPosition = false) {
+  // A newer page may be asked for while this one waits for the hub; then
+  // this one gives up (see `turn` in app.js).
+  const turn = ++ctx.state.turn;
   let view;
   try {
     view = await ctx.api(`/api/v2/meetings/${id}`);
   } catch (err) {
+    if (turn !== ctx.state.turn) return;
+    leaveReader(); // the reader leaves the screen, so its playback stops
     ctx.main.replaceChildren(el('div', { class: 'page doc' }, el('a', { class: 'back', href: '#/', text: 'All meetings' }), el('h1', { text: 'This meeting is gone' }), el('p', { class: 'lede', text: err.message })));
     return;
   }
+  if (turn !== ctx.state.turn) return;
   const sameMeeting = reader.id === id;
+  // Transcribed again: the lines are other lines, so nothing "was just heard".
+  if (!sameMeeting || !reader.view || !sameLines(reader.view.lines, view.lines)) { reader.line = -1; reader.heard = null; }
   const position = sameMeeting ? currentTime() : 0;
   const wasPlaying = sameMeeting && reader.playing;
   const scroll = sameMeeting ? ctx.main.scrollTop : 0;
@@ -274,15 +380,26 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
     }
     reader.audioKey = `${id}:${audioKey}`;
     reader.peaks = null;
-    try { reader.peaks = await ctx.api(`/api/v2/meetings/${id}/peaks`); } catch { reader.peaks = null; }
+    let peaks = null;
+    try { peaks = await ctx.api(`/api/v2/meetings/${id}/peaks`); } catch { peaks = null; }
+    if (turn !== ctx.state.turn) {
+      // A newer page took over. If it shows this same recording, it gets the waveform.
+      if (reader.id === id && reader.audioKey === `${id}:${audioKey}`) { reader.peaks = peaks; drawWave(); }
+      return;
+    }
+    reader.peaks = peaks;
   } else if (!hasAudio) {
     reader.audio = {};
     reader.audioKey = '';
     reader.peaks = null;
   }
 
+  const typed = typedInReader();
   ctx.main.replaceChildren(buildReader(view));
+  restoreTyped(typed);
+  reader.stale = false;
   reader.current = -1;
+  reader.aim = undefined;
   markCutLines();
   updateTrimBar();
   drawWave();
@@ -295,8 +412,13 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
     // While live captions arrive, a reader at the bottom stays at the bottom.
     ctx.main.scrollTop = atBottom && view.captions && view.captions.length ? ctx.main.scrollHeight : scroll;
   } else ctx.main.scrollTop = 0;
-  if (sameMeeting && position) seek(position, wasPlaying, true);
-  else if (hasAudio) tick(true);
+  if (sameMeeting && position) {
+    // Putting the playhead back is not a jump: the line just heard stays.
+    const heard = reader.heard;
+    seek(position, wasPlaying, true);
+    reader.heard = heard;
+    markCheckTarget();
+  } else if (hasAudio) tick(true);
   markLoop();
 }
 
@@ -368,7 +490,9 @@ function buildReader(view) {
     'engine-lost': 'The recording engine stopped during this meeting; part of the audio may be missing.',
     'mic-failed': 'The microphone track could not be written to disk for part of this meeting.',
     'system-failed': 'The computer\'s sound could not be written to disk for part of this meeting.',
-    'mic-unjoined': 'Parts of the microphone recording could not be joined. They are kept in the meeting\'s audio folder.',
+    'late-start': 'The beginning of this meeting was not recorded: the recording started part-way in.',
+    'system-quiet': 'The computer\'s sound went quiet for a long stretch of this meeting. If people were talking then, the loudspeaker or headset may have been changed during the call.',
+    'mic-unjoined':'Parts of the microphone recording could not be joined. They are kept in the meeting\'s audio folder.',
     'system-unjoined': 'Parts of the recording of the computer\'s sound could not be joined. They are kept in the meeting\'s audio folder.',
   };
   for (const code of (view.audio && view.audio.warnings) || []) {
@@ -472,6 +596,7 @@ async function reviewLine(seq, choice, text) {
     redrawLine(seq);
     const sum = document.getElementById('review-sum');
     if (sum) sum.textContent = reviewSummary(view.review);
+    afterTyping();
   } catch (err) { ctx.toast(err.message); }
 }
 
@@ -483,6 +608,7 @@ function redrawLine(seq) {
   const wasNow = node.classList.contains('now');
   const fresh = lineRow(view, line, reader.hasAudio);
   if (wasNow) fresh.classList.add('now');
+  if (node.classList.contains('aim')) fresh.classList.add('aim');
   node.replaceWith(fresh);
   fresh.classList.toggle('cut', lineIsCut(line.start, line.end));
   markLoop();
@@ -495,6 +621,7 @@ function editLine(seq) {
   reader.editing = previous === seq ? null : { kind: 'text', seq };
   if (previous != null && previous !== seq) redrawLine(previous);
   redrawLine(seq);
+  afterTyping();
 }
 
 const VERDICT = { whisper: 'checked: Whisper closer', captions: 'checked: Meet closer', edited: 'checked: typed by you' };
@@ -515,7 +642,7 @@ function reviewControls(view, line) {
 }
 
 function textForm(view, line) {
-  const box = el('textarea', { rows: '3', 'aria-label': 'What was said' });
+  const box = el('textarea', { rows: '3', 'aria-label': 'What was said', 'data-typing': `line:${line.seq}` });
   box.value = line.text;
   const save = () => reviewLine(line.seq, 'edited', box.value);
   box.addEventListener('keydown', (event) => {
@@ -896,7 +1023,7 @@ function wavePanel(view, seconds) {
           el('button', { class: 'linkish small', id: 'trim-hide', type: 'button', hidden: true, onclick: () => { reader.hideCut = !reader.hideCut; markCutLines(); } })))),
     el('div', { class: 'wave-notes' },
       el('div', { class: 'wave-now', id: 'wave-now', 'aria-live': 'off' }),
-      el('p', { class: 'hint', text: 'Space plays and pauses, arrows move 5 s (with Shift 1 s), up and down jump between lines. The ▶ next to a line plays only that line, in a loop. Drag on the waveform to select, I and O set the start and end of the selection at the playhead, Delete cuts it, Esc clears it. N names the speaker, W, M and E check the line being played.' })),
+      el('p', { class: 'hint', text: 'Space plays and pauses, arrows move 5 s (with Shift 1 s), up and down jump between lines. The ▶ next to a line plays only that line, in a loop. Drag on the waveform to select, I and O set the start and end of the selection at the playhead, Delete cuts it, Esc clears it. N names the speaker. W, M and E check the line with the bar at its left edge: the line being played, or, for the first moment of a new line, the one just heard.' })),
   ];
 }
 
@@ -1113,6 +1240,7 @@ function markLoop() {
 }
 
 function seek(seconds, play, keepLoop = false) {
+  reader.jumped = true; // tick() forgets the line "just heard"
   if (!keepLoop && reader.loop) { reader.loop = null; markLoop(); }
   const total = totalSeconds();
   const at = Math.max(0, Math.min(total ? total - 0.05 : seconds, seconds));
@@ -1205,6 +1333,11 @@ function tick(force) {
   for (let i = 0; i < captions.length; i += 1) {
     if (now >= captions[i].start - 0.05 && now <= captions[i].end + 0.25) { spoken = i; break; }
   }
+  // The line heard last is the one the playhead left by playing on. A jump
+  // of the playhead, or a loop, forgets it. checkTarget() uses it.
+  if (reader.jumped) reader.heard = null;
+  else if (index !== reader.line && lines[reader.line]) reader.heard = reader.playing && !reader.loop ? lines[reader.line].seq : null;
+  reader.jumped = false;
   const mark = `${index}:${spoken}`;
   if (mark !== reader.current || force) {
     for (const node of document.querySelectorAll('.line.now')) node.classList.remove('now');
@@ -1234,6 +1367,45 @@ function tick(force) {
     }
     if (force) updateTrimBar();
   }
+  markCheckTarget(now);
+}
+
+// Which line a press of W, M or E is about. Nobody can judge a line in the
+// moment it begins: a key pressed during the first 0.7 seconds of a line is
+// the (slightly late) verdict on the line heard before it. So:
+// - a line playing in a loop: that line, wherever the playhead is in it;
+// - playing on, less than 0.7 seconds into a line that was reached by
+//   playing (not by a jump of the playhead): the line heard before it;
+// - between two lines: the line heard last;
+// - otherwise the line under the playhead.
+// The line is marked on the page (markCheckTarget) before any key is pressed.
+const REACTION_S = 0.7;
+function checkTarget(now = currentTime()) {
+  const lines = (reader.view && reader.view.lines) || [];
+  const loop = reader.loop;
+  if (loop && loop.key[0] === 'l') {
+    const want = loop.key.slice(1);
+    const looped = lines.findIndex((l) => String(l.seq) === want);
+    if (looped >= 0) return looped;
+  }
+  const under = reader.line >= 0 && reader.line < lines.length ? reader.line : -1;
+  const heard = reader.heard == null ? -1 : lines.findIndex((l) => l.seq === reader.heard);
+  if (under < 0) return heard;
+  if (heard >= 0 && reader.playing && !loop && now - lines[under].start < REACTION_S) return heard;
+  return under;
+}
+
+// Show which line W, M and E would check right now: its row gets the class
+// "aim" (a bar at its left edge, and its check buttons are shown).
+function markCheckTarget(now = currentTime()) {
+  const view = reader.view;
+  const line = view && view.whisper && document.getElementById('review-sum') ? view.lines[checkTarget(now)] : null;
+  const seq = line ? line.seq : null;
+  if (seq === reader.aim) return;
+  reader.aim = seq;
+  for (const node of document.querySelectorAll('.line.aim')) node.classList.remove('aim');
+  const node = seq == null ? null : document.getElementById(`l${seq}`);
+  if (node) node.classList.add('aim');
 }
 
 /* ----- drawing ----- */
@@ -1551,8 +1723,8 @@ function onKey(event) {
       renderReader(reader.id, null, true).then(() => { const input = document.getElementById('name-input'); if (input) input.focus(); });
     }
   } else if (['w', 'm', 'e'].includes(event.key.toLowerCase()) && reader.view.whisper && document.getElementById('review-sum')) {
-    // Check the line being played (or the one last played).
-    const line = lines[reader.line >= 0 ? reader.line : -1];
+    // Check the line that is marked on the page: see checkTarget().
+    const line = lines[checkTarget()];
     if (!line) return;
     event.preventDefault();
     const key = event.key.toLowerCase();
@@ -1672,9 +1844,7 @@ function speakerPanel(view) {
         el('button', { class: 'btn small', type: 'button', text: 'Use that name', onclick: () => act(`clusters/${cluster.id}/name`, { name: cluster.captionHint, kind: 'caption' }, `Named ${cluster.captionHint}`) })));
     }
     if (editing) {
-      const input = el('input', { id: 'name-input', type: 'text', list: 'people-names', value: cluster.personId ? cluster.name : (cluster.captionHint || ''), placeholder: 'Name', autocomplete: 'off', spellcheck: 'false' });
-      input.addEventListener('focus', () => { reader.nameInputFocused = true; });
-      input.addEventListener('blur', () => { reader.nameInputFocused = false; });
+      const input = el('input', { id: 'name-input', 'data-typing': `name:${cluster.id}`, type: 'text', list: 'people-names', value: cluster.personId ? cluster.name : (cluster.captionHint || ''), placeholder: 'Name', autocomplete: 'off', spellcheck: 'false' });
       const others = view.clusters.filter((c) => c.id !== cluster.id);
       const merge = el('select', { class: 'btn', 'aria-label': 'Same person as' },
         el('option', { value: '', text: 'Same person as…' }),
@@ -1713,14 +1883,17 @@ function speakerPanel(view) {
 /* ---------- People ---------- */
 
 export async function renderPeople() {
+  const turn = ++ctx.state.turn;
   let data;
   let storage = null;
   try {
     [data, storage] = await Promise.all([ctx.api('/api/v2/people'), ctx.api('/api/v2/storage').catch(() => null)]);
   } catch (err) {
+    if (turn !== ctx.state.turn) return;
     ctx.main.replaceChildren(el('div', { class: 'page doc' }, el('h1', { text: 'People' }), el('p', { class: 'lede', text: err.message })));
     return;
   }
+  if (turn !== ctx.state.turn) return; // another page was opened meanwhile
   people.list = data.people;
   const again = () => renderPeople();
   const call = async (path, options, message) => {
@@ -1988,7 +2161,8 @@ export function settingsSection() {
         await ctx.api('/api/v2/settings', { method: 'PUT', body: { language: language.value, task: task.value, keepOriginal: keep.checked, retention: retention.value, hints: hints.value, nameHints: nameHints.checked } });
         await refresh();
         ctx.toast('Saved recording settings');
-        ctx.rerenderSettings();
+        // The other forms keep what was typed into them (renderSettings in app.js).
+        if (event.target.isConnected) ctx.rerenderSettings(event.target);
       } catch (err) { ctx.toast(err.message); }
     } },
       el('div', { class: 'field' }, el('label', { for: 'v2-language', text: 'Language spoken in your meetings' }), language, el('small', { text: 'With automatic detection the language is worked out again for every sentence, which is what meetings in mixed English and Malayalam need.' })),

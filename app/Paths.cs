@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Nottee;
 
@@ -67,23 +69,43 @@ public sealed class Paths
     }
 
     // The folder with the settings file and the data folder: the nottee folder,
-    // unless the installer left "nottee.home" in it (the hub reads the same
-    // file in server\config.js).
+    // unless the installer left "nottee.home" in it. The hub (server\config.js),
+    // the engine (common.py, preflight.py) and the installer read the same
+    // file, and all of them must read it by the same rule:
+    //   1. The file is UTF-8; a byte order mark at its start is skipped.
+    //      Bytes that are not UTF-8 make the file count as absent.
+    //   2. It is split into lines at line feeds. Spaces, tabs and carriage
+    //      returns are cut from both ends of each line. The first line that
+    //      is not empty is the folder; later lines are ignored.
+    //   3. The folder must be a full Windows path: a drive letter, a colon
+    //      and a slash or backslash ("D:\x", "D:/x"), or "\\server\share".
+    //      It must hold no character below U+0020.
+    //   4. Anything else (no such file, unreadable, no line, "D:x", "\x",
+    //      "x\y") counts as absent: the nottee folder itself is used.
     public static string Home(string root)
     {
         try
         {
             var marker = Path.Combine(root, "nottee.home");
-            if (File.Exists(marker))
+            if (!File.Exists(marker)) return root;
+            var bytes = File.ReadAllBytes(marker);
+            var skip = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+            // Strict: bytes that are not UTF-8 throw here.
+            var text = new UTF8Encoding(false, true).GetString(bytes, skip, bytes.Length - skip);
+            foreach (var raw in text.Split('\n'))
             {
-                using var reader = new StreamReader(marker, System.Text.Encoding.UTF8, true);
-                var line = (reader.ReadLine() ?? "").Trim();
-                if (line != "" && Path.IsPathRooted(line)) return Path.GetFullPath(line);
+                var line = raw.Trim(' ', '\t', '\r');
+                if (line == "") continue;
+                if (!FullPath.IsMatch(line)) return root;
+                foreach (var c in line) if (c < ' ') return root;
+                return Path.GetFullPath(line);
             }
         }
-        catch { /* unreadable: fall back to the nottee folder, as the hub does */ }
+        catch { /* unreadable, not UTF-8 or not a path: as if the file were absent */ }
         return root;
     }
+
+    private static readonly Regex FullPath = new(@"^([A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*\\[^\\/])", RegexOptions.CultureInvariant);
 
     // A Node that ships next to nottee (runtime\node.exe) wins over the one on PATH.
     private static string FindNode(string root)

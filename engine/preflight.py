@@ -26,6 +26,7 @@ import io
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -43,16 +44,23 @@ def _home_dir() -> Path:
     # An installed copy keeps the data folder elsewhere: the installer leaves
     # its place in "nottee.home" (see nottee_engine/common.py).
     try:
-        lines = (ROOT_DIR / "nottee.home").read_text(encoding="utf-8-sig").splitlines()
-        line = lines[0].strip() if lines else ""
-        if line and Path(line).is_absolute():
-            return Path(line)
-    except OSError:
-        pass
+        text = (ROOT_DIR / "nottee.home").read_bytes().decode("utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return ROOT_DIR
+    # The same rule as home() in server/config.js: the first line that is not
+    # empty, and only a full path with a drive letter or a network path.
+    # Lines end at a line feed; only spaces, tabs and carriage returns are cut
+    # from their ends; a control character anywhere makes it unusable.
+    line = next((one.strip(" \t\r") for one in text.split("\n") if one.strip(" \t\r")), "")
+    full = re.match(r"^([A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*\\[^\\/])", line) if os.name == "nt" else Path(line).is_absolute()
+    if line and full and not re.search(r"[\x00-\x1f]", line):
+        return Path(os.path.abspath(line))
     return ROOT_DIR
 
 
-MODELS_DIR = _home_dir() / "data" / "models"
+# The same rule as models_dir() in nottee_engine/common.py: NOTTEE_MODELS_DIR
+# wins, otherwise data\models in the home folder.
+MODELS_DIR = Path(os.environ.get("NOTTEE_MODELS_DIR") or _home_dir() / "data" / "models")
 OUT_DIR = ENGINE_DIR / "preflight-out"
 REPORT_PATH = ENGINE_DIR / "preflight-report.md"
 

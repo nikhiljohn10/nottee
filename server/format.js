@@ -5,8 +5,10 @@
 const pad = (n, width = 2) => String(n).padStart(width, '0');
 
 function speakerName(meeting, raw, myName) {
+  // Own keys only: a participant called "constructor" must not pick up
+  // something every object has.
   const aliases = meeting.speakerAliases || {};
-  if (aliases[raw]) return aliases[raw];
+  if (Object.prototype.hasOwnProperty.call(aliases, raw) && typeof aliases[raw] === 'string' && aliases[raw]) return aliases[raw];
   // "You" becomes the name from Settings, or failing that the name Meet showed
   // on the join screen.
   const me = myName || meeting.selfName || '';
@@ -96,26 +98,33 @@ function toSrt(meeting, { myName = '' } = {}) {
   return blocks.join('\n');
 }
 
+// Half of an emoji (a text cut in the middle of one) cannot be written to a
+// file name, a header or a URL: leave such halves out.
+function wellFormed(text) {
+  return String(text).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+}
+
 // A file name that is legal on Windows, macOS and Linux.
 function safeFileName(name, max = 120) {
-  const cleaned = String(name)
+  const cleaned = wellFormed(name)
     .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/[. ]+$/g, '')
     .trim();
-  return (cleaned || 'meeting').slice(0, max).trim();
+  // Cut by whole characters, never through the middle of one.
+  return wellFormed((cleaned || 'meeting').slice(0, max)).replace(/[. ]+$/g, '').trim() || 'meeting';
 }
 
-function fileBaseName(meeting) {
+function fileBaseName(meeting, suffix = '') {
   const d = new Date(meeting.startedAt);
   const stamp = Number.isNaN(d.getTime())
     ? 'undated'
     : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}${pad(d.getMinutes())}`;
   const title = displayTitle(meeting);
   const code = meeting.code && !title.includes(meeting.code) ? ` (${meeting.code})` : '';
-  return safeFileName(`${stamp} ${title}${code}`);
+  return `${safeFileName(`${stamp} ${title}${code}`, 120 - suffix.length)}${suffix}`;
 }
 
 module.exports = {
-  toMarkdown, toText, toSrt, safeFileName, fileBaseName, displayTitle, speakerName, speakers, durationMinutes, clock,
+  toMarkdown, toText, toSrt, safeFileName, wellFormed, fileBaseName, displayTitle, speakerName, speakers, durationMinutes, clock,
 };

@@ -78,6 +78,9 @@ public sealed partial class MainWindow : Window
             if (!_loaded)
             {
                 core.Settings.IsStatusBarEnabled = false;
+                // The browser's developer tools (F12, "Inspect") are off. A
+                // developer sets NOTTEE_APP_DEVTOOLS=1 to have them.
+                core.Settings.AreDevToolsEnabled = Environment.GetEnvironmentVariable("NOTTEE_APP_DEVTOOLS") == "1";
                 // Only the hub's own pages are shown here. Everything else (the
                 // Google sign-in for Drive, a meeting link) opens in the default
                 // browser: Google refuses to sign in inside an embedded view.

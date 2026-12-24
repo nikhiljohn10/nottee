@@ -14,11 +14,22 @@ const CONFIG_PATH = process.env.NOTTEE_CONFIG || path.join(HOME, 'nottee.config.
 // the folder the owner chose for their meetings. An installed copy keeps
 // nothing of the owner's inside the program folder, so updating or removing
 // the program cannot touch it.
+//
+// The rule, the same in every reader of that file (this one, home_dir() in
+// engine/nottee_engine/common.py, engine/preflight.py and Paths.cs in the
+// app): the file must be valid UTF-8 (a byte order mark is skipped); the
+// first line that is not empty counts, without the spaces around it; it must
+// be a full path with a drive letter (C:\...) or a network path (\\pc\...).
+// Anything else is as if the file were not there.
 function home() {
   try {
-    const line = fs.readFileSync(path.join(ROOT, 'nottee.home'), 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/)[0].trim();
-    if (line && path.isAbsolute(line)) return path.resolve(line);
-  } catch { /* no such file: not an installed copy */ }
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(path.join(ROOT, 'nottee.home')));
+    // Lines end at a line feed; only spaces, tabs and carriage returns are
+    // cut from their ends; a control character anywhere makes it unusable.
+    const line = text.replace(/^\uFEFF/, '').split('\n').map((one) => one.replace(/^[ \t\r]+|[ \t\r]+$/g, '')).find(Boolean) || '';
+    const full = process.platform === 'win32' ? /^([A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*\\[^\\/])/.test(line) : path.isAbsolute(line);
+    if (full && !/[\u0000-\u001f]/.test(line)) return path.resolve(line);
+  } catch { /* no such file, or not text: not an installed copy */ }
   return ROOT;
 }
 
@@ -122,14 +133,28 @@ function load() {
     }
   }
   const config = merge(defaults(), migrate(stored).config);
-  if (process.env.NOTTEE_PORT) config.port = Number(process.env.NOTTEE_PORT);
-  if (process.env.NOTTEE_DATA_DIR) config.dataDir = path.resolve(process.env.NOTTEE_DATA_DIR);
+  overridden.clear();
+  if (process.env.NOTTEE_PORT) {
+    overridden.set('port', { stored: config.port, forced: Number(process.env.NOTTEE_PORT) });
+    config.port = Number(process.env.NOTTEE_PORT);
+  }
+  if (process.env.NOTTEE_DATA_DIR) {
+    overridden.set('dataDir', { stored: config.dataDir, forced: path.resolve(process.env.NOTTEE_DATA_DIR) });
+    config.dataDir = path.resolve(process.env.NOTTEE_DATA_DIR);
+  }
   return config;
 }
 
+// A port or data folder forced by an environment variable holds for this run
+// only. It is never written into the settings file: a hub started once with
+// a test folder must not leave that folder behind as the owner's setting.
+const overridden = new Map();
+
 function save(config) {
   const tmp = `${CONFIG_PATH}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(config, null, 2));
+  const out = { ...config };
+  for (const [key, value] of overridden) if (out[key] === value.forced) out[key] = value.stored;
+  fs.writeFileSync(tmp, JSON.stringify(out, null, 2));
   fs.renameSync(tmp, CONFIG_PATH);
 }
 
