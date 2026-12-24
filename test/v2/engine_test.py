@@ -125,9 +125,8 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(status["tracks"]["mic"]["state"], "ok")
 
     def test_computer_sound_that_stops_for_a_long_time_is_reported(self):
-        # What a change of the Windows output device looks like: the device
-        # that was opened delivers nothing any more. (The limit is 5 minutes;
-        # 10 seconds here.)
+        # The device that was opened delivers nothing any more. (The limit
+        # is 5 minutes; 10 seconds here.)
         self.devices.write("mic", tone_bursts(4, RATE, 17))         # the microphone is quiet for as long
         self.devices.write("system", tone_bursts(4, RATE, 18))
         limit = recorder_module.QUIET_AFTER_S
@@ -149,9 +148,57 @@ class RecorderTests(unittest.TestCase):
             recorder_module.QUIET_AFTER_S = limit
         self.assertEqual(early["warnings"], [], "no warning before the limit")
         self.assertEqual([w["code"] for w in status["warnings"]], ["system-quiet"])
-        self.assertIn("headset", status["warnings"][0]["text"])
+        self.assertNotIn("headset", status["warnings"][0]["text"], "the default device is followed, so that is not the reason")
         self.assertEqual(status["tracks"]["system"]["state"], "silent")
         self.assertTrue(status["tracks"]["system"]["heard"])
+
+    def change_default_at(self, seconds: float, until: float, system: str = "") -> dict:
+        """Record; at `seconds` the default output becomes headset.wav."""
+        recorder = Recorder()
+        recorder.start("m1", self.out, system=system)
+        changed = False
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            status = recorder.status()
+            if not changed and status["elapsedS"] >= seconds:
+                (self.devices.folder / "system.default").write_text("headset", encoding="utf-8")
+                changed = True
+            if status["elapsedS"] >= until:
+                break
+            time.sleep(0.02)
+        recorder.stop()
+        return status
+
+    def test_a_changed_default_output_device_is_followed(self):
+        # A headset is plugged in after 4 seconds: Windows makes it the
+        # default, and the loudspeakers that were being recorded go quiet.
+        rng = np.random.default_rng(5)
+        self.devices.write("mic", (rng.standard_normal(RATE * 30) * 0.1).astype(np.float32))
+        self.devices.write("system", (rng.standard_normal(RATE * 30) * 0.2).astype(np.float32))
+        self.devices.write("headset", (rng.standard_normal(48000 * 30) * 0.02).astype(np.float32), 48000, 2)
+        status = self.change_default_at(4, 14)
+        self.assertEqual(status["warnings"], [])
+        self.assertEqual([n["code"] for n in status["notes"]], ["system-moved"])
+        self.assertEqual(status["tracks"]["system"]["followed"], 1)
+        self.assertIn("headset.wav", status["tracks"]["system"]["device"])
+        self.assertEqual(status["tracks"]["mic"]["state"], "ok")
+        mic, system = read_mono16k(self.out / "mic.flac"), read_mono16k(self.out / "system.flac")
+        self.assertEqual(len(mic), len(system))
+        level = lambda x, a, b: float(np.sqrt(np.mean(np.square(x[int(a * RATE): int(b * RATE)], dtype=np.float64))))
+        self.assertGreater(level(system, 1, 3.5), 0.15, "the loudspeakers before the change")
+        after = level(system, 9, 13)       # white noise loses level when it is brought from 48 to 16 kHz
+        self.assertTrue(0.005 < after < 0.05, f"the headset after the change: {after:.4f}")
+        self.assertGreater(level(mic, 9, 13), 0.07, "the microphone goes on after the change")
+
+    def test_an_output_device_chosen_by_name_is_kept(self):
+        rng = np.random.default_rng(6)
+        self.devices.write("mic", (rng.standard_normal(RATE * 30) * 0.1).astype(np.float32))
+        self.devices.write("system", (rng.standard_normal(RATE * 30) * 0.2).astype(np.float32))
+        self.devices.write("headset", (rng.standard_normal(RATE * 30) * 0.02).astype(np.float32))
+        status = self.change_default_at(2, 9, system="Fake system (system.wav)")
+        self.assertEqual(status["tracks"]["system"]["followed"], 0)
+        self.assertEqual(status["notes"], [])
+        self.assertIn("system.wav", status["tracks"]["system"]["device"])
 
     def test_a_quiet_microphone_is_not_reported_after_it_was_heard(self):
         self.devices.write("mic", np.concatenate([tone_bursts(4, RATE, 19), np.zeros(RATE * 20, dtype=np.float32)]))

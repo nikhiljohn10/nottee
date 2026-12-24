@@ -56,6 +56,67 @@ class Source:
 
 # --- real devices -----------------------------------------------------------
 
+def default_endpoint(flow: int) -> str:
+    """The id Windows gives its default playback device (flow 0) or recording
+    device (flow 1) at this moment, "" when there is none or it cannot be
+    read. Asked from Windows itself: PortAudio reads its device list once
+    and does not see a change of the default while a stream is open.
+    Opens no device and changes nothing."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Guid(ctypes.Structure):
+        _fields_ = [("a", wintypes.DWORD), ("b", wintypes.WORD), ("c", wintypes.WORD), ("d", ctypes.c_ubyte * 8)]
+
+    ole = ctypes.windll.ole32
+    ole.CLSIDFromString.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(Guid)]
+    ole.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+    ole.CoInitializeEx.restype = ctypes.c_long
+    ole.CoCreateInstance.argtypes = [ctypes.POINTER(Guid), ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Guid),
+                                     ctypes.POINTER(ctypes.c_void_p)]
+    ole.CoCreateInstance.restype = ctypes.c_long
+    ole.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+
+    def guid(text: str) -> Guid:
+        value = Guid()
+        ole.CLSIDFromString(text, ctypes.byref(value))
+        return value
+
+    def method(obj, index: int, *argtypes):
+        table = ctypes.cast(ctypes.cast(obj, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+        return ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *argtypes)(table[index])
+
+    started = ole.CoInitializeEx(None, 0)       # 0 or 1: this call counts and is undone below
+    try:
+        enumerator = ctypes.c_void_p()
+        # MMDeviceEnumerator and its interface IMMDeviceEnumerator.
+        if ole.CoCreateInstance(ctypes.byref(guid("{BCDE0395-E52F-467C-8E3D-C4579291692E}")), None, 23,
+                                ctypes.byref(guid("{A95664D2-9614-4F35-A746-DE8DB63617E6}")),
+                                ctypes.byref(enumerator)) != 0 or not enumerator:
+            return ""
+        try:
+            device = ctypes.c_void_p()
+            # GetDefaultAudioEndpoint(flow, role "console").
+            found = method(enumerator, 4, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p))(
+                enumerator, flow, 0, ctypes.byref(device))
+            if found != 0 or not device:
+                return ""
+            try:
+                text = ctypes.c_void_p()
+                if method(device, 5, ctypes.POINTER(ctypes.c_void_p))(device, ctypes.byref(text)) != 0 or not text:
+                    return ""
+                value = ctypes.wstring_at(text.value)
+                ole.CoTaskMemFree(text)
+                return value
+            finally:
+                method(device, 2)(device)           # Release
+        finally:
+            method(enumerator, 2)(enumerator)
+    finally:
+        if started in (0, 1):
+            ole.CoUninitialize()
+
+
 class WasapiSource(Source):
     def __init__(self, backend: "WasapiBackend", kind: str, device: dict):
         super().__init__(kind, str(device["name"]), int(device["defaultSampleRate"]), int(device["maxInputChannels"]))
@@ -121,6 +182,13 @@ class WasapiBackend:
             except Exception:
                 pass
             self.pa = self.pyaudio.PyAudio()
+
+    def default_id(self, kind: str) -> str:
+        """What Windows uses by default for this kind right now ("" = unknown)."""
+        try:
+            return default_endpoint(1 if kind == "mic" else 0)
+        except Exception:
+            return ""
 
     def _scan(self) -> dict:
         pa, pyaudio = self.pa, self.pyaudio
@@ -239,8 +307,17 @@ class FakeBackend:
                                   "rate": info.samplerate, "default": True})
         return out
 
+    def default_id(self, kind: str) -> str:
+        """The fake default device: the file named in <kind>.default (without
+        ".wav"), otherwise <kind>.wav. A test changes the default by writing
+        that file."""
+        try:
+            return (self.folder / f"{kind}.default").read_text(encoding="utf-8").strip() or kind
+        except OSError:
+            return kind
+
     def open(self, kind: str, wanted: str = "") -> Source | None:
-        path = self.folder / f"{kind}.wav"
+        path = self.folder / f"{self.default_id(kind)}.wav"
         return FileSource(self, kind, path) if path.is_file() else None
 
 

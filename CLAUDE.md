@@ -94,7 +94,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (48 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (50 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -376,6 +376,11 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   it only when the chunks after it do not catch up. Putting silence in at
   once moved the microphone track 90 times in one real meeting. Keep the
   two unit tests for it.
+- **A changed default output device is followed.** The watcher thread asks
+  Windows which device is the default (`default_endpoint()`), never the
+  capture loop itself. Only a track set to "the Windows default" moves; a
+  device the owner chose by name is kept. The move is the note
+  `system-moved` on the meeting, not a warning.
 - **The echo delay changes within a meeting.** `echo.py` follows it in
   windows (`delay_track()`); never go back to one delay for a whole
   recording. `CLEAR_PEAK`, `ECHO_WINDOWS`, and `OWN_SHARE` and `OWN_WORDS`

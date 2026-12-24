@@ -497,6 +497,7 @@ function buildReader(view) {
     'mic-failed': 'The microphone track could not be written to disk for part of this meeting.',
     'system-failed': 'The computer\'s sound could not be written to disk for part of this meeting.',
     'late-start': 'The beginning of this meeting was not recorded: the recording started part-way in.',
+    'system-moved': 'The loudspeaker or headset was changed in Windows during this meeting. nottee followed the change; a moment around it may be missing.',
     'system-quiet': 'The computer\'s sound went quiet for a long stretch of this meeting. If people were talking then, the loudspeaker or headset may have been changed during the call.',
     'mic-unjoined':'Parts of the microphone recording could not be joined. They are kept in the meeting\'s audio folder.',
     'system-unjoined': 'Parts of the recording of the computer\'s sound could not be joined. They are kept in the meeting\'s audio folder.',

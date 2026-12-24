@@ -793,6 +793,16 @@ loudspeakers); the numbers and the method are in
   call recorded with it. The owner's recording of 23 December gets the echo
   removal through "Transcribe again".
 
+### Added on 24 December 2026: a changed output device is followed (version 1.3.4)
+
+When Windows gets a new default playback device during a recording, the
+recorder moves the computer's sound to it (`_follow_default()` in
+`recorder.py`, `default_endpoint()` in `audio_io.py`). A device chosen by
+name on the Setup page is kept. The meeting gets the note `system-moved`.
+Tried with fake devices and, with a pretended change, on the real loopback
+device; never with a headset really plugged in during a call. Details:
+`docs/REVIEW-2026-12-24.md`, "E2 fixed in version 1.3.4".
+
 ### Deferred to v3: training on the checked lines
 
 The owner's plan: listen to each line, choose whether Meet or Whisper was

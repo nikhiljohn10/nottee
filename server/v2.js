@@ -417,6 +417,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         recording.status = status;
         if (recording.id) {
           for (const w of status.warnings || []) recording.warnings.add(w.code);
+          // Not a fault, but worth knowing afterwards: a device was changed.
+          for (const n of status.notes || []) recording.warnings.add(n.code);
           const heard = Object.values(status.tracks || {}).some((t) => t.levelDb > -50);
           if (heard) recording.lastSound = Date.now();
           // Captions can be off or quiet for a long time while people still

@@ -42,6 +42,11 @@ TRACKS = ("mic", "system")
 # 24 December 2026) the second case put 100 ms of silence into the microphone
 # track 90 times, and each time moved that track against the other one.
 HOLD_S = 0.3
+# How often Windows is asked which playback device is the default. A track
+# that records "the default" moves to the new one when it changes (a headset
+# plugged in during the meeting); a device the owner chose by name is kept.
+FOLLOW_EVERY_S = 3.0
+FOLLOW_TRACKS = ("system",)
 PART_NAME = re.compile(r"^(?:mic|system)\.part(\d+)\.flac$")
 MERGE_LOCK = threading.Lock()
 EMPTY_PART_BYTES = 16384      # a FLAC file with a header and no audio is far smaller
@@ -68,6 +73,7 @@ class Track:
         self.last_chunk_at: float | None = None
         self.last_chunk_real = time.perf_counter()
         self.gaps = 0
+        self.followed = 0            # how often the track moved to a new default device
         self.held: list[np.ndarray] = []   # late chunks waiting for the decision
         self.held_frames = 0
         self.held_since = 0.0
@@ -222,6 +228,9 @@ class Recorder:
         self.part = 1
         self.stop_reason = ""
         self.disk_warning = ""
+        self.default_seen: dict[str, str] = {}    # the default device each followed track records
+        self.default_now: dict[str, str] = {}     # what the watcher last read from Windows
+        self.watcher: threading.Thread | None = None
         self.last_disk_check = 0.0
 
     def _backend(self):
@@ -313,6 +322,8 @@ class Recorder:
 
         self.t0 = backend.clock()
         self.tracks = {}
+        self.default_seen = {name: self._default_id(backend, name) for name in FOLLOW_TRACKS}
+        self.default_now = dict(self.default_seen)
         for name in TRACKS:
             track = Track(name, self.folder, self.part)
             self.tracks[name] = track
@@ -324,6 +335,8 @@ class Recorder:
         self.running = True
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
+        self.watcher = threading.Thread(target=self._watch_default, args=(self.thread,), daemon=True)
+        self.watcher.start()
         log(f"{self.mode} started", meeting_id, {n: t.device or t.open_error for n, t in self.tracks.items()})
         return self.status()
 
@@ -352,6 +365,57 @@ class Recorder:
         track.attach(source, now if not first else self.t0, self.t0)
         track.state = "ok"
 
+    @staticmethod
+    def _default_id(backend, name: str) -> str:
+        try:
+            return str(backend.default_id(name) or "")
+        except Exception:
+            return ""
+
+    def _watch_default(self, loop: threading.Thread) -> None:
+        """Asks which device is the default, away from the capture loop: the
+        question takes a few milliseconds, and a wait there moves a track."""
+        backend = self._backend()
+        while self.running and self.thread is loop:
+            time.sleep(FOLLOW_EVERY_S / max(1.0, getattr(backend, "speed", 1.0)))
+            for name in FOLLOW_TRACKS:
+                self.default_now[name] = self._default_id(backend, name)
+
+    def _follow_default(self) -> None:
+        """Move to the new default device when Windows changed it. All
+        sources are opened again: the device list is only read anew while no
+        stream is open. Each track's timeline continues at the clock, so the
+        moment of the change is silence of the right length in both."""
+        moved = [name for name in FOLLOW_TRACKS
+                 if name in self.tracks and self.wanted[name] == "" and self.tracks[name].state not in ("off", "failed")
+                 and self.default_now.get(name) and self.default_now[name] != self.default_seen.get(name)]
+        if not moved:
+            return
+        backend = self._backend()
+        for track in self.tracks.values():
+            if track.source is not None:
+                track._release(False)
+                try:
+                    track.source.stop()
+                except Exception:
+                    pass
+                track.source = None
+        try:
+            backend.refresh()
+        except Exception as error:
+            log(f"device list: {type(error).__name__}: {error}")
+        for name in moved:
+            self.default_seen[name] = self.default_now[name]
+        for track in self.tracks.values():
+            if track.state in ("off", "failed"):
+                continue
+            before = track.device
+            self._open_source(track)
+            if track.name in moved:
+                track.followed += 1
+                log(f"{track.name}: the default device changed from {before or 'none'} to "
+                    f"{track.device if track.source is not None else 'none that could be opened'}")
+
     def _loop(self) -> None:
         backend = self._backend()
         while self.running:
@@ -365,6 +429,10 @@ class Recorder:
                         self._service(track, now)
                     except Exception as error:
                         self._track_failed(track, error)
+                try:
+                    self._follow_default()
+                except Exception as error:
+                    log(f"following the default device: {type(error).__name__}: {error}")
                 try:
                     self._check_disk(now)
                 except Exception as error:
@@ -517,7 +585,7 @@ class Recorder:
             for name, track in self.tracks.items():
                 tracks[name] = {"state": track.state, "device": track.device,
                                 "level": round(track.level, 4), "levelDb": round(db(track.level), 1),
-                                "heard": track.heard_at is not None, "gaps": track.gaps}
+                                "heard": track.heard_at is not None, "gaps": track.gaps, "followed": track.followed}
                 label = "microphone" if name == "mic" else "computer sound"
                 if track.state == "absent":
                     warnings.append({"code": f"{name}-absent", "text":
@@ -535,13 +603,20 @@ class Recorder:
                     minutes = max(1, int((now - max(track.heard_at, track.attached_at)) // 60))
                     warnings.append({"code": f"{name}-quiet", "text":
                                      f"No sound has come from the {label} ({track.device}) for {minutes} "
-                                     f"minute{'' if minutes == 1 else 's'}. If you changed the loudspeaker or headset "
-                                     "in Windows during the meeting, nottee is still listening to the old one: "
-                                     "stop the recording and start it again."})
+                                     f"minute{'' if minutes == 1 else 's'}."
+                                     + (" nottee keeps to the device chosen on the Setup page. If you changed the "
+                                        "loudspeaker or headset in Windows during the meeting, stop the recording, "
+                                        "choose the Windows default on the Setup page and start again."
+                                        if self.wanted.get(name) else "")})
+            notes = [{"code": f"{name}-moved", "text":
+                      f"The {'microphone' if name == 'mic' else 'computer sound'} moved to another device during "
+                      f"this recording ({track.device}). nottee followed it."}
+                     for name, track in self.tracks.items() if track.followed]
             if self.disk_warning:
                 warnings.append({"code": "low-disk", "text": self.disk_warning})
             return {"mode": self.mode, "meetingId": self.meeting_id,
-                    "elapsedS": round(elapsed + self.offset_s, 1), "tracks": tracks, "warnings": warnings}
+                    "elapsedS": round(elapsed + self.offset_s, 1), "tracks": tracks, "warnings": warnings,
+                    "notes": notes}
 
 
 def merge_parts(folder: Path, last_part: int | None = None, last_offset_s: float | None = None,
