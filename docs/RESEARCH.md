@@ -4,6 +4,9 @@ Researched 16–17 December 2026 from Carly's public pages and Google's
 developer documentation. Carly does not publish its implementation, so the
 section on how it gets meeting content is inference and marked as such.
 
+Written for version 1 (captions only). The recording side and the Windows
+app came later; see [PLAN-v2.md](PLAN-v2.md).
+
 ## What Carly's Google Meet integration is
 
 Carly (usecarly.com) is an AI assistant you email or text. Its Google Meet

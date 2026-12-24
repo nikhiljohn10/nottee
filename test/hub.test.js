@@ -414,7 +414,7 @@ test('a setup that is paused or cut off is not an installed engine: the window s
   assert.equal(run.error, 'The setup is paused.');
   assert.equal(run.unfinished, true);
   assert.ok(fs.existsSync(path.join(dir, 'setup.unfinished')));
-  let now = await status();
+  const now = await status();
   assert.equal(now.engine.installed, false);
   assert.equal(now.engine.state, 'missing');
   assert.match(now.engine.error, /setup of the recording engine is not finished/);
@@ -915,7 +915,7 @@ test('a port or data folder forced by an environment variable is not written int
   assert.notEqual(path.resolve(saved.dataDir), path.join(tmp, 'data'));
   assert.notEqual(saved.port, PORT);
   // The running hub still uses the forced folder.
-  assert.equal(path.resolve((await call('GET', '/api/health')).json.dataDir || path.join(tmp, 'data')), path.join(tmp, 'data'));
+  assert.equal(path.resolve((await call('GET', '/api/settings')).json.settings.dataDir), path.join(tmp, 'data'));
 });
 
 test('the MCP server answers a message that is not a request with an error and carries on', async () => {

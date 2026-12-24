@@ -9,8 +9,9 @@ things v2 depends on and writes the results to engine\\preflight-report.md:
      compute types int8 and float32.
   3. The sherpa-onnx speaker embedding and speaker splitting models on the CPU.
 
-Nothing here is used by the hub. It reads and writes only inside engine\\ and
-data\\models\\.
+The engine setup (engine\\setup.cmd, also when the window starts it) uses its
+checks and its model download. It writes only into the pre-flight's output
+folder and the models folder.
 
 The GPU and speaker steps run in child processes (the same file with --stage)
 because a missing CUDA library ends the process instead of raising an error.
@@ -40,6 +41,8 @@ from pathlib import Path
 
 ENGINE_DIR = Path(__file__).resolve().parent
 ROOT_DIR = ENGINE_DIR.parent
+
+
 def _home_dir() -> Path:
     # An installed copy keeps the data folder elsewhere: the installer leaves
     # its place in "nottee.home" (see nottee_engine/common.py).
@@ -52,7 +55,11 @@ def _home_dir() -> Path:
     # Lines end at a line feed; only spaces, tabs and carriage returns are cut
     # from their ends; a control character anywhere makes it unusable.
     line = next((one.strip(" \t\r") for one in text.split("\n") if one.strip(" \t\r")), "")
-    full = re.match(r"^([A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*\\[^\\/])", line) if os.name == "nt" else Path(line).is_absolute()
+    full = (
+        re.match(r"^([A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*\\[^\\/])", line)
+        if os.name == "nt"
+        else Path(line).is_absolute()
+    )
     if line and full and not re.search(r"[\x00-\x1f]", line):
         return Path(os.path.abspath(line))
     return ROOT_DIR
@@ -107,9 +114,19 @@ EMBEDDING = {
 }
 
 PACKAGES = [
-    "faster-whisper", "ctranslate2", "sherpa-onnx", "PyAudioWPatch", "soundfile",
-    "numpy", "huggingface_hub", "onnxruntime", "tokenizers", "av",
-    "nvidia-cublas-cu12", "nvidia-cudnn-cu12", "nvidia-cuda-nvrtc-cu12",
+    "faster-whisper",
+    "ctranslate2",
+    "sherpa-onnx",
+    "PyAudioWPatch",
+    "soundfile",
+    "numpy",
+    "huggingface_hub",
+    "onnxruntime",
+    "tokenizers",
+    "av",
+    "nvidia-cublas-cu12",
+    "nvidia-cudnn-cu12",
+    "nvidia-cuda-nvrtc-cu12",
 ]
 
 # A track whose loudest sample is below this is treated as silent.
@@ -120,6 +137,7 @@ QUIET_PEAK_DB = -40.0
 # ---------------------------------------------------------------------------
 # Small helpers
 # ---------------------------------------------------------------------------
+
 
 def setup_console() -> None:
     """Device names and transcripts can hold characters the console cannot
@@ -147,6 +165,7 @@ def human_size(n: float) -> str:
 def db(value: float) -> float:
     """Amplitude (1.0 = full scale) to decibels relative to full scale."""
     import math
+
     return 20.0 * math.log10(value) if value > 0 else float("-inf")
 
 
@@ -188,6 +207,7 @@ class Report:
     def table(self, headers: list[str], rows: list[list]) -> None:
         def cell(value) -> str:
             return str(value).replace("|", "/").replace("\n", " ")
+
         self.lines.append("| " + " | ".join(headers) + " |")
         self.lines.append("| " + " | ".join("---" for _ in headers) + " |")
         for row in rows:
@@ -219,6 +239,7 @@ class Report:
 # GPU driver and memory (through nvidia-smi, which ships with the driver)
 # ---------------------------------------------------------------------------
 
+
 def find_nvidia_smi() -> str | None:
     found = shutil.which("nvidia-smi")
     if found:
@@ -234,9 +255,10 @@ def query_gpu() -> dict | None:
         return None
     try:
         out = subprocess.run(
-            [exe, "--query-gpu=name,driver_version,memory.total,memory.used",
-             "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=20,
+            [exe, "--query-gpu=name,driver_version,memory.total,memory.used", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=20,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -246,8 +268,12 @@ def query_gpu() -> dict | None:
     if len(parts) < 4:
         return None
     try:
-        return {"name": parts[0], "driver": parts[1],
-                "memory_total_mib": int(float(parts[2])), "memory_used_mib": int(float(parts[3]))}
+        return {
+            "name": parts[0],
+            "driver": parts[1],
+            "memory_total_mib": int(float(parts[2])),
+            "memory_used_mib": int(float(parts[3])),
+        }
     except ValueError:
         return None
 
@@ -291,15 +317,18 @@ def check_driver() -> int:
     if not info:
         say("STOPPED: no NVIDIA driver was found (nvidia-smi did not answer).")
         say("")
-        say("Whisper on the GPU needs the NVIDIA display driver, version "
-            f"{MIN_DRIVER[0]}.{MIN_DRIVER[1]:02d} or newer.")
+        say(
+            f"Whisper on the GPU needs the NVIDIA display driver, version {MIN_DRIVER[0]}.{MIN_DRIVER[1]:02d} or newer."
+        )
         say("Install the newest driver for your card from https://www.nvidia.com/drivers")
         say("(for a GTX 1080 Ti that is the 580 series), restart Windows, and run this file again.")
         return 1
     say(f"      GPU: {info['name']}, driver {info['driver']}, {info['memory_total_mib']} MiB")
     if parse_version(info["driver"])[:2] < MIN_DRIVER:
-        say(f"      WARNING: driver {info['driver']} is older than {MIN_DRIVER[0]}.{MIN_DRIVER[1]:02d}, "
-            "which CUDA 12.9 asks for.")
+        say(
+            f"      WARNING: driver {info['driver']} is older than {MIN_DRIVER[0]}.{MIN_DRIVER[1]:02d}, "
+            "which CUDA 12.9 asks for."
+        )
         say("      Setup continues, but update the driver if Whisper fails to load in the pre-flight.")
     return 0
 
@@ -307,6 +336,7 @@ def check_driver() -> int:
 # ---------------------------------------------------------------------------
 # NVIDIA libraries installed as pip wheels
 # ---------------------------------------------------------------------------
+
 
 def nvidia_dll_dirs() -> list[Path]:
     base = Path(sysconfig.get_paths()["purelib"]) / "nvidia"
@@ -331,6 +361,7 @@ def add_nvidia_dll_dirs() -> list[Path]:
 
 def package_versions() -> list[list[str]]:
     from importlib import metadata
+
     rows = []
     for name in PACKAGES:
         try:
@@ -344,8 +375,15 @@ def check_install() -> int:
     """Used by setup.cmd: can every package be imported, are the DLLs there?
     Does not touch the GPU or any audio device."""
     failed = False
-    for module in ("numpy", "soundfile", "pyaudiowpatch", "sherpa_onnx",
-                   "huggingface_hub", "ctranslate2", "faster_whisper"):
+    for module in (
+        "numpy",
+        "soundfile",
+        "pyaudiowpatch",
+        "sherpa_onnx",
+        "huggingface_hub",
+        "ctranslate2",
+        "faster_whisper",
+    ):
         try:
             if module == "ctranslate2":
                 add_nvidia_dll_dirs()
@@ -367,6 +405,7 @@ def check_install() -> int:
 # ---------------------------------------------------------------------------
 # Audio: pure functions (tested by --self-test, no hardware needed)
 # ---------------------------------------------------------------------------
+
 
 def assemble_track(chunks, t0: float, rate: int, channels: int, total_frames: int):
     """Place captured chunks on a common timeline.
@@ -406,7 +445,7 @@ def assemble_track(chunks, t0: float, rate: int, channels: int, total_frames: in
         if pos >= total_frames:
             break
         take = min(n, total_frames - pos)
-        out[pos: pos + take] = block[:take]
+        out[pos : pos + take] = block[:take]
         pos += take
         captured += take
     stats = {
@@ -422,6 +461,7 @@ def assemble_track(chunks, t0: float, rate: int, channels: int, total_frames: in
 
 def to_mono_float(data):
     import numpy as np
+
     arr = np.asarray(data)
     if arr.dtype == np.int16:
         arr = arr.astype(np.float32) / 32768.0
@@ -460,6 +500,7 @@ def level_stats(mono, rate: int) -> dict:
 
 def envelope(mono, rate: int, bins_per_second: int = 200):
     import numpy as np
+
     step = max(1, rate // bins_per_second)
     usable = (len(mono) // step) * step
     if usable == 0:
@@ -512,6 +553,7 @@ def estimate_echo(mic_mono, mic_rate: int, system_mono, system_rate: int, max_la
 # ---------------------------------------------------------------------------
 # Audio: devices, recording, playback (needs the real hardware)
 # ---------------------------------------------------------------------------
+
 
 class Capture:
     """One input stream. The callback only stores what arrives."""
@@ -582,17 +624,29 @@ def list_devices(pa, pyaudio) -> dict:
             loopback = next((d for d in loopbacks if speakers["name"] in d["name"]), None)
             if loopback is None:
                 loopback_error = f"no loopback device for '{speakers['name']}' ({type(error).__name__}: {error})"
-    return {"inputs": inputs, "outputs": outputs, "loopbacks": loopbacks,
-            "mic": mic, "speakers": speakers, "loopback": loopback, "loopback_error": loopback_error}
+    return {
+        "inputs": inputs,
+        "outputs": outputs,
+        "loopbacks": loopbacks,
+        "mic": mic,
+        "speakers": speakers,
+        "loopback": loopback,
+        "loopback_error": loopback_error,
+    }
 
 
 def device_rows(devices: list[dict], default_index, channel_key: str) -> list[list]:
     rows = []
     for d in devices:
-        rows.append([
-            d["index"], d["name"], d[channel_key], f"{int(d['defaultSampleRate'])} Hz",
-            "default" if default_index is not None and d["index"] == default_index else "",
-        ])
+        rows.append(
+            [
+                d["index"],
+                d["name"],
+                d[channel_key],
+                f"{int(d['defaultSampleRate'])} Hz",
+                "default" if default_index is not None and d["index"] == default_index else "",
+            ]
+        )
     return rows
 
 
@@ -614,6 +668,7 @@ def meter(peak: float, width: int = 20) -> str:
 
 def recent_peak(capture: Capture, start_index: int) -> tuple[float, int]:
     import numpy as np
+
     chunks = capture.chunks
     end = len(chunks)
     peak = 0
@@ -624,7 +679,7 @@ def recent_peak(capture: Capture, start_index: int) -> tuple[float, int]:
     return peak / 32768.0, end
 
 
-def play_track(pa, pyaudio, data, rate: int, label: str) -> str | None:
+def play_track(pa, pyaudio, data, rate: int) -> str | None:
     """Plays through the default Windows output. Returns an error text or None."""
     if data.shape[1] > 2:
         data = data[:, :2]  # front left and right of a surround device
@@ -635,7 +690,7 @@ def play_track(pa, pyaudio, data, rate: int, label: str) -> str | None:
     try:
         step = max(1, rate // 10)
         for start in range(0, len(data), step):
-            stream.write(data[start: start + step].tobytes())
+            stream.write(data[start : start + step].tobytes())
     except Exception as error:
         return f"{type(error).__name__}: {error}"
     finally:
@@ -733,7 +788,7 @@ def stage_audio(report: Report, seconds: int, playback: bool, use_mic: bool = Tr
                     capture.stream.start_stream()
                 except Exception as error:
                     capture.error = f"{type(error).__name__}: {error}"
-        seen = {name: 0 for name in captures}
+        seen = dict.fromkeys(captures, 0)
         while True:
             elapsed = time.perf_counter() - t0
             if elapsed >= seconds:
@@ -784,16 +839,21 @@ def stage_audio(report: Report, seconds: int, playback: bool, use_mic: bool = Tr
             path = OUT_DIR / f"{name}.wav"
             sf.write(str(path), data, capture.rate, subtype="PCM_16")
             track["present"] = True
-            track["file"] = f"engine/preflight-out/{name}.wav"
+            track["file"] = str(path)
             audio[name] = (data, capture.rate)
-            rows.append([
-                name, capture.device["name"], levels["verdict"].upper(), fmt_db(levels["peak_db"]),
-                fmt_db(levels["rms_db"]), f"{levels['active_pct']} %",
-                f"{stats['captured_s']} s captured, {stats['gaps']} gaps ({stats['gaps_s']} s), "
-                f"{capture.rate} Hz, {capture.channels} ch",
-            ])
-        report.add(f"Length asked for: {seconds} seconds. Files: `engine/preflight-out/mic.wav`, "
-                   "`engine/preflight-out/system.wav`.")
+            rows.append(
+                [
+                    name,
+                    capture.device["name"],
+                    levels["verdict"].upper(),
+                    fmt_db(levels["peak_db"]),
+                    fmt_db(levels["rms_db"]),
+                    f"{levels['active_pct']} %",
+                    f"{stats['captured_s']} s captured, {stats['gaps']} gaps ({stats['gaps_s']} s), "
+                    f"{capture.rate} Hz, {capture.channels} ch",
+                ]
+            )
+        report.add(f"Length asked for: {seconds} seconds. Files: `mic.wav` and `system.wav` in `{OUT_DIR}`.")
         report.add()
         report.table(["Track", "Device", "Level check", "Peak", "Average", "Time above noise", "Capture"], rows)
 
@@ -803,15 +863,19 @@ def stage_audio(report: Report, seconds: int, playback: bool, use_mic: bool = Tr
                 say(f"  {name:<6} ok          peak {fmt_db(track['peak_db'])}")
                 continue
             if verdict == "no data":
-                text = (f"The {name} source delivered no audio at all.")
+                text = f"The {name} source delivered no audio at all."
                 if name == "system":
-                    text += (" A loopback device delivers nothing while nothing is playing: "
-                             "was something playing on the default output device?")
+                    text += (
+                        " A loopback device delivers nothing while nothing is playing: "
+                        "was something playing on the default output device?"
+                    )
             elif verdict == "silent":
                 text = f"The {name} track is SILENT (peak {fmt_db(track['peak_db'])})."
                 if name == "mic":
-                    text += (" Check that the right microphone is the Windows default, that it is not muted, "
-                             "and Settings > Privacy > Microphone > 'Allow desktop apps to access your microphone'.")
+                    text += (
+                        " Check that the right microphone is the Windows default, that it is not muted, "
+                        "and Settings > Privacy > Microphone > 'Allow desktop apps to access your microphone'."
+                    )
                 else:
                     text += " Check that the sound was playing on the default output device."
             elif verdict == "very quiet":
@@ -838,24 +902,31 @@ def stage_audio(report: Report, seconds: int, playback: bool, use_mic: bool = Tr
             except Exception as error:
                 result["flac_ok"] = False
                 result["flac_error"] = f"{type(error).__name__}: {error}"
-            report.add("FLAC encoding through soundfile (needed in Phase 2): "
-                       + ("OK, lossless." if result["flac_ok"] else f"PROBLEM {result.get('flac_error', 'data changed')}"))
+            report.add(
+                "FLAC encoding through soundfile (needed in Phase 2): "
+                + ("OK, lossless." if result["flac_ok"] else f"PROBLEM {result.get('flac_error', 'data changed')}")
+            )
             report.add()
 
         if "mic" in audio and "system" in audio:
-            echo = estimate_echo(to_mono_float(audio["mic"][0]), audio["mic"][1],
-                                 to_mono_float(audio["system"][0]), audio["system"][1])
+            echo = estimate_echo(
+                to_mono_float(audio["mic"][0]), audio["mic"][1], to_mono_float(audio["system"][0]), audio["system"][1]
+            )
             result["echo"] = echo
             if not echo["measured"]:
                 text = f"Offset between the tracks: not measured ({echo['reason']})."
             elif echo["echo"]:
-                text = (f"The microphone track contains the system audio (match {echo['correlation']}), "
-                        f"which is what loudspeakers produce. Offset between the tracks: {echo['offset_ms']} ms "
-                        "(positive: the microphone has the sound later).")
+                text = (
+                    f"The microphone track contains the system audio (match {echo['correlation']}), "
+                    f"which is what loudspeakers produce. Offset between the tracks: {echo['offset_ms']} ms "
+                    "(positive: the microphone has the sound later)."
+                )
             else:
-                text = (f"The microphone track does not contain the system audio (match {echo['correlation']}), "
-                        "which is what headphones produce. The offset between the tracks cannot be measured "
-                        "this way; both were placed on one clock while recording.")
+                text = (
+                    f"The microphone track does not contain the system audio (match {echo['correlation']}), "
+                    "which is what headphones produce. The offset between the tracks cannot be measured "
+                    "this way; both were placed on one clock while recording."
+                )
             say("  " + text)
             report.add(text)
             report.add()
@@ -870,7 +941,7 @@ def stage_audio(report: Report, seconds: int, playback: bool, use_mic: bool = Tr
                     continue
                 say()
                 say(f"Playing back the {name} track ({label}), {seconds} seconds ...")
-                error = play_track(pa, pyaudio, audio[name][0], audio[name][1], name)
+                error = play_track(pa, pyaudio, audio[name][0], audio[name][1])
                 if error:
                     say(f"  Playback failed: {error}")
                     say(f"  Open {OUT_DIR / (name + '.wav')} in a media player and listen to it.")
@@ -889,6 +960,7 @@ def stage_audio(report: Report, seconds: int, playback: bool, use_mic: bool = Tr
 def tracks_on_disk() -> dict:
     """Level check of recordings left by an earlier run (for --skip-audio)."""
     import soundfile as sf
+
     tracks = {}
     for name in ("mic", "system"):
         path = OUT_DIR / f"{name}.wav"
@@ -896,7 +968,7 @@ def tracks_on_disk() -> dict:
             continue
         data, rate = sf.read(str(path), dtype="int16", always_2d=True)
         info = level_stats(to_mono_float(data), rate)
-        info.update({"present": True, "file": f"engine/preflight-out/{name}.wav"})
+        info.update({"present": True, "file": str(path)})
         tracks[name] = info
     return tracks
 
@@ -905,10 +977,14 @@ def tracks_on_disk() -> dict:
 # Models: tell the size, ask, then download into data/models
 # ---------------------------------------------------------------------------
 
+
 def whisper_present() -> bool:
     model_bin = WHISPER["dir"] / "model.bin"
-    return (model_bin.is_file() and model_bin.stat().st_size == WHISPER["model_bin_size"]
-            and all((WHISPER["dir"] / f).is_file() for f in WHISPER["files"]))
+    return (
+        model_bin.is_file()
+        and model_bin.stat().st_size == WHISPER["model_bin_size"]
+        and all((WHISPER["dir"] / f).is_file() for f in WHISPER["files"])
+    )
 
 
 def file_present(spec: dict) -> bool:
@@ -927,8 +1003,10 @@ def tls_context():
     """Verify servers against the Windows certificate store. Python's own
     certificate list fails for github.com on some Windows installations."""
     import ssl
+
     try:
         import truststore
+
         return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     except ImportError:
         return ssl.create_default_context()
@@ -980,6 +1058,7 @@ def download_whisper() -> None:
     os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
     from huggingface_hub import snapshot_download
+
     WHISPER["dir"].mkdir(parents=True, exist_ok=True)
     snapshot_download(
         repo_id=WHISPER["repo"],
@@ -1004,8 +1083,13 @@ def stage_models(report: Report, assume_yes: bool, want_whisper: bool, want_spea
         items.append((WHISPER, whisper_present(), download_whisper))
     if want_speakers:
         items.append((SEGMENTATION, file_present(SEGMENTATION), download_segmentation))
-        items.append((EMBEDDING, file_present(EMBEDDING),
-                      lambda: download_file(EMBEDDING["url"], EMBEDDING["path"], EMBEDDING["size"], EMBEDDING["sha256"])))
+        items.append(
+            (
+                EMBEDDING,
+                file_present(EMBEDDING),
+                lambda: download_file(EMBEDDING["url"], EMBEDDING["path"], EMBEDDING["size"], EMBEDDING["sha256"]),
+            )
+        )
     missing = [item for item in items if not item[1]]
     status = {spec["name"]: "already in data/models" for spec, present, _ in items if present}
 
@@ -1045,14 +1129,17 @@ def stage_models(report: Report, assume_yes: bool, want_whisper: bool, want_spea
                 say(f"  PROBLEM: {status[spec['name']]}")
         say()
     report.table(["Model", "Status"], [[spec["name"], status.get(spec["name"], "")] for spec, _, _ in items])
-    return {"whisper": whisper_present() if want_whisper else False,
-            "speakers": (file_present(SEGMENTATION) and file_present(EMBEDDING)) if want_speakers else False,
-            "status": status}
+    return {
+        "whisper": whisper_present() if want_whisper else False,
+        "speakers": (file_present(SEGMENTATION) and file_present(EMBEDDING)) if want_speakers else False,
+        "status": status,
+    }
 
 
 # ---------------------------------------------------------------------------
 # Child stages (run as: preflight.py --stage NAME --json-out FILE)
 # ---------------------------------------------------------------------------
+
 
 class StageResult(dict):
     """Result of a child stage, written to disk after every step so that the
@@ -1076,6 +1163,7 @@ def child_gpu_info(result: StageResult) -> None:
     result["dll_dirs"] = [str(d) for d in add_nvidia_dll_dirs()]
     result.step("importing ctranslate2")
     import ctranslate2
+
     result["ctranslate2"] = ctranslate2.__version__
     result.step("counting CUDA devices")
     result["cuda_devices"] = ctranslate2.get_cuda_device_count()
@@ -1101,8 +1189,8 @@ def transcribe_once(model, path: Path, language: str | None, task: str = "transc
         language=language,
         multilingual=language is None,
         beam_size=5,
-        vad_filter=True,                    # skip silence, where Whisper invents text
-        condition_on_previous_text=False,   # no carry-over of earlier text
+        vad_filter=True,  # skip silence, where Whisper invents text
+        condition_on_previous_text=False,  # no carry-over of earlier text
     )
     texts = [segment.text.strip() for segment in segments]  # the work happens while iterating
     elapsed = time.perf_counter() - started
@@ -1150,8 +1238,10 @@ def child_whisper(result: StageResult, compute_type: str, tracks: list[str], lan
             english = transcribe_once(model, OUT_DIR / f"{name}.wav", language, task="translate")
             result.setdefault("english", {})[name] = english
             say(f"    {name}, to English: {english['elapsed_s']} s = {english['speed']} x real time")
-            say(f"    {name}: {run['audio_s']} s of audio in {run['elapsed_s']} s = {run['speed']} x real time, "
-                f"language {run['language']} ({run['language_probability']})")
+            say(
+                f"    {name}: {run['audio_s']} s of audio in {run['elapsed_s']} s = {run['speed']} x real time, "
+                f"language {run['language']} ({run['language_probability']})"
+            )
         result["ok"] = True
         result.step("done")
     finally:
@@ -1163,6 +1253,7 @@ def child_whisper(result: StageResult, compute_type: str, tracks: list[str], lan
 
 def child_speakers(result: StageResult, tracks: list[str]) -> None:
     import numpy as np
+
     result.step("importing sherpa-onnx")
     import sherpa_onnx
     from faster_whisper import decode_audio
@@ -1176,7 +1267,8 @@ def child_speakers(result: StageResult, tracks: list[str]) -> None:
 
     result.step("loading the voice embedding model")
     config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-        model=str(EMBEDDING["path"]), num_threads=threads, debug=False, provider="cpu")
+        model=str(EMBEDDING["path"]), num_threads=threads, debug=False, provider="cpu"
+    )
     if not config.validate():
         raise RuntimeError(f"embedding model configuration is not valid: {config}")
     started = time.perf_counter()
@@ -1201,7 +1293,8 @@ def child_speakers(result: StageResult, tracks: list[str]) -> None:
         seconds = len(audio) / 16000.0
         vectors[name] = vector
         result["embedding"][name] = {
-            "audio_s": round(seconds, 1), "elapsed_s": round(elapsed, 2),
+            "audio_s": round(seconds, 1),
+            "elapsed_s": round(elapsed, 2),
             "speed": round(seconds / elapsed, 1) if elapsed > 0 else None,
         }
         say(f"    embedding of {name}: {seconds:.0f} s of audio in {elapsed:.2f} s")
@@ -1215,10 +1308,13 @@ def child_speakers(result: StageResult, tracks: list[str]) -> None:
     config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
         segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
             pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=str(SEGMENTATION["path"])),
-            num_threads=threads, debug=False, provider="cpu",
+            num_threads=threads,
+            debug=False,
+            provider="cpu",
         ),
         embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-            model=str(EMBEDDING["path"]), num_threads=threads, debug=False, provider="cpu"),
+            model=str(EMBEDDING["path"]), num_threads=threads, debug=False, provider="cpu"
+        ),
         clustering=sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=0.5),
         min_duration_on=0.3,
         min_duration_off=0.5,
@@ -1239,12 +1335,17 @@ def child_speakers(result: StageResult, tracks: list[str]) -> None:
     seconds = len(audio) / 16000.0
     found = [{"start": round(s.start, 2), "end": round(s.end, 2), "speaker": int(s.speaker)} for s in segments]
     result["diarization"] = {
-        "track": track, "audio_s": round(seconds, 1), "elapsed_s": round(elapsed, 2),
+        "track": track,
+        "audio_s": round(seconds, 1),
+        "elapsed_s": round(elapsed, 2),
         "speed": round(seconds / elapsed, 1) if elapsed > 0 else None,
-        "speakers": len({s["speaker"] for s in found}), "segments": found,
+        "speakers": len({s["speaker"] for s in found}),
+        "segments": found,
     }
-    say(f"    speaker splitting of {track}: {seconds:.0f} s of audio in {elapsed:.2f} s, "
-        f"{result['diarization']['speakers']} speaker(s)")
+    say(
+        f"    speaker splitting of {track}: {seconds:.0f} s of audio in {elapsed:.2f} s, "
+        f"{result['diarization']['speakers']} speaker(s)"
+    )
     result["ok"] = True
     result.step("done")
 
@@ -1280,8 +1381,9 @@ def run_stage(name: str, extra: list[str], timeout: int) -> dict:
     out_path.unlink(missing_ok=True)
     command = [sys.executable, str(Path(__file__).resolve()), "--stage", name, "--json-out", str(out_path)] + extra
     try:
-        proc = subprocess.run(command, stderr=subprocess.PIPE, text=True, encoding="utf-8",
-                              errors="replace", timeout=timeout)
+        proc = subprocess.run(
+            command, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=timeout
+        )
         code, stderr = proc.returncode, proc.stderr or ""
     except subprocess.TimeoutExpired as error:
         code, stderr = -1, (error.stderr or "") if isinstance(error.stderr, str) else ""
@@ -1296,8 +1398,10 @@ def run_stage(name: str, extra: list[str], timeout: int) -> dict:
         result["stderr"] = tail
     if code != 0 and not result.get("error"):
         result["ok"] = False
-        result["error"] = (f"the process ended (exit code {code}) while {result.get('step', 'starting')}. "
-                           "This is what a missing or unsuitable CUDA / cuDNN library looks like.")
+        result["error"] = (
+            f"the process ended (exit code {code}) while {result.get('step', 'starting')}. "
+            "This is what a missing or unsuitable CUDA / cuDNN library looks like."
+        )
     if not result.get("ok") and tail:
         say("    last lines of the error output:")
         for line in tail.splitlines():
@@ -1308,6 +1412,7 @@ def run_stage(name: str, extra: list[str], timeout: int) -> dict:
 # ---------------------------------------------------------------------------
 # Report sections for the child stages
 # ---------------------------------------------------------------------------
+
 
 def report_failure(report: Report, what: str, result: dict) -> None:
     report.add(f"**PROBLEM:** {what} failed while {result.get('step', 'starting')}.")
@@ -1320,24 +1425,33 @@ def report_gpu_info(report: Report, info: dict) -> None:
     if not info.get("ok"):
         report_failure(report, "Reading the GPU compute types", info)
         return
-    report.table(["Item", "Value"], [
-        ["CTranslate2", info.get("ctranslate2")],
-        ["CUDA devices seen", info.get("cuda_devices")],
-        ["Compute types on the GPU", ", ".join(info.get("cuda_types") or []) or "none"],
-        ["Compute types on the CPU", ", ".join(info.get("cpu_types") or [])],
-    ])
+    report.table(
+        ["Item", "Value"],
+        [
+            ["CTranslate2", info.get("ctranslate2")],
+            ["CUDA devices seen", info.get("cuda_devices")],
+            ["Compute types on the GPU", ", ".join(info.get("cuda_types") or []) or "none"],
+            ["Compute types on the CPU", ", ".join(info.get("cpu_types") or [])],
+        ],
+    )
 
 
 def report_whisper(report: Report, runs: dict[str, dict], language: str | None) -> None:
     report.heading("Whisper medium on the GPU")
-    report.add(f"Model: `{WHISPER['repo']}` at revision `{WHISPER['revision'][:12]}`. Language: "
-               f"{language or 'detected automatically for every segment'}. Voice-activity filter on, beam size 5. "
-               "Each track is written twice: as spoken, and with everything translated to English. "
-               "The clips are short, so the speeds are a first indication, not a benchmark.")
+    report.add(
+        f"Model: `{WHISPER['repo']}` at revision `{WHISPER['revision'][:12]}`. Language: "
+        f"{language or 'detected automatically for every segment'}. Voice-activity filter on, beam size 5. "
+        "Each track is written twice: as spoken, and with everything translated to English. "
+        "The clips are short, so the speeds are a first indication, not a benchmark."
+    )
     report.add()
     rows = []
     for compute_type, result in runs.items():
-        before, loaded, peak = result.get("gpu_before_mib"), result.get("gpu_after_load_mib"), result.get("gpu_peak_mib")
+        before, loaded, peak = (
+            result.get("gpu_before_mib"),
+            result.get("gpu_after_load_mib"),
+            result.get("gpu_peak_mib"),
+        )
         memory = "-"
         if before is not None and peak is not None:
             after_load = f"{loaded - before} MiB after loading, " if loaded is not None else ""
@@ -1347,18 +1461,37 @@ def report_whisper(report: Report, runs: dict[str, dict], language: str | None) 
             continue
         speeds = ", ".join(f"{name} {run['speed']} x" for name, run in result.get("runs", {}).items()) or "-"
         warm = result.get("warm_up")
-        rows.append([compute_type, result.get("actual_compute_type"), f"{result.get('load_s')} s", speeds,
-                     f"{warm['elapsed_s']} s" if warm else "-", memory])
-    report.table(["Asked for", "Ran as", "Load time", "Speed against real time",
-                  "First run (with GPU start-up)", "GPU memory used by Whisper"], rows)
+        rows.append(
+            [
+                compute_type,
+                result.get("actual_compute_type"),
+                f"{result.get('load_s')} s",
+                speeds,
+                f"{warm['elapsed_s']} s" if warm else "-",
+                memory,
+            ]
+        )
+    report.table(
+        [
+            "Asked for",
+            "Ran as",
+            "Load time",
+            "Speed against real time",
+            "First run (with GPU start-up)",
+            "GPU memory used by Whisper",
+        ],
+        rows,
+    )
     for compute_type, result in runs.items():
         if not result.get("ok"):
             report_failure(report, f"Whisper with {compute_type}", result)
             continue
         for name, run in result.get("runs", {}).items():
-            report.add(f"**{compute_type}, {name} track:** language `{run['language']}` "
-                       f"(probability {run['language_probability']}), {run['speech_s']} s of speech in "
-                       f"{run['audio_s']} s of audio, {run['segments']} segments, {run['elapsed_s']} s to transcribe.")
+            report.add(
+                f"**{compute_type}, {name} track:** language `{run['language']}` "
+                f"(probability {run['language_probability']}), {run['speech_s']} s of speech in "
+                f"{run['audio_s']} s of audio, {run['segments']} segments, {run['elapsed_s']} s to transcribe."
+            )
             report.add()
             report.add("As spoken:")
             report.add()
@@ -1366,8 +1499,10 @@ def report_whisper(report: Report, runs: dict[str, dict], language: str | None) 
             report.add()
             english = (result.get("english") or {}).get(name)
             if english:
-                report.add(f"Everything in English (Whisper's translate task, {english['elapsed_s']} s, "
-                           f"{english['speed']} x real time):")
+                report.add(
+                    f"Everything in English (Whisper's translate task, {english['elapsed_s']} s, "
+                    f"{english['speed']} x real time):"
+                )
                 report.add()
                 report.add("> " + (english["text"] or "(no speech found)"))
                 report.add()
@@ -1379,52 +1514,77 @@ def report_speakers(report: Report, result: dict) -> None:
         report_failure(report, "The speaker models", result)
         if not result.get("embedding"):
             return
-    rows = [["sherpa-onnx", result.get("sherpa_onnx")], ["CPU threads used", result.get("threads")],
-            ["Embedding model load time", f"{result.get('embedding_load_s')} s"],
-            ["Embedding size", f"{result.get('embedding_dim')} numbers"]]
+    rows = [
+        ["sherpa-onnx", result.get("sherpa_onnx")],
+        ["CPU threads used", result.get("threads")],
+        ["Embedding model load time", f"{result.get('embedding_load_s')} s"],
+        ["Embedding size", f"{result.get('embedding_dim')} numbers"],
+    ]
     for name, item in (result.get("embedding") or {}).items():
         if "error" in item:
             rows.append([f"Embedding of the {name} track", item["error"]])
         else:
-            rows.append([f"Embedding of the {name} track",
-                         f"{item['audio_s']} s of audio in {item['elapsed_s']} s = {item['speed']} x real time"])
+            rows.append(
+                [
+                    f"Embedding of the {name} track",
+                    f"{item['audio_s']} s of audio in {item['elapsed_s']} s = {item['speed']} x real time",
+                ]
+            )
     if result.get("similarity_mic_system") is not None:
-        rows.append(["Similarity of the two tracks' voices",
-                     f"{result['similarity_mic_system']} (1.0 = same voice; low is expected for different people)"])
+        rows.append(
+            [
+                "Similarity of the two tracks' voices",
+                f"{result['similarity_mic_system']} (1.0 = same voice; low is expected for different people)",
+            ]
+        )
     diarization = result.get("diarization")
     if diarization:
         rows.append(["Speaker splitting load time", f"{result.get('diarization_load_s')} s"])
-        rows.append([f"Speaker splitting of the {diarization['track']} track",
-                     f"{diarization['audio_s']} s of audio in {diarization['elapsed_s']} s = "
-                     f"{diarization['speed']} x real time"])
+        rows.append(
+            [
+                f"Speaker splitting of the {diarization['track']} track",
+                f"{diarization['audio_s']} s of audio in {diarization['elapsed_s']} s = "
+                f"{diarization['speed']} x real time",
+            ]
+        )
         rows.append(["Speakers found", diarization["speakers"]])
     report.table(["Item", "Value"], rows)
     if diarization and diarization["segments"]:
         report.add("Segments found:")
         report.add()
-        report.code("\n".join(f"{s['start']:7.2f} - {s['end']:7.2f}  speaker {s['speaker']}"
-                              for s in diarization["segments"][:60]))
+        report.code(
+            "\n".join(
+                f"{s['start']:7.2f} - {s['end']:7.2f}  speaker {s['speaker']}" for s in diarization["segments"][:60]
+            )
+        )
 
 
 # ---------------------------------------------------------------------------
 # System information
 # ---------------------------------------------------------------------------
 
+
 def total_ram_gb() -> float | None:
     try:
         import ctypes
 
         class MemoryStatus(ctypes.Structure):
-            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
-                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
-                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
-                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
-                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
 
         status = MemoryStatus()
         status.dwLength = ctypes.sizeof(MemoryStatus)
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-            return round(status.ullTotalPhys / 2 ** 30, 1)
+            return round(status.ullTotalPhys / 2**30, 1)
     except Exception:
         pass
     return None
@@ -1434,14 +1594,17 @@ def report_system(report: Report) -> dict | None:
     gpu = query_gpu()
     report.heading("System")
     ram = total_ram_gb()
-    report.table(["Item", "Value"], [
-        ["Windows", platform.platform()],
-        ["Python", f"{platform.python_version()} ({platform.architecture()[0]})"],
-        ["Processor", f"{platform.processor() or 'unknown'}, {os.cpu_count()} logical cores"],
-        ["Memory", f"{ram} GB" if ram else "unknown"],
-        ["GPU", f"{gpu['name']}, {gpu['memory_total_mib']} MiB" if gpu else "nvidia-smi did not answer"],
-        ["NVIDIA driver", gpu["driver"] if gpu else "unknown"],
-    ])
+    report.table(
+        ["Item", "Value"],
+        [
+            ["Windows", platform.platform()],
+            ["Python", f"{platform.python_version()} ({platform.architecture()[0]})"],
+            ["Processor", f"{platform.processor() or 'unknown'}, {os.cpu_count()} logical cores"],
+            ["Memory", f"{ram} GB" if ram else "unknown"],
+            ["GPU", f"{gpu['name']}, {gpu['memory_total_mib']} MiB" if gpu else "nvidia-smi did not answer"],
+            ["NVIDIA driver", gpu["driver"] if gpu else "unknown"],
+        ],
+    )
     report.add("Installed packages:")
     report.add()
     report.table(["Package", "Version"], package_versions())
@@ -1452,8 +1615,10 @@ def report_system(report: Report) -> dict | None:
 # Self-test of the parts that need no hardware
 # ---------------------------------------------------------------------------
 
+
 def self_test() -> int:
     import tempfile
+
     import numpy as np
 
     rate = 48000
@@ -1478,15 +1643,19 @@ def self_test() -> int:
     chunks += [(101.5 + (i + 1) * 0.02, stereo) for i in range(25)]
     data, stats = assemble_track(chunks, 100.0, rate, 2, 2 * rate)
     check("paused source: one gap of 1 s", stats["gaps"] == 1 and abs(stats["gaps_s"] - 1.0) < 0.01, str(stats))
-    check("paused source: silence where nothing arrived", not data[int(0.6 * rate): int(1.4 * rate)].any())
-    check("paused source: sound after the pause", bool(data[int(1.6 * rate): int(1.9 * rate)].any()))
+    check("paused source: silence where nothing arrived", not data[int(0.6 * rate) : int(1.4 * rate)].any())
+    check("paused source: sound after the pause", bool(data[int(1.6 * rate) : int(1.9 * rate)].any()))
 
     data, stats = assemble_track([], 100.0, rate, 2, rate)
     check("no chunks: all silence", stats["chunks"] == 0 and not data.any())
 
-    check("level: digital silence is silent", level_stats(np.zeros(rate, dtype=np.float32), rate)["verdict"] == "silent")
-    check("level: speech-level tone is ok",
-          level_stats(to_mono_float(np.repeat(tone[:, None], 2, axis=1)), rate)["verdict"] == "ok")
+    check(
+        "level: digital silence is silent", level_stats(np.zeros(rate, dtype=np.float32), rate)["verdict"] == "silent"
+    )
+    check(
+        "level: speech-level tone is ok",
+        level_stats(to_mono_float(np.repeat(tone[:, None], 2, axis=1)), rate)["verdict"] == "ok",
+    )
     faint = (np.random.default_rng(1).standard_normal(rate) * 0.002).astype(np.float32)
     check("level: faint noise is very quiet", level_stats(faint, rate)["verdict"] == "very quiet")
     check("level: empty track is no data", level_stats(np.zeros(0, dtype=np.float32), rate)["verdict"] == "no data")
@@ -1506,8 +1675,12 @@ def self_test() -> int:
     echo = estimate_echo(other, rate, system, rate)
     check("echo: not found with unrelated tracks", echo["measured"] and not echo["echo"], str(echo))
 
-    check("driver version parsing", parse_version("581.57") == (581, 57) and parse_version("576.02")[:2] >= MIN_DRIVER
-          and parse_version("560.94")[:2] < MIN_DRIVER)
+    check(
+        "driver version parsing",
+        parse_version("581.57") == (581, 57)
+        and parse_version("576.02")[:2] >= MIN_DRIVER
+        and parse_version("560.94")[:2] < MIN_DRIVER,
+    )
     check("sizes", human_size(1_530_571_735) == "1.53 GB" and human_size(26_530_589) == "27 MB")
 
     with tempfile.TemporaryDirectory() as folder:
@@ -1521,6 +1694,7 @@ def self_test() -> int:
 
     try:
         import soundfile as sf
+
         buffer = io.BytesIO()
         sf.write(buffer, data, rate, format="FLAC", subtype="PCM_16")
         buffer.seek(0)
@@ -1537,6 +1711,7 @@ def self_test() -> int:
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+
 
 def build_summary(state: dict) -> list[list]:
     rows = []
@@ -1573,7 +1748,9 @@ def build_summary(state: dict) -> list[list]:
             rows.append(["Tracks in sync", "NOT MEASURED", echo.get("reason", "")])
         elif echo["echo"]:
             good = abs(echo["offset_ms"]) <= 150
-            rows.append(["Tracks in sync", "OK" if good else "PROBLEM", f"offset {echo['offset_ms']} ms (loudspeakers)"])
+            rows.append(
+                ["Tracks in sync", "OK" if good else "PROBLEM", f"offset {echo['offset_ms']} ms (loudspeakers)"]
+            )
         else:
             rows.append(["Tracks in sync", "NOT MEASURED", "no system audio in the microphone track (headphones)"])
 
@@ -1601,12 +1778,23 @@ def build_summary(state: dict) -> list[list]:
             before, peak = result.get("gpu_before_mib"), result.get("gpu_peak_mib")
             memory = f", {peak - before} MiB of GPU memory" if before is not None and peak is not None else ""
             if speeds:
-                rows.append([label, "OK" if min(speeds) > 1 else "PROBLEM",
-                             f"{min(speeds)} x real time at the slowest{memory}; ran as {result.get('actual_compute_type')}"])
+                rows.append(
+                    [
+                        label,
+                        "OK" if min(speeds) > 1 else "PROBLEM",
+                        f"{min(speeds)} x real time at the slowest{memory}; ran as {result.get('actual_compute_type')}",
+                    ]
+                )
             else:
                 rows.append([label, "LOADED", f"no recording to transcribe{memory}"])
-    if (state.get("whisper") or {}):
-        rows.append(["Transcript quality", "YOUR CALL", "read both texts (as spoken, and in English) under 'Whisper medium on the GPU'"])
+    if state.get("whisper") or {}:
+        rows.append(
+            [
+                "Transcript quality",
+                "YOUR CALL",
+                "read both texts (as spoken, and in English) under 'Whisper medium on the GPU'",
+            ]
+        )
 
     speakers = state.get("speakers")
     if speakers is None:
@@ -1616,10 +1804,15 @@ def build_summary(state: dict) -> list[list]:
     else:
         diarization = speakers.get("diarization") or {}
         embedding = [item["speed"] for item in (speakers.get("embedding") or {}).values() if item.get("speed")]
-        rows.append(["Speaker models on the CPU", "OK",
-                     f"embedding {min(embedding) if embedding else '-'} x real time, "
-                     f"speaker splitting {diarization.get('speed', '-')} x real time, "
-                     f"{diarization.get('speakers', '-')} speaker(s) found"])
+        rows.append(
+            [
+                "Speaker models on the CPU",
+                "OK",
+                f"embedding {min(embedding) if embedding else '-'} x real time, "
+                f"speaker splitting {diarization.get('speed', '-')} x real time, "
+                f"{diarization.get('speakers', '-')} speaker(s) found",
+            ]
+        )
     return rows
 
 
@@ -1646,9 +1839,14 @@ def main_preflight(args: argparse.Namespace) -> int:
             state["tracks"] = {}
             say(f"Could not read earlier recordings: {error}")
         report.heading("Test recording")
-        report.add("Skipped (`--skip-audio`). "
-                   + ("Recordings from an earlier run were used: " + ", ".join(state["tracks"]) + "."
-                      if state["tracks"] else "No earlier recordings were found."))
+        report.add(
+            "Skipped (`--skip-audio`). "
+            + (
+                "Recordings from an earlier run were used: " + ", ".join(state["tracks"]) + "."
+                if state["tracks"]
+                else "No earlier recordings were found."
+            )
+        )
     else:
         try:
             state["audio"] = stage_audio(report, args.seconds, not args.no_playback, not args.no_mic)
@@ -1660,8 +1858,9 @@ def main_preflight(args: argparse.Namespace) -> int:
             say(f"PROBLEM: the audio step stopped: {state['audio']['error']}")
         state["tracks"] = {n: t for n, t in state["audio"].get("tracks", {}).items() if t.get("present")}
     save()
-    usable = [name for name in ("mic", "system")
-              if (state["tracks"].get(name) or {}).get("verdict") in ("ok", "very quiet")]
+    usable = [
+        name for name in ("mic", "system") if (state["tracks"].get(name) or {}).get("verdict") in ("ok", "very quiet")
+    ]
 
     # 2. Models
     want_whisper, want_speakers = not args.skip_whisper, not args.skip_speakers
@@ -1744,22 +1943,29 @@ def download_models(assume_yes: bool) -> int:
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="preflight", description="nottee v2 pre-flight: audio capture, Whisper on the GPU, speaker models.")
-    parser.add_argument("--seconds", type=int, default=RECORD_SECONDS,
-                        help=f"length of the test recording (default {RECORD_SECONDS})")
-    parser.add_argument("--language", default=None,
-                        help="force a Whisper language code such as en, hi or ml (default: detect)")
+        prog="preflight", description="nottee v2 pre-flight: audio capture, Whisper on the GPU, speaker models."
+    )
+    parser.add_argument(
+        "--seconds", type=int, default=RECORD_SECONDS, help=f"length of the test recording (default {RECORD_SECONDS})"
+    )
+    parser.add_argument(
+        "--language", default=None, help="force a Whisper language code such as en, hi or ml (default: detect)"
+    )
     parser.add_argument("--yes", action="store_true", help="download missing models without asking")
-    parser.add_argument("--skip-audio", action="store_true",
-                        help="do not record; reuse engine/preflight-out/*.wav from an earlier run")
+    parser.add_argument(
+        "--skip-audio", action="store_true", help="do not record; reuse engine/preflight-out/*.wav from an earlier run"
+    )
     parser.add_argument("--no-mic", action="store_true", help="record only the computer's output, not the microphone")
     parser.add_argument("--no-playback", action="store_true", help="do not play the tracks back or ask about them")
     parser.add_argument("--skip-whisper", action="store_true", help="skip the GPU and Whisper checks")
     parser.add_argument("--skip-speakers", action="store_true", help="skip the speaker models")
     parser.add_argument("--check-driver", action="store_true", help="only check the NVIDIA driver (used by setup.cmd)")
-    parser.add_argument("--check-install", action="store_true", help="only check that the packages load (used by setup.cmd)")
-    parser.add_argument("--download-models", action="store_true",
-                        help="only show and download missing models (used by setup.cmd)")
+    parser.add_argument(
+        "--check-install", action="store_true", help="only check that the packages load (used by setup.cmd)"
+    )
+    parser.add_argument(
+        "--download-models", action="store_true", help="only show and download missing models (used by setup.cmd)"
+    )
     parser.add_argument("--self-test", action="store_true", help="test the parts that need no audio device or GPU")
     parser.add_argument("--stage", help=argparse.SUPPRESS)
     parser.add_argument("--compute-type", help=argparse.SUPPRESS)

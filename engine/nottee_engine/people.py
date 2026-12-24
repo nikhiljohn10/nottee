@@ -27,17 +27,29 @@ import numpy as np
 
 from .common import read_json, write_json_atomic
 
-COLORS = ["#2b4cd9", "#c2357e", "#0e8f86", "#d9691e", "#7a4bd1", "#6e8b1c", "#d13b3b", "#3d7fb8",
-          "#a05a2c", "#3f8f4f", "#b0448f", "#5566aa"]
+COLORS = [
+    "#2b4cd9",
+    "#c2357e",
+    "#0e8f86",
+    "#d9691e",
+    "#7a4bd1",
+    "#6e8b1c",
+    "#d13b3b",
+    "#3d7fb8",
+    "#a05a2c",
+    "#3f8f4f",
+    "#b0448f",
+    "#5566aa",
+]
 MAX_SAMPLES = 200
 
 # Similarity is the cosine between unit embeddings: 1.0 is the same recording,
 # the same person on another day is usually 0.5 to 0.8, strangers below 0.3.
-AUTO_START = 0.62        # label automatically at or above this
-AUTO_FLOOR = 0.48        # never relax below this
+AUTO_START = 0.62  # label automatically at or above this
+AUTO_FLOOR = 0.48  # never relax below this
 AUTO_CEILING = 0.80
-SUGGEST = 0.40           # offer "probably ...?" at or above this
-RELAX_AFTER = 8          # confirmations just below the threshold before it is lowered
+SUGGEST = 0.40  # offer "probably ...?" at or above this
+RELAX_AFTER = 8  # confirmations just below the threshold before it is lowered
 RELAX_STEP = 0.03
 
 
@@ -109,8 +121,12 @@ class People:
     def summary(self) -> dict:
         with self.lock:
             data = self._load_index()
-            return {"people": data["people"], "autoThreshold": data["autoThreshold"],
-                    "suggestThreshold": data["suggestThreshold"], "rev": data["rev"]}
+            return {
+                "people": data["people"],
+                "autoThreshold": data["autoThreshold"],
+                "suggestThreshold": data["suggestThreshold"],
+                "rev": data["rev"],
+            }
 
     def samples(self, person_id: str) -> list[dict]:
         with self.lock:
@@ -127,10 +143,16 @@ class People:
             existing = next((p for p in data["people"] if p["name"].lower() == name.lower()), None)
             if existing:
                 return existing
-            person = {"id": "p_" + secrets.token_hex(4), "name": name,
-                      "color": COLORS[len(data["people"]) % len(COLORS)], "sampleCount": 0,
-                      "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "threshold": None,
-                      "confirmed": 0, "rejected": 0}
+            person = {
+                "id": "p_" + secrets.token_hex(4),
+                "name": name,
+                "color": COLORS[len(data["people"]) % len(COLORS)],
+                "sampleCount": 0,
+                "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "threshold": None,
+                "confirmed": 0,
+                "rejected": 0,
+            }
             data["people"].append(person)
             self._save_index(data)
             return person
@@ -189,8 +211,9 @@ class People:
             self._save_index(data)
             return target
 
-    def add_samples(self, person_id: str, embeddings: np.ndarray, refs: list[dict],
-                    score: float | None = None, kind: str = "manual") -> dict:
+    def add_samples(
+        self, person_id: str, embeddings: np.ndarray, refs: list[dict], score: float | None = None, kind: str = "manual"
+    ) -> dict:
         """Confirming or naming a speaker adds that speaker's voice samples to
         the person. `kind` is how the label came about (auto, suggestion,
         manual); with a score it also feeds the thresholds."""
@@ -223,8 +246,11 @@ class People:
             if person is None:
                 return
             voice = self._load_voice(person_id)
-            keep = [i for i, r in enumerate(voice["refs"])
-                    if not (r.get("meeting") == meeting and r.get("cluster") == cluster)]
+            keep = [
+                i
+                for i, r in enumerate(voice["refs"])
+                if not (r.get("meeting") == meeting and r.get("cluster") == cluster)
+            ]
             if len(keep) == len(voice["refs"]):
                 return
             voice["pos"] = voice["pos"][keep]
@@ -233,8 +259,10 @@ class People:
             person["sampleCount"] = len(voice["refs"])
             self._save_index(data)
 
-    def reject(self, person_id: str, embeddings: np.ndarray, score: float | None = None, kind: str = "suggestion") -> None:
-        """"This is not them": remembered, so the same voice is not offered
+    def reject(
+        self, person_id: str, embeddings: np.ndarray, score: float | None = None, kind: str = "suggestion"
+    ) -> None:
+        """ "This is not them": remembered, so the same voice is not offered
         as this person again, and the thresholds become stricter."""
         with self.lock:
             data = self._load_index()
@@ -246,7 +274,9 @@ class People:
             self._save_voice(person_id, voice)
             person["rejected"] = int(person.get("rejected", 0)) + 1
             if score is not None:
-                data["history"].append({"person": person_id, "score": round(float(score), 3), "ok": False, "kind": kind})
+                data["history"].append(
+                    {"person": person_id, "score": round(float(score), 3), "ok": False, "kind": kind}
+                )
                 self._adapt(data)
             self._save_index(data)
 
@@ -271,7 +301,7 @@ class People:
                     continue
                 score = _score(voice["pos"], samples, centre)
                 if len(voice["neg"]) and float((voice["neg"] @ centre).max()) > max(score, 0.75):
-                    continue        # this very voice was rejected for this person before
+                    continue  # this very voice was rejected for this person before
                 if score > best_score:
                     second = best_score
                     best, best_score = person, score

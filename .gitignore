@@ -10,6 +10,8 @@ node_modules/
 engine/.venv/
 engine/preflight-out/
 engine/preflight-report.md
+engine/setup.unfinished
+engine/.wheels/
 __pycache__/
 *.pyc
 
@@ -28,8 +30,6 @@ app/installer/deps.generated.iss
 
 # Store upload packages made by npm run pack:ext
 extension/dist/
-engine/setup.unfinished
-engine/.wheels/
 
 # Written by the installer into an installed copy; never part of the source
 nottee.home

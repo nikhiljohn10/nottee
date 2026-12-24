@@ -126,5 +126,5 @@ function fileBaseName(meeting, suffix = '') {
 }
 
 module.exports = {
-  toMarkdown, toText, toSrt, safeFileName, wellFormed, fileBaseName, displayTitle, speakerName, speakers, durationMinutes, clock,
+  toMarkdown, toText, toSrt, safeFileName, wellFormed, SELF_LABELS, fileBaseName, displayTitle, speakerName, speakers, durationMinutes, clock,
 };

@@ -1,6 +1,6 @@
 'use strict';
-// Settings for the nottee hub. Stored in nottee.config.json next to the project
-// (never inside the data folder, so the data folder can be moved freely).
+// Settings for the nottee hub. Stored in nottee.config.json in the nottee home
+// folder (see home() below; never inside the data folder, so the data folder can be moved freely).
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -106,7 +106,6 @@ function defaults() {
       folderId: '',
       format: 'md', // 'md' = Markdown file, 'gdoc' = converted to a Google Doc
       refreshToken: '',
-      account: '',
     },
   };
 }
@@ -177,7 +176,6 @@ function publicView(config) {
       folderName: config.drive.folderName,
       format: config.drive.format,
       connected: Boolean(config.drive.refreshToken),
-      account: config.drive.account,
     },
   };
 }

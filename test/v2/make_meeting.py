@@ -22,13 +22,22 @@ import soundfile as sf
 
 RATE = 16000
 PLAN = [  # (file, start in seconds, who)
-    ("remote-a-1", 1.0, "remote-a"), ("remote-b-1", 8.5, "remote-b"), ("owner-1", 16.0, "owner"),
-    ("remote-a-2", 22.5, "remote-a"), ("remote-b-2", 30.0, "remote-b"), ("owner-2", 36.5, "owner"),
-    ("remote-a-3", 44.0, "remote-a"), ("remote-b-3", 52.0, "remote-b"),
+    ("remote-a-1", 1.0, "remote-a"),
+    ("remote-b-1", 8.5, "remote-b"),
+    ("owner-1", 16.0, "owner"),
+    ("remote-a-2", 22.5, "remote-a"),
+    ("remote-b-2", 30.0, "remote-b"),
+    ("owner-2", 36.5, "owner"),
+    ("remote-a-3", 44.0, "remote-a"),
+    ("remote-b-3", 52.0, "remote-b"),
 ]
 SECOND = [
-    ("next-a-1", 1.0, "remote-a"), ("next-b-1", 8.0, "remote-b"), ("next-owner-1", 14.5, "owner"),
-    ("next-a-2", 21.0, "remote-a"), ("next-b-2", 28.0, "remote-b"), ("next-a-3", 35.0, "remote-a"),
+    ("next-a-1", 1.0, "remote-a"),
+    ("next-b-1", 8.0, "remote-b"),
+    ("next-owner-1", 14.5, "owner"),
+    ("next-a-2", 21.0, "remote-a"),
+    ("next-b-2", 28.0, "remote-b"),
+    ("next-a-3", 35.0, "remote-a"),
 ]
 ECHO_DELAY_S = 0.06
 ECHO_GAIN = 0.3
@@ -59,22 +68,28 @@ def build(speech: Path, out: Path, headphones: bool = False, second: bool = Fals
     for name, start, who in PLAN:
         at = int(start * RATE)
         target = owner if who == "owner" else system
-        target[at: at + len(clips[name])] += clips[name] * 0.8
-        lines.append({"who": who, "start": start, "end": round(start + len(clips[name]) / RATE, 2), "text": texts[name]})
+        target[at : at + len(clips[name])] += clips[name] * 0.8
+        lines.append(
+            {"who": who, "start": start, "end": round(start + len(clips[name]) / RATE, 2), "text": texts[name]}
+        )
     mic = owner.copy()
     if not headphones:
         echo = np.convolve(system, room(rng))[:total] * ECHO_GAIN
         delay = int(ECHO_DELAY_S * RATE)
         mic[delay:] += echo[: total - delay]
-    mic += rng.standard_normal(total).astype(np.float32) * 0.0015      # room noise
+    mic += rng.standard_normal(total).astype(np.float32) * 0.0015  # room noise
     out.mkdir(parents=True, exist_ok=True)
     sf.write(str(out / "mic.wav"), np.clip(mic, -1, 1), RATE, subtype="PCM_16")
     # The loopback device of a PC delivers 48 kHz stereo.
     x = np.arange(0, total, RATE / 48000.0)
     up = np.interp(x, np.arange(total), system).astype(np.float32)
     sf.write(str(out / "system.wav"), np.stack([up, up], axis=1), 48000, subtype="PCM_16")
-    meeting = {"seconds": round(total / RATE, 2), "headphones": headphones, "lines": lines,
-               "echoDelayMs": 0 if headphones else int(ECHO_DELAY_S * 1000)}
+    meeting = {
+        "seconds": round(total / RATE, 2),
+        "headphones": headphones,
+        "lines": lines,
+        "echoDelayMs": 0 if headphones else int(ECHO_DELAY_S * 1000),
+    }
     (out / "meeting.json").write_text(json.dumps(meeting, indent=1), encoding="utf-8")
     return meeting
 

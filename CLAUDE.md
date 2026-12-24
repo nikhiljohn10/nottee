@@ -28,6 +28,8 @@ npm run build:ext    # copy extension/src into extension/chromium and extension/
 npm run pack:ext     # build:ext, then the two store upload files in extension/dist (see docs/PUBLISHING.md)
 npm run test:e2e     # real Chromium + extension + hub against test/e2e/mock-meet.html
 npm run mcp          # MCP server on stdio
+npm run lint         # ESLint over the JavaScript (npx fetches ESLint; settings in eslint.config.js)
+ruff check .         # Ruff over the Python (settings in ruff.toml); `ruff format .` formats it
 app\build.cmd        # the Windows app: app\dist\nottee.exe (needs the .NET 10 SDK)
 app\build-installer.cmd       # the installer: app\installer\out\nottee-setup-<version>.exe
                               # (needs Inno Setup 6; add "test" for a copy named "nottee test")
@@ -105,11 +107,13 @@ app/                the Windows app (C#, WinUI 3): Program.cs (one app per port)
                     Paths.cs, Hub.cs (hub child process, status, restart),
                     App.xaml.cs (tray icon, menu, notifications, self-test),
                     MainWindow.xaml(.cs) (the web GUI in WebView2), TrayIcons.cs,
-                    Autostart.cs, build.cmd, nuget.config
+                    Autostart.cs, Log.cs, build.cmd, nuget.config
 app/.packages/, app/bin/, app/obj/, app/dist/   gitignored; dist holds nottee.exe
 dependencies.json   the public list of everything nottee downloads or expects on
                     the PC: programs, pinned packages, models, the mirror
 scripts/make-installer-deps.js   makes app/installer/deps.generated.iss from it
+scripts/build-extension.js, pack-extension.js   behind build:ext and pack:ext
+eslint.config.js, ruff.toml, .editorconfig, .github/workflows/ci.yml   lint settings and CI
 app/installer/      nottee.iss (Inno Setup script); out/ and deps.generated.iss are gitignored
 app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 ```
@@ -157,7 +161,7 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   checked, what was fixed and what is open. Read its "Open" list before
   changing the installer's rights, the hub's guard or the engine's token.
 - **The hub's key.** Every `/api/` route needs the key (`X-Nottee-Key` or the
-  cookie `nottee_key_<port>`), except the two an extension may call
+  cookie `nottee_key_<port>`), except the four an extension may call
   (`extensionMay()`). The key is a file only the owner's account reads:
   `%LOCALAPPDATA%\nottee\hub-<port>.key`, or `NOTTEE_KEY_FILE`, or
   `hub.key` next to the settings file when `NOTTEE_CONFIG` is set (every
@@ -327,12 +331,23 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   of the installer sets the same through `app\nottee.runname`), so a test
   never touches the owner's data, `%LOCALAPPDATA%\nottee` or their real
   start-at-login entry. Commands go in `<folder>\command.txt`, one at a time;
-  outcomes are appended to `<folder>\results.log`.
+  outcomes are appended to `<folder>\results.log`. Three more: `NOTTEE_HOME`
+  (the nottee program folder, when the app is not inside it),
+  `NOTTEE_APP_NO_TRAY=1` (self-test: a start without a tray icon) and
+  `NOTTEE_APP_DEVTOOLS=1` (developer tools in the window).
 
 ## Working here
 
 - Run `npm test` before calling any hub or MCP change done. Run the e2e after
   any change under `extension/src/`.
+- Run `npm run lint` after a JavaScript change, and `ruff check .` and
+  `ruff format .` after a Python change. Both must stay clean; the CI
+  workflow (`.github/workflows/ci.yml`) runs them, the tests on Node 20, 22
+  and 24, and checks that the built extension matches `extension/src`.
+  `eslint.config.js` imports nothing on purpose, so there is still nothing
+  to `npm install`. Ruff is a developer's tool and is not in the engine's
+  requirement files.
+- A change a user would notice gets a line in `CHANGELOG.md`.
 - The owner prefers that you decide and move on. State the choice and the
   reason in one line instead of asking, unless the choice risks their data or
   cannot be undone.
@@ -361,7 +376,7 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   once through its pages. Never done: an install for all users (it needs
   administrator rights; the owner will try it), the real installer on the owner's
   profile, an install on another PC, a download through a browser (the
-  SmartScreen warning), Recording mode set up inside an installed copy.
+  SmartScreen warning), the recording engine set up inside an installed copy.
 - The Windows app in daily use. It was driven through its self-test on a
   temporary data folder with the stand-in engine. Never done: a person
   right-clicking the tray icon, reading a notification, a start at a real
@@ -377,7 +392,7 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   echo and recorder changes of version 1.3.3. Not done since: a real call
   recorded with the changed recorder, "Transcribe again" on that meeting,
   a headset really plugged in or a microphone really unplugged during a call.
-- The engine setup's own download of all packages (about 1.4 GB through
+- The engine setup's own download of all packages (about 1.5 GB through
   `fetch_wheels.py`, with or without the mirror) from start to end. Small
   sets of packages were downloaded, cut off, continued and installed.
 

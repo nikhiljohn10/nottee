@@ -405,7 +405,7 @@ async function broadcastSettings(settings) {
 
 async function handle(message, sender) {
   const tabId = sender.tab ? sender.tab.id : undefined;
-  // These three are for the extension's own pages (the popup). The Meet
+  // These are for the extension's own pages (the popup). The Meet
   // page, were it taken over, may not read stored transcripts or change the
   // settings: a content script's messages carry the address of its page.
   const ownPage = String(sender.url || '').startsWith(chrome.runtime.getURL(''));

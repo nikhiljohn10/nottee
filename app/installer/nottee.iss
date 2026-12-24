@@ -10,6 +10,7 @@
 ; what the person ticks (see dependencies.json and the [Code] section).
 ; /DEPS=none, /DEPS=required or /DEPS=all decides the same on the command
 ; line; a silent install without it installs none of them.
+; /HOME=<folder> names the folder for the meetings (otherwise asked on a page).
 ; What it never installs or removes: the owner's meetings and settings. Those
 ; live in a folder of their own (asked for on a page of this installer), whose
 ; place is written to "nottee.home" in the program folder.
@@ -24,6 +25,8 @@
 ; without touching a real one. It leaves the file "nottee.runname" next to
 ; nottee.exe, which makes that copy's "Start at login" use the entry name
 ; "nottee test" and never the real "nottee" (see app\Autostart.cs).
+; A test copy also takes /DEPSFAKE=<ini file> and /DEPSDRY=<report file>
+; (see InitDeps).
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -118,6 +121,7 @@ Source: "{#Repo}\engine\requirements-tools.txt"; DestDir: "{app}\engine"; Flags:
 Source: "{#Repo}\package.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Repo}\dependencies.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Repo}\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Repo}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\app\nottee.exe"; WorkingDir: "{app}"
@@ -172,7 +176,7 @@ const
 type
   TDep = record
     Id, Name, UsedFor, Minimum, Site, Installs, RunParams, Signer: String;
-    Required, IsMsi, NeedsAdmin: Boolean;
+    Required, IsMsi: Boolean;
     Found, Managed: Boolean;
     FoundVersion, FoundPath: String;
     Action, Offer, ListIndex: Integer;
@@ -453,11 +457,6 @@ begin
     Result := Result + '  ' + Deps[I].Installs + ' ' + Deps[I].Site + NL;
 end;
 
-procedure DepsPageClick(Sender: TObject);
-begin
-  { nothing to do: the ticks are read when Install is pressed }
-end;
-
 procedure BuildDepsPage(const AfterID: Integer);
 var
   I: Integer;
@@ -477,7 +476,6 @@ begin
   DepsList := TNewCheckListBox.Create(DepsPage);
   DepsList.Parent := DepsPage.Surface;
   DepsList.SetBounds(0, ScaleY(48), DepsPage.SurfaceWidth, ScaleY(96));
-  DepsList.OnClickCheck := @DepsPageClick;
   DepsMemo := TNewMemo.Create(DepsPage);
   DepsMemo.Parent := DepsPage.Surface;
   DepsMemo.SetBounds(0, ScaleY(150), DepsPage.SurfaceWidth, DepsPage.SurfaceHeight - ScaleY(150));
@@ -613,6 +611,7 @@ function InstallDeps(var NeedsRestart: Boolean): String;
 var
   I, Count, Done: Integer;
   Problem, Failed, Missing: String;
+  DownloadFailed: Boolean;
   NeedOne: Boolean;
 begin
   Result := '';
@@ -626,6 +625,7 @@ begin
       if Deps[I].Required then NeedOne := True;
     end;
   Problem := '';
+  DownloadFailed := False;
   if Count > 0 then
   begin
     DepsDownload.Clear;
@@ -646,6 +646,7 @@ begin
     if Problem <> '' then
     begin
       Log('Programs: ' + Problem);
+      DownloadFailed := True;
       for I := 0 to GetArrayLength(Deps) - 1 do
         if Deps[I].Wanted then Deps[I].Outcome := 'not downloaded';
       if not NeedOne then
@@ -694,7 +695,7 @@ begin
     if Problem <> '' then Result := Result + #13#10 + Problem;
     Result := Result + #13#10 + 'Nothing of nottee was installed. Install the program named above, or start this installer again and leave it ticked.';
   end
-  else if (Problem <> '') and (Count > 0) and NeedOne = False and (Pos('downloaded', Problem) = 0) then
+  else if (Problem <> '') and (Count > 0) and (not NeedOne) and (not DownloadFailed) then
     SuppressibleMsgBox('Not everything you ticked was installed:' + #13#10 + #13#10 + Problem + #13#10 +
       'nottee itself is installed now. Run this installer again later to add what is missing.', mbInformation, MB_OK, IDOK);
 end;
@@ -915,8 +916,8 @@ begin
 end;
 
 { Why Dir cannot be the program folder, or '' when it can.
-  The installer replaces the subfolders app, server, mcp and extension of the
-  program folder (see [InstallDelete]). So it only goes into a folder that is
+  The installer replaces the subfolders app, server, mcp, extension and
+  engine\nottee_engine of the program folder (see [InstallDelete]). So it only goes into a folder that is
   new, empty, or holds an earlier nottee install; never into a folder with
   something else in it, nottee's source, or the owner's meetings. }
 function ProgramFolderProblem(const Dir: String): String;

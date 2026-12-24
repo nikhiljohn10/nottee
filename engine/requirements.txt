@@ -5,8 +5,8 @@
 # The NVIDIA runtime libraries are in requirements-gpu.txt.
 #
 # Do not add PyTorch: from 2.15 it has no build for the GTX 10 series.
-# Install with engine\setup.cmd, which uses:
-#   pip install --only-binary=:all: -r requirements.txt
+# Installed by engine\setup.cmd, always with --only-binary=:all: and
+# --require-hashes.
 
 # --- used directly by the engine ---------------------------------------
 faster-whisper==1.2.1 --hash=sha256:79a66ad50688c0b794dd501dc340a736992a6342f7f95e5811be60b5224a26a7  # Whisper on CTranslate2

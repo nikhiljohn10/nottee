@@ -1,2 +1,13 @@
+# Text files are stored and checked out with LF line endings on every system.
+* text=auto eol=lf
+
 # Windows batch files only work with CRLF line endings.
 *.cmd text eol=crlf
+
+*.png binary
+*.ico binary
+
+# Built from extension/src by `npm run build:ext`; kept so the extension can be
+# loaded straight from a download of the repository.
+extension/chromium/** linguist-generated
+extension/firefox/** linguist-generated

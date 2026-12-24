@@ -21,7 +21,7 @@ console.log = (...args) => console.error(...args);
 function openStore() {
   // Re-read on every call so new meetings and changed settings show up at once.
   const config = configFile.load();
-  return { config, store: new Store(config.dataDir, () => ({ ...config, mirrorDir: '' })) };
+  return new Store(config.dataDir, () => ({ ...config, mirrorDir: '' }));
 }
 
 const TOOLS = [
@@ -74,7 +74,7 @@ function localDay(iso) {
 }
 
 function callTool(name, args = {}) {
-  const { store } = openStore();
+  const store = openStore();
   if (name === 'list_meetings') {
     let meetings = store.list();
     if (args.from) meetings = meetings.filter((m) => localDay(m.startedAt) >= String(args.from));

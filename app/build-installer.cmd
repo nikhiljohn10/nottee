@@ -41,6 +41,9 @@ if not defined VERSION (
 
 "%NODE%" "%~dp0..\scripts\make-installer-deps.js"
 if errorlevel 1 exit /b 1
+rem The installer packs extension\chromium and extension\firefox: build them from extension\src first.
+"%NODE%" "%~dp0..\scripts\build-extension.js"
+if errorlevel 1 exit /b 1
 
 call "%~dp0build.cmd"
 if errorlevel 1 exit /b 1

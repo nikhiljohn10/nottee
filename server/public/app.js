@@ -831,7 +831,7 @@ function listen() {
 // has finished. That may be seconds later: it is done only when that page is
 // still the one on screen, so it never lands on top of another page.
 const showing = (page) => Boolean(main.querySelector(`[data-page="${page}"]`));
-v2.init({ h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, reload: async () => { await Promise.all([loadList(), loadSettings()]); await route(); }, rerenderSettings: (saved) => { if (showing('settings')) renderSettings(saved); }, rerenderSetup: () => { if (showing('setup')) renderSetup(); } });
+v2.init({ h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, rerenderSettings: (saved) => { if (showing('settings')) renderSettings(saved); }, rerenderSetup: () => { if (showing('setup')) renderSetup(); } });
 
 (async function start() {
   try {

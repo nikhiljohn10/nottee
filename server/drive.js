@@ -105,7 +105,7 @@ class Drive {
       signal: AbortSignal.timeout(30000),
     });
     const text = await res.text();
-    let data = {};
+    let data;
     try {
       data = text ? JSON.parse(text) : {};
     } catch {

@@ -9,7 +9,7 @@ import numpy as np
 from .common import TARGET_RATE, embedding_model, segmentation_model, stub_mode
 from .transcriber import speech_regions
 
-MAX_SAMPLES_PER_CLUSTER = 8      # voice samples kept per speaker of one meeting
+MAX_SAMPLES_PER_CLUSTER = 8  # voice samples kept per speaker of one meeting
 SAMPLE_MIN_S = 1.5
 SAMPLE_MAX_S = 12.0
 
@@ -19,10 +19,10 @@ SAMPLE_MAX_S = 12.0
 # their sizes match the people. At 0.45 the two main speakers ran together,
 # so 0.6 leaves a margin on the side of too many groups, which the owner can
 # merge by hand, rather than too few, which cannot be split again.
-REGROUP_MERGE = 0.6      # groups whose voices are at least this similar are one person
-REGROUP_SMALL_S = 20.0   # a group with less speech than this is a leftover ...
-REGROUP_ATTACH = 0.35    # ... and joins the nearest large group when at least this similar
-REGROUP_GAP_S = 2.0      # a turn too short for a voice sample goes with its neighbour in time
+REGROUP_MERGE = 0.6  # groups whose voices are at least this similar are one person
+REGROUP_SMALL_S = 20.0  # a group with less speech than this is a leftover ...
+REGROUP_ATTACH = 0.35  # ... and joins the nearest large group when at least this similar
+REGROUP_GAP_S = 2.0  # a turn too short for a voice sample goes with its neighbour in time
 EMBED_MIN_S = 1.0
 # The most audio of one turn that is turned into one voice embedding. The
 # model's memory grows with the length, and a turn of many minutes (one person
@@ -43,8 +43,10 @@ class Speakers:
     def _load_extractor(self):
         if self.extractor is None:
             import sherpa_onnx
+
             config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-                model=str(embedding_model()), num_threads=_threads(), debug=False, provider="cpu")
+                model=str(embedding_model()), num_threads=_threads(), debug=False, provider="cpu"
+            )
             if not config.validate():
                 raise RuntimeError(f"The voice embedding model is missing: {embedding_model()}. Run engine\\setup.cmd.")
             self.extractor = sherpa_onnx.SpeakerEmbeddingExtractor(config)
@@ -53,12 +55,17 @@ class Speakers:
     def _load_diarizer(self):
         if self.diarizer is None:
             import sherpa_onnx
+
             config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
                 segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
                     pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=str(segmentation_model())),
-                    num_threads=_threads(), debug=False, provider="cpu"),
+                    num_threads=_threads(),
+                    debug=False,
+                    provider="cpu",
+                ),
                 embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-                    model=str(embedding_model()), num_threads=_threads(), debug=False, provider="cpu"),
+                    model=str(embedding_model()), num_threads=_threads(), debug=False, provider="cpu"
+                ),
                 clustering=sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=0.5),
                 min_duration_on=0.3,
                 min_duration_off=0.5,
@@ -109,7 +116,7 @@ class Speakers:
             if progress and index % 20 == 0:
                 progress(index / len(turns))
         labels = regroup_labels(turns, vectors)
-        return [{**turn, "speaker": label} for turn, label in zip(turns, labels)]
+        return [{**turn, "speaker": label} for turn, label in zip(turns, labels, strict=True)]
 
     def cluster_samples(self, audio: np.ndarray, turns: list[dict]) -> dict[int, list[dict]]:
         """A few voice samples per speaker: the longest turns, each with its
@@ -127,7 +134,7 @@ class Speakers:
                     break
                 start = turn["start"]
                 end = min(turn["end"], start + SAMPLE_MAX_S)
-                piece = audio[int(start * TARGET_RATE): int(end * TARGET_RATE)]
+                piece = audio[int(start * TARGET_RATE) : int(end * TARGET_RATE)]
                 vector = self.embed(piece) if len(piece) >= TARGET_RATE // 2 else None
                 if vector is None:
                     continue
@@ -150,9 +157,14 @@ def turn_audio(audio: np.ndarray, start: float, end: float, max_s: float = EMBED
     return audio[first:last]
 
 
-def regroup_labels(turns: list[dict], vectors: list, merge: float = REGROUP_MERGE,
-                   small_s: float = REGROUP_SMALL_S, attach: float = REGROUP_ATTACH,
-                   gap_s: float = REGROUP_GAP_S) -> list[int]:
+def regroup_labels(
+    turns: list[dict],
+    vectors: list,
+    merge: float = REGROUP_MERGE,
+    small_s: float = REGROUP_SMALL_S,
+    attach: float = REGROUP_ATTACH,
+    gap_s: float = REGROUP_GAP_S,
+) -> list[int]:
     """New group numbers for the turns, numbered in the order the groups first
     speak. vectors[i] is the unit voice embedding of turns[i], or None when
     the turn was too short for one."""
@@ -164,7 +176,9 @@ def regroup_labels(turns: list[dict], vectors: list, merge: float = REGROUP_MERG
         sums: dict[int, np.ndarray] = {}
         for i in range(count):
             if vectors[i] is not None:
-                sums[labels[i]] = sums.get(labels[i], 0) + np.asarray(vectors[i], dtype=np.float64) * max(length[i], 1e-3)
+                sums[labels[i]] = sums.get(labels[i], 0) + np.asarray(vectors[i], dtype=np.float64) * max(
+                    length[i], 1e-3
+                )
         return sums
 
     def unit(rows: list[np.ndarray]) -> np.ndarray:
@@ -223,6 +237,7 @@ def regroup_labels(turns: list[dict], vectors: list, merge: float = REGROUP_MERG
 
 # --- stand-ins for tests ----------------------------------------------------
 
+
 def _stub_embed(audio: np.ndarray) -> np.ndarray | None:
     """A crude but real voice fingerprint from the average spectrum in 64 bands.
     Different voices give different vectors, the same voice a similar one."""
@@ -249,7 +264,7 @@ def _stub_diarize(audio: np.ndarray) -> list[dict]:
     turns = []
     centres: list[np.ndarray] = []
     for start, end in speech_regions(audio):
-        vector = _stub_embed(audio[int(start * TARGET_RATE): int(end * TARGET_RATE)])
+        vector = _stub_embed(audio[int(start * TARGET_RATE) : int(end * TARGET_RATE)])
         speaker = 0
         if vector is not None:
             scores = [float(np.dot(vector, c)) for c in centres]

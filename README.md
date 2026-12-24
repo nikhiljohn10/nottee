@@ -182,9 +182,9 @@ the app uses a hub that is already running, but then cannot restart it.
 - **Closing the window does not stop nottee.** It hides to the tray. Click the
   tray icon to bring the window back.
 - **The tray icon shows the state** with a dot: red while recording, blue
-  while transcribing, green while capturing captions, amber when something
-  needs a look (a missing sound source, the recording engine not running),
-  grey when the hub is not running. No dot means ready. The tooltip says the
+  while transcribing, amber when something needs a look (a missing sound
+  source, the recording engine not running), grey while nottee starts, sets
+  up the recording engine, or is not running. No dot means ready. The tooltip says the
   same in words, and a notification appears when a recording starts or stops.
 - **Right-click the tray icon** for: Open nottee, Stop the recording, Start at
   login, Open the log folder, Quit.
@@ -206,7 +206,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.5.0.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.5.1.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -239,7 +239,8 @@ app\build-installer.cmd
   `%LOCALAPPDATA%\Programs\nottee`. "Install for all users" makes Windows ask
   for administrator rights and proposes `C:\Program Files\nottee`. You can
   choose another program folder either way, for example on a drive with more
-  room. Recording later adds about 2.3 GB of Python packages to that folder.
+  room. Recording later adds about 3 GB of Python packages (to that folder, or to
+  your own profile in an install for all users).
 - **An install for all users** still has one meetings folder, shared by every
   Windows user who starts nottee, and "Start at login" stays a choice of
   each user. Nothing in the program folder is writable. The recording
@@ -327,8 +328,9 @@ processor and is much slower.
    the checksum the official site publishes. Until the setup has finished the
    engine counts as not installed. It stops with a message if Python 3.11 or
    the NVIDIA driver is missing.
-   Nothing is installed outside the nottee folder, and nothing is recorded
-   while the setup runs.
+   Nothing is installed outside the nottee folder, your data folder and, in
+   an install for all users, your own profile, and nothing is recorded while
+   the setup runs.
 
    The same setup can be run by hand: double-click `engine\setup.cmd`. Run
    that way it waits for a key before the packages and asks before the models.
@@ -524,13 +526,20 @@ npm test             # hub, Drive flow (against a local stand-in), MCP server; a
 npm run test:v2-real # v2 end to end with the real Whisper and speaker models (needs the GPU setup)
 npm run test:e2e     # real Chromium + extension + hub against a simulated Meet page
                      # (needs: npm i -D playwright && npx playwright install chromium)
+npm run lint         # ESLint over the JavaScript (fetched by npx; settings in eslint.config.js)
+ruff check .         # Ruff over the Python; `ruff format .` formats it (settings in ruff.toml)
 ```
+
+How to contribute, the code style and which check to run after which change
+are in [CONTRIBUTING.md](CONTRIBUTING.md). Changes per version are in
+[CHANGELOG.md](CHANGELOG.md). To report a weakness, see [SECURITY.md](SECURITY.md).
 
 ```
 server/      hub: index.js (HTTP + API), store.js (files), format.js, drive.js, public/ (web GUI)
              v2.js and v2view.js are the recording side; public/v2.js is its GUI
 extension/   src/ (shared code), manifest.*.json, chromium/ and firefox/ (built, ready to load)
 mcp/         MCP server for Claude
+scripts/     build and pack the extension, make the installer's list of programs
 test/        hub tests and the end-to-end harness
 engine/      v2 (Python): nottee_engine/ (recorder, Whisper, echo removal, speakers, voiceprints),
              setup.cmd, preflight.cmd, preflight.py, pinned requirements
@@ -548,3 +557,9 @@ docs/        RESEARCH.md: how Carly does it, the options, and why nottee is buil
 
 Edit files in `extension/src`, run `npm run build:ext`, then reload the
 extension in the browser.
+
+## Licence
+
+[MIT](LICENSE). The programs, packages and models nottee downloads have
+their own licences; [dependencies.json](dependencies.json) names each of
+them and where it comes from.

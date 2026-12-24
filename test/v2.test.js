@@ -195,7 +195,7 @@ v2test('the transcript is what is read; the captions stay stored next to it', as
   assert.match(md(), /Recorded and transcribed on this computer by nottee/);
   assert.match(md(), /english line 1/);
   assert.doesNotMatch(md(), /caption 0/);
-  let list = (await call('GET', '/api/meetings')).json.meetings.find((m) => m.id === id);
+  const list = (await call('GET', '/api/meetings')).json.meetings.find((m) => m.id === id);
   assert.equal(list.source, 'recording');
   assert.equal((await call('GET', '/api/meetings?q=english%20line')).json.meetings.some((m) => m.id === id), true);
 

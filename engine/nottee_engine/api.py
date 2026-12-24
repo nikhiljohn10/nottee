@@ -21,8 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import __version__
-from . import pipeline
+from . import __version__, pipeline
 from .audio_io import compress_track, track_path
 from .common import ENGINE_DIR, log, models_present, query_gpu, read_json, stub_mode, write_json_atomic
 from .people import People
@@ -55,9 +54,19 @@ class Jobs:
                 if job["meetingId"] == spec.get("meetingId") and job["state"] in ("queued", "running"):
                     return self.public(job)
             self.counter += 1
-            job = {"id": f"j{self.counter}", "meetingId": spec.get("meetingId", ""), "state": "queued",
-                   "progress": 0.0, "step": "Waiting", "error": "", "reason": "", "spec": spec,
-                   "createdAt": time.time(), "progressAt": time.time(), "heardAt": time.time()}
+            job = {
+                "id": f"j{self.counter}",
+                "meetingId": spec.get("meetingId", ""),
+                "state": "queued",
+                "progress": 0.0,
+                "step": "Waiting",
+                "error": "",
+                "reason": "",
+                "spec": spec,
+                "createdAt": time.time(),
+                "progressAt": time.time(),
+                "heardAt": time.time(),
+            }
             self.jobs[job["id"]] = job
             self.queue.append(job["id"])
         self.wake.set()
@@ -70,7 +79,9 @@ class Jobs:
         out["stalledS"] = int(time.time() - job["progressAt"]) if job["state"] == "running" else 0
         return out
 
-    def cancel(self, job_id: str, reason: str = "cancelled", error: str = "The transcription was stopped.") -> dict | None:
+    def cancel(
+        self, job_id: str, reason: str = "cancelled", error: str = "The transcription was stopped."
+    ) -> dict | None:
         """Stop a job that is waiting or running. The audio is not touched."""
         with self.lock:
             job = self.jobs.get(job_id)
@@ -92,7 +103,7 @@ class Jobs:
     def _watch(self, job: dict, child: subprocess.Popen) -> None:
         """A transcription process that stops getting anywhere is ended, so
         that it cannot sit at one percentage for ever. Two signs: the process
-        says nothing at all (it sends a sign of life every few seconds), or
+        says nothing at all (it sends a sign of life every 10 seconds), or
         its progress does not move for a long time."""
         while child.poll() is None:
             time.sleep(1.0)
@@ -101,9 +112,12 @@ class Jobs:
             if silent > SILENT_LIMIT_S or stuck > STALL_LIMIT_S:
                 minutes = max(1, round(max(silent if silent > SILENT_LIMIT_S else 0, stuck) / 60))
                 log(f"job {job['id']} made no progress for {minutes} min at {job['progress']:.0%}: stopping it")
-                self.cancel(job["id"], "stalled",
-                            f"The transcription made no progress for {minutes} minutes "
-                            f"(it stood at {round(job['progress'] * 100)}%) and was stopped.")
+                self.cancel(
+                    job["id"],
+                    "stalled",
+                    f"The transcription made no progress for {minutes} minutes "
+                    f"(it stood at {round(job['progress'] * 100)}%) and was stopped.",
+                )
                 return
 
     def get(self, job_id: str) -> dict | None:
@@ -124,8 +138,11 @@ class Jobs:
             self._run(job)
             # Forget finished jobs after a while.
             with self.lock:
-                old = [k for k, j in self.jobs.items()
-                       if j["state"] in ("done", "error") and time.time() - j["createdAt"] > 3600]
+                old = [
+                    k
+                    for k, j in self.jobs.items()
+                    if j["state"] in ("done", "error") and time.time() - j["createdAt"] > 3600
+                ]
                 for key in old:
                     del self.jobs[key]
 
@@ -146,8 +163,15 @@ class Jobs:
             with open(log_file, "w", encoding="utf-8", errors="replace") as errors_out:
                 self.child = subprocess.Popen(
                     [sys.executable, "-X", "faulthandler", "-m", "nottee_engine.pipeline", str(job_file)],
-                    cwd=str(ENGINE_DIR), stdout=subprocess.PIPE, stderr=errors_out, text=True, encoding="utf-8",
-                    errors="replace", env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                    cwd=str(ENGINE_DIR),
+                    stdout=subprocess.PIPE,
+                    stderr=errors_out,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    env=env,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
             threading.Thread(target=self._watch, args=(job, self.child), daemon=True).start()
             for line in self.child.stdout:
                 try:
@@ -163,15 +187,17 @@ class Jobs:
                     job["error"] = message["error"]
             code = self.child.wait()
             if job["reason"]:
-                job["state"] = "error"      # stopped on request or by the watchdog; the error says which
+                job["state"] = "error"  # stopped on request or by the watchdog; the error says which
                 (folder / "result.json").unlink(missing_ok=True)
             elif _result_complete(folder / "result.json"):
                 # The work is done and its result is on disk. A process that
                 # then ends badly (a native library failing while it is
                 # unloaded) must not make the whole transcription run again.
                 if code != 0:
-                    log(f"job {job['id']}: the transcription process ended with exit code "
-                        f"{code & 0xFFFFFFFF:#010x} after writing its result; the result is used")
+                    log(
+                        f"job {job['id']}: the transcription process ended with exit code "
+                        f"{code & 0xFFFFFFFF:#010x} after writing its result; the result is used"
+                    )
                 job["state"], job["progress"], job["step"], job["error"] = "done", 1.0, "Done", ""
             else:
                 job["state"] = "error"
@@ -184,7 +210,8 @@ class Jobs:
                         f"The transcription process crashed at {round(job['progress'] * 100)}%"
                         f"{' while: ' + job['step'] if job['step'] else ''} "
                         f"(exit code {code & 0xFFFFFFFF:#010x})."
-                        f"{' Its last words: ' + said if said else ''}")
+                        f"{' Its last words: ' + said if said else ''}"
+                    )
                     log(f"job {job['id']}: {job['error']}")
         except Exception as error:
             job["state"], job["error"] = "error", f"{type(error).__name__}: {error}"
@@ -212,7 +239,8 @@ def _result_complete(path: Path) -> bool:
 def _last_lines(path: Path, count: int = 3, limit: int = 400) -> str:
     """The end of a transcription's error output, on one line."""
     try:
-        lines = [l.strip() for l in path.read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+        text = path.read_text(encoding="utf-8", errors="replace")
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
     except OSError:
         return ""
     return " | ".join(lines[-count:])[-limit:]
@@ -240,9 +268,17 @@ class Engine:
     def health(self) -> dict:
         if time.time() - self.gpu_at > 30:
             self.gpu, self.gpu_at = (None if stub_mode() else query_gpu()), time.time()
-        return {"ok": True, "name": "nottee-engine", "version": __version__, "stub": stub_mode(),
-                "gpu": self.gpu, "models": models_present(), "recorder": self.recorder.status(),
-                "jobs": self.jobs.all(), "uptimeS": int(time.time() - self.started)}
+        return {
+            "ok": True,
+            "name": "nottee-engine",
+            "version": __version__,
+            "stub": stub_mode(),
+            "gpu": self.gpu,
+            "models": models_present(),
+            "recorder": self.recorder.status(),
+            "jobs": self.jobs.all(),
+            "uptimeS": int(time.time() - self.started),
+        }
 
     # Each handler takes the parsed JSON body and returns a JSON-able value.
     def route(self, method: str, parts: list[str], body: dict):
@@ -254,8 +290,6 @@ class Engine:
                 return recorder.devices()
             if parts == ["record", "status"]:
                 return recorder.status()
-            if parts == ["people"]:
-                return people.summary()
             if len(parts) == 3 and parts[0] == "people" and parts[2] == "samples":
                 return {"samples": people.samples(parts[1])}
             if len(parts) == 2 and parts[0] == "jobs":
@@ -266,15 +300,24 @@ class Engine:
             raise LookupError("Not found")
 
         if parts == ["record", "start"]:
-            return recorder.start(str(body["meetingId"]), self.inside_data(body["dir"]), str(body.get("mic") or ""),
-                                  str(body.get("system") or ""), str(body.get("startedAt") or ""))
+            return recorder.start(
+                str(body["meetingId"]),
+                self.inside_data(body["dir"]),
+                str(body.get("mic") or ""),
+                str(body.get("system") or ""),
+                str(body.get("startedAt") or ""),
+            )
         if parts == ["record", "stop"]:
             return recorder.stop()
         if parts == ["record", "recover"]:
             # Join whatever parts a recording left behind (the engine or the
             # hub went away before it was closed) and say what is there.
             folder = self.inside_data(body["dir"])
-            if recorder.mode == "recording" and recorder.folder is not None and Path(recorder.folder).resolve() == Path(folder).resolve():
+            if (
+                recorder.mode == "recording"
+                and recorder.folder is not None
+                and Path(recorder.folder).resolve() == Path(folder).resolve()
+            ):
                 raise ValueError("That meeting is being recorded.")
             if not Path(folder).is_dir():
                 return {"present": [], "durationMs": 0}
@@ -301,8 +344,6 @@ class Engine:
             spec["peopleDir"] = str(self.data_dir / "people")
             return self.jobs.add(spec)
 
-        if parts == ["people"]:
-            return people.create(body.get("name", ""))
         if parts == ["people", "merge"]:
             return people.merge(str(body["from"]), str(body["to"]))
         if parts == ["thresholds"]:
@@ -320,15 +361,23 @@ class Engine:
             # Name a speaker of a meeting: their voice samples join the person.
             folder = self.inside_data(body["dir"])
             cluster = int(body["cluster"])
-            person = people.create(body["name"]) if body.get("name") else people._find(people._load_index(), str(body["personId"]))
+            person = (
+                people.create(body["name"])
+                if body.get("name")
+                else people._find(people._load_index(), str(body["personId"]))
+            )
             previous = body.get("previousPersonId")
             if previous and previous != person["id"]:
                 people.remove_samples(str(previous), str(body["meetingId"]), cluster)
             embeddings, refs = pipeline.load_cluster(folder, cluster)
             if embeddings is not None and len(embeddings):
-                refs = [{"meeting": str(body["meetingId"]), "cluster": cluster, "start": r["start"], "end": r["end"]}
-                        for r in refs[: len(embeddings)]]
-                person = people.add_samples(person["id"], embeddings, refs, body.get("score"), body.get("kind") or "manual")
+                refs = [
+                    {"meeting": str(body["meetingId"]), "cluster": cluster, "start": r["start"], "end": r["end"]}
+                    for r in refs[: len(embeddings)]
+                ]
+                person = people.add_samples(
+                    person["id"], embeddings, refs, body.get("score"), body.get("kind") or "manual"
+                )
             return {"person": person, "samplesAdded": 0 if embeddings is None else len(embeddings)}
         if parts == ["unlabel"]:
             people.remove_samples(str(body["personId"]), str(body["meetingId"]), int(body["cluster"]))
@@ -345,14 +394,20 @@ class Engine:
             pipeline.merge_clusters(self.inside_data(body["dir"]), int(body["from"]), int(body["to"]))
             return {"ok": True}
         if parts == ["match"]:
-            return {"matches": pipeline.match_clusters(self.inside_data(body["dir"]), people, body.get("rejected")),
-                    "rev": people.summary()["rev"]}
+            return {
+                "matches": pipeline.match_clusters(self.inside_data(body["dir"]), people, body.get("rejected")),
+                "rev": people.summary()["rev"],
+            }
         if parts == ["compress"]:
             folder = self.inside_data(body["dir"])
             done = [r for r in (compress_track(folder, name) for name in ("mic", "system")) if r]
-            return {"compressed": done,
-                    "files": {name: (track_path(folder, name).name if track_path(folder, name) else None)
-                              for name in ("mic", "system")}}
+            return {
+                "compressed": done,
+                "files": {
+                    name: (track_path(folder, name).name if track_path(folder, name) else None)
+                    for name in ("mic", "system")
+                },
+            }
         raise LookupError("Not found")
 
 
@@ -490,6 +545,7 @@ def main(argv: list[str] | None = None) -> int:
                 log("the hub is gone; stopping")
                 _shutdown(engine, server)
                 return
+
     if os.environ.get("NOTTEE_ENGINE_WATCH_PARENT") == "1":
         threading.Thread(target=watch_parent, daemon=True).start()
     try:
@@ -502,6 +558,7 @@ def main(argv: list[str] | None = None) -> int:
 def _process_exists(pid: int) -> bool:
     if sys.platform == "win32":
         import ctypes
+
         handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
         if not handle:
             return False

@@ -36,6 +36,7 @@ It needs only Python's standard library and the "packaging" copy inside pip.
 Exit code 0: every file is in <folder>. Anything else: setup.cmd falls back
 to letting pip download in its usual way.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -60,8 +61,8 @@ AGENT = "nottee-setup"
 PIECE = 8 * 1024 * 1024
 BLOCK = 64 * 1024
 TRIES = 8
-CONNECTIONS = 16          # to the official server, where one connection can be slow
-MIRROR_CONNECTIONS = 4    # a mirror is asked more gently
+CONNECTIONS = 16  # to the official server, where one connection can be slow
+MIRROR_CONNECTIONS = 4  # a mirror is asked more gently
 
 
 def say(text: str) -> None:
@@ -134,7 +135,9 @@ def best_wheel(name: str, version: str, pinned: str = "") -> dict:
     if pinned:
         for item in files:
             if item.get("packagetype") == "bdist_wheel" and item["digests"]["sha256"] == pinned:
-                return checked({"name": item["filename"], "url": item["url"], "size": int(item["size"]), "sha256": pinned})
+                return checked(
+                    {"name": item["filename"], "url": item["url"], "size": int(item["size"]), "sha256": pinned}
+                )
         raise RuntimeError(f"pypi.org has no file of {name} {version} with the checksum this project pins")
     rank = {tag: place for place, tag in enumerate(sys_tags())}
     best = None
@@ -151,7 +154,9 @@ def best_wheel(name: str, version: str, pinned: str = "") -> dict:
     if best is None:
         raise RuntimeError(f"pypi.org has no file of {name} {version} for this Python")
     item = best[1]
-    return checked({"name": item["filename"], "url": item["url"], "size": int(item["size"]), "sha256": item["digests"]["sha256"]})
+    return checked(
+        {"name": item["filename"], "url": item["url"], "size": int(item["size"]), "sha256": item["digests"]["sha256"]}
+    )
 
 
 def checked(item: dict) -> dict:
@@ -175,7 +180,7 @@ def intact(item: dict, folder: Path) -> bool:
             digest.update(block)
     if path.stat().st_size == item["size"] and digest.hexdigest() == item["sha256"]:
         return True
-    print(f"      {item['name']} in the folder is not the published file; downloading it again.", flush=True)
+    say(f"      {item['name']} in the folder is not the published file; downloading it again.")
     path.unlink()
     return False
 
@@ -189,9 +194,12 @@ def which_files(wanted: list[tuple[str, str, str]], folder: Path) -> list[dict]:
     except (OSError, ValueError):
         cache = {}
     # An answer kept from before counts only when it names the pinned file.
-    missing = [pin for pin in wanted
-               if not isinstance(cache.get(f"{pin[0]}=={pin[1]}"), dict)
-               or (pin[2] and cache[f"{pin[0]}=={pin[1]}"].get("sha256") != pin[2])]
+    missing = [
+        pin
+        for pin in wanted
+        if not isinstance(cache.get(f"{pin[0]}=={pin[1]}"), dict)
+        or (pin[2] and cache[f"{pin[0]}=={pin[1]}"].get("sha256") != pin[2])
+    ]
     if missing:
         say(f"      Asking pypi.org which files are needed ({len(missing)} package(s)) ...")
 
@@ -206,7 +214,7 @@ def which_files(wanted: list[tuple[str, str, str]], folder: Path) -> list[dict]:
             raise RuntimeError(f"pypi.org did not answer for {pin[0]} {pin[1]}: {problem}")
 
         with ThreadPoolExecutor(max_workers=8) as pool:
-            for pin, item in zip(missing, pool.map(ask, missing)):
+            for pin, item in zip(missing, pool.map(ask, missing), strict=True):
                 cache[f"{pin[0]}=={pin[1]}"] = item
         cache_file.write_text(json.dumps(cache, indent=1), encoding="utf-8")
     return [checked(cache[f"{name}=={version}"]) for name, version, _ in wanted]
@@ -237,7 +245,16 @@ def piece_path(folder: Path, item: dict, number: int) -> Path:
     return folder / f"{item['name']}.part.{number}"
 
 
-def fetch_piece(item: dict, number: int, start: int, length: int, folder: Path, sources: list[str], meter: Meter, stop: threading.Event) -> None:
+def fetch_piece(
+    item: dict,
+    number: int,
+    start: int,
+    length: int,
+    folder: Path,
+    sources: list[str],
+    meter: Meter,
+    stop: threading.Event,
+) -> None:
     path = piece_path(folder, item, number)
     tail = item["url"].split("/packages/", 1)[1]
     problem: Exception | None = None
@@ -289,7 +306,9 @@ def join(item: dict, folder: Path) -> None:
         whole.unlink()
         for number in range(count):
             piece_path(folder, item, number).unlink(missing_ok=True)
-        raise RuntimeError(f"{item['name']} does not match the checksum pypi.org gives for it and was thrown away. Start the setup again.")
+        raise RuntimeError(
+            f"{item['name']} does not match the checksum pypi.org gives for it and was thrown away. Start the setup again."
+        )
     whole.replace(folder / item["name"])
     for number in range(count):
         piece_path(folder, item, number).unlink(missing_ok=True)
@@ -340,13 +359,15 @@ def main() -> int:
 
     stop = threading.Event()
     waiting = {id(item): len(pieces_of(item)) for item in todo}
-    by_id = {id(item): item for item in todo}
     # Small files first, so most packages are complete early; the pieces of
     # the large ones then fill all connections.
     work.sort(key=lambda entry: (entry[0]["size"], entry[0]["name"], entry[1]))
     try:
         with ThreadPoolExecutor(max_workers=connections) as pool:
-            jobs = {pool.submit(fetch_piece, item, number, start, length, folder, sources, meter, stop): item for item, number, start, length in work}
+            jobs = {
+                pool.submit(fetch_piece, item, number, start, length, folder, sources, meter, stop): item
+                for item, number, start, length in work
+            }
             pending = set(jobs)
             while pending:
                 finished = {job for job in pending if job.done()}
@@ -355,7 +376,7 @@ def main() -> int:
                     item = jobs[job]
                     waiting[id(item)] -= 1
                     if waiting[id(item)] == 0:
-                        join(by_id[id(item)], folder)
+                        join(item, folder)
                 pending -= finished
                 meter.show()
                 if pending:

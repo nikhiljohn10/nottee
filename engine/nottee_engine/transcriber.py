@@ -32,6 +32,7 @@ class Transcriber:
             return
         add_nvidia_dll_dirs()
         from faster_whisper import WhisperModel
+
         path = whisper_dir(self.model_name)
         if not (path / "model.bin").is_file():
             raise RuntimeError(f"The Whisper model '{self.model_name}' is not in {path}. Run engine\\setup.cmd.")
@@ -46,35 +47,43 @@ class Transcriber:
                 self.model = WhisperModel(str(path), device=device, compute_type=compute, local_files_only=True)
                 self.device = device
                 self.compute_type = str(getattr(self.model.model, "compute_type", compute))
-                log(f"Whisper {self.model_name} loaded on {device} as {self.compute_type} "
-                    f"in {time.perf_counter() - started:.1f} s")
+                log(
+                    f"Whisper {self.model_name} loaded on {device} as {self.compute_type} "
+                    f"in {time.perf_counter() - started:.1f} s"
+                )
                 if (device, compute) != attempts[0]:
-                    self.notes.append(f"Whisper could not start on {attempts[0][0]} with {attempts[0][1]} "
-                                      f"({last}); it runs on {device} with {compute} instead.")
+                    self.notes.append(
+                        f"Whisper could not start on {attempts[0][0]} with {attempts[0][1]} "
+                        f"({last}); it runs on {device} with {compute} instead."
+                    )
                 return
             except Exception as error:
                 last = f"{type(error).__name__}: {error}"
                 log(f"Whisper failed on {device}/{compute}: {last}")
         raise RuntimeError(f"Whisper could not be loaded: {last}")
 
-    def transcribe(self, audio: np.ndarray, language: str | None, task: str, progress=None,
-                   hints: str = "") -> tuple[list[dict], dict]:
+    def transcribe(
+        self, audio: np.ndarray, language: str | None, task: str, progress=None, hints: str = ""
+    ) -> tuple[list[dict], dict]:
         """audio: float32 mono at 16 kHz. Returns (segments, info). Each
         segment has start, end, text and words (with their own times).
         hints: names and words likely to be said, separated by spaces; Whisper
         then prefers those spellings when it hears them."""
         duration = len(audio) / TARGET_RATE
         if stub_mode():
-            return _stub_transcribe(audio, task), {"language": language or "en", "languageProbability": 1.0,
-                                                   "duration": duration}
+            return _stub_transcribe(audio, task), {
+                "language": language or "en",
+                "languageProbability": 1.0,
+                "duration": duration,
+            }
         self.load()
         segments, info = self.model.transcribe(
             audio,
             task=task,
             language=language,
-            multilingual=language is None,     # detect the language again for every segment
+            multilingual=language is None,  # detect the language again for every segment
             beam_size=5,
-            vad_filter=True,                   # skip silence, where Whisper invents text
+            vad_filter=True,  # skip silence, where Whisper invents text
             condition_on_previous_text=False,  # no carry-over of earlier text
             word_timestamps=True,
             hotwords=hints or None,
@@ -86,18 +95,34 @@ class Transcriber:
                 progress(min(1.0, segment.end / duration))
             if not text:
                 continue
-            words = [{"start": round(float(w.start), 2), "end": round(float(w.end), 2), "word": w.word}
-                     for w in (segment.words or [])]
-            out.append({"start": round(float(segment.start), 2), "end": round(float(segment.end), 2),
-                        "text": text, "words": words})
-        return out, {"language": info.language, "languageProbability": round(float(info.language_probability), 2),
-                     "duration": duration}
+            words = [
+                {"start": round(float(w.start), 2), "end": round(float(w.end), 2), "word": w.word}
+                for w in (segment.words or [])
+            ]
+            out.append(
+                {
+                    "start": round(float(segment.start), 2),
+                    "end": round(float(segment.end), 2),
+                    "text": text,
+                    "words": words,
+                }
+            )
+        return out, {
+            "language": info.language,
+            "languageProbability": round(float(info.language_probability), 2),
+            "duration": duration,
+        }
 
 
-def speech_regions(audio: np.ndarray, rate: int = TARGET_RATE, threshold_db: float = -42.0,
-                   min_gap_s: float = 0.6, min_len_s: float = 0.4) -> list[tuple[float, float]]:
+def speech_regions(
+    audio: np.ndarray,
+    rate: int = TARGET_RATE,
+    threshold_db: float = -42.0,
+    min_gap_s: float = 0.6,
+    min_len_s: float = 0.4,
+) -> list[tuple[float, float]]:
     """Stretches louder than the threshold, by energy. Used by the stand-ins
-    for tests and to measure how much a track holds."""
+    for tests."""
     window = rate // 50
     usable = (len(audio) // window) * window
     if usable == 0:
@@ -133,7 +158,9 @@ def _stub_transcribe(audio: np.ndarray, task: str) -> list[dict]:
         label = "english" if task == "translate" else "spoken"
         text = f"{label} line {index + 1}"
         span = (end - start) / 3
-        words = [{"start": round(start + i * span, 2), "end": round(start + (i + 1) * span, 2), "word": f" {w}"}
-                 for i, w in enumerate(text.split())]
+        words = [
+            {"start": round(start + i * span, 2), "end": round(start + (i + 1) * span, 2), "word": f" {w}"}
+            for i, w in enumerate(text.split())
+        ]
         out.append({"start": round(start, 2), "end": round(end, 2), "text": text, "words": words})
     return out

@@ -372,24 +372,24 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       return;
     }
     mutate(id, (m) => {
-      const tracks = (result && result.tracks) || {};
-      const present = new Set((result && result.present) || []);
+      const tracks = result.tracks || {};
+      const present = new Set(result.present || []);
       const missing = ['mic', 'system'].filter((t) => !present.has(t) && !(tracks[t] && tracks[t].off));
       m.audio = {
         ...(m.audio || {}),
         mic: present.has('mic') ? 'mic.flac' : null,
         system: present.has('system') ? 'system.flac' : null,
         format: 'flac',
-        durationMs: (result && result.durationMs) || 0,
+        durationMs: result.durationMs || 0,
         sampleRate: 16000,
         devices: { mic: (tracks.mic && tracks.mic.device) || '', system: (tracks.system && tracks.system.device) || '' },
         warnings: [...new Set([...warnings, ...missing.map((t) => `${t}-absent`)])],
       };
-      if (result && result.stopReason) m.audio.stopReason = result.stopReason;
+      if (result.stopReason) m.audio.stopReason = result.stopReason;
       m.v2 = { state: present.size ? 'recorded' : 'not-recorded', error: error || (present.size ? '' : 'Nothing was recorded: no audio source could be opened.') };
     });
     broadcast({ type: 'v2:status' });
-    if (transcribe && result && (result.present || []).length) scheduleTranscription(id);
+    if (transcribe && (result.present || []).length) scheduleTranscription(id);
   }
 
   // A meeting that is rejoined within moments continues the same recording,
@@ -1116,7 +1116,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const job = jobs.get(meeting.id);
     return {
       id: meeting.id,
-      title: (meeting.title || '').trim() || (meeting.code ? `Meeting ${meeting.code}` : 'Untitled meeting'),
+      title: format.displayTitle(meeting),
       status: meeting.status,
       platform: meeting.platform || 'google-meet',
       startedAt: meeting.startedAt,
@@ -1133,7 +1133,6 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       lines,
       clusters,
       original: meeting.original || [],
-      captionCount: (meeting.entries || []).length,
       // Until the Whisper transcript exists, Meet's captions are the live view.
       captions: v2view.hasTranscript(meeting) ? [] : (meeting.entries || []).filter((e) => String(e.text || '').trim()).slice(-400)
         .map((e) => ({ seq: e.seq, at: e.at, speaker: format.speakerName(meeting, e.speaker, config.myName || ''), text: e.text })),
@@ -1155,7 +1154,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const headers = { 'Content-Type': AUDIO_TYPES[path.extname(file)], 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
     const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
     if (range && (range[1] || range[2])) {
-      let start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+      const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
       let end = range[1] && range[2] ? Number(range[2]) : size - 1;
       end = Math.min(end, size - 1);
       if (start > end || start >= size) {
@@ -1331,7 +1330,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     try {
       const list = JSON.parse(fs.readFileSync(path.join(root, 'dependencies.json'), 'utf8'));
       const url = String(list.pythonPackages.mirrors[0].url || '');
-      return /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~\/-]*packages\/$/.test(url) ? url : '';
+      return /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9._~/-]*packages\/$/.test(url) ? url : '';
     } catch { return ''; }
   })();
 

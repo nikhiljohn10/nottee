@@ -7,6 +7,8 @@
 //   node test/e2e/run.js
 //
 // Set CHROME_PATH to use a specific Chromium / Chrome for Testing binary.
+// NOTTEE_SHOTS=<folder> saves pictures of the popup and the Setup page there;
+// NOTTEE_KEEP_TMP=1 keeps the temporary hub folder afterwards.
 // (Regular Google Chrome no longer accepts --load-extension; use Chromium.)
 
 const { chromium } = require('playwright');
@@ -245,7 +247,7 @@ function startHub(tmp) {
     step('meeting captured while the hub was down arrived once it was back');
 
     /* --- 7. capture switched off --- */
-    await worker.evaluate(() => chrome.storage.local.set({ settings: { hubUrl: 'http://127.0.0.1:4398', capture: false, autoCaptions: true } }));
+    await worker.evaluate((hubUrl) => chrome.storage.local.set({ settings: { hubUrl, capture: false, autoCaptions: true } }), HUB);
     const page3 = await context.newPage();
     await page3.goto('https://meet.google.com/off-offf-off');
     await page3.evaluate(() => window.mock.join());
@@ -255,7 +257,7 @@ function startHub(tmp) {
     step('nothing is captured when capture is switched off');
 
     /* --- 8. captions button not found: the shortcut is never pressed blind --- */
-    await worker.evaluate(() => chrome.storage.local.set({ settings: { hubUrl: 'http://127.0.0.1:4398', capture: true, autoCaptions: true } }));
+    await worker.evaluate((hubUrl) => chrome.storage.local.set({ settings: { hubUrl, capture: true, autoCaptions: true } }), HUB);
     const page4 = await context.newPage();
     await page4.goto('https://meet.google.com/nob-uttn-nob');
     await page4.evaluate(() => window.mock.join({ button: false }));

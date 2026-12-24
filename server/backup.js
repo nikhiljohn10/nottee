@@ -54,7 +54,6 @@ const MARGIN_BYTES = 200 * 1024 * 1024;
 const MAX_PATH = 250;
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
-const slash = (p) => p.split(path.sep).join('/');
 const inside = (child, parent) => {
   const rel = path.relative(path.resolve(parent), path.resolve(child));
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
@@ -77,7 +76,7 @@ function backupRoot(dir) {
 function listData(dataDir) {
   const out = [];
   const walk = (dir, rel) => {
-    let entries = [];
+    let entries;
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
@@ -292,7 +291,7 @@ function inspect(ctx, action) {
       try { here = fs.statSync(local); } catch { /* not on this PC */ }
       if (here && here.size === file.size && sameTime(here.mtimeMs, file.mtimeMs)) { plan.same += 1; continue; }
       if (here) plan.replaced += 1;
-      plan.copy.push({ ...file, full: path.join(plan.root, ...file.path.split('/')), local });
+      plan.copy.push({ ...file, full, local });
       plan.bytes += Number(file.size) || 0;
     }
     if (plan.replaced) say('requirements', 'warn', `${plan.replaced} file${plan.replaced === 1 ? '' : 's'} on this computer differ${plan.replaced === 1 ? 's' : ''} from the backup and will be replaced by the backup's copy. What is replaced is moved to the trash folder inside the data folder first.`);

@@ -32,7 +32,11 @@ def home_dir() -> Path:
     # Lines end at a line feed; only spaces, tabs and carriage returns are cut
     # from their ends; a control character anywhere makes it unusable.
     line = next((one.strip(" \t\r") for one in text.split("\n") if one.strip(" \t\r")), "")
-    full = re.match(r"^([A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*\\[^\\/])", line) if os.name == "nt" else Path(line).is_absolute()
+    full = (
+        re.match(r"^([A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*\\[^\\/])", line)
+        if os.name == "nt"
+        else Path(line).is_absolute()
+    )
     if line and full and not re.search(r"[\x00-\x1f]", line):
         return Path(os.path.abspath(line))
     return ROOT_DIR
@@ -85,6 +89,7 @@ def db(amplitude: float) -> float:
 
 # --- NVIDIA libraries installed as pip wheels ------------------------------
 
+
 def nvidia_dll_dirs() -> list[Path]:
     base = Path(sysconfig.get_paths()["purelib"]) / "nvidia"
     if not base.is_dir():
@@ -115,17 +120,26 @@ def query_gpu() -> dict | None:
     try:
         out = subprocess.run(
             [exe, "--query-gpu=name,driver_version,memory.total,memory.used", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=15,
+            capture_output=True,
+            text=True,
+            timeout=15,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         parts = [p.strip() for p in out.stdout.strip().splitlines()[0].split(",")]
-        return {"name": parts[0], "driver": parts[1], "memoryTotalMib": int(float(parts[2])),
-                "memoryUsedMib": int(float(parts[3]))}
+        return {
+            "name": parts[0],
+            "driver": parts[1],
+            "memoryTotalMib": int(float(parts[2])),
+            "memoryUsedMib": int(float(parts[3])),
+        }
     except (OSError, subprocess.TimeoutExpired, IndexError, ValueError):
         return None
 
 
 def models_present(model: str = "medium") -> dict:
     whisper = (whisper_dir(model) / "model.bin").is_file() and (whisper_dir(model) / "config.json").is_file()
-    return {"whisper": whisper, "segmentation": segmentation_model().is_file(),
-            "embedding": embedding_model().is_file()}
+    return {
+        "whisper": whisper,
+        "segmentation": segmentation_model().is_file(),
+        "embedding": embedding_model().is_file(),
+    }

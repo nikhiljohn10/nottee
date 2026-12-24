@@ -78,7 +78,7 @@ function speakerOf(meeting, seg, people, myName, numbers) {
 }
 
 // What Meet calls the person at this computer, in the languages seen so far.
-const SELF_WORDS = new Set(['you', 'vous', 'usted', 'você', 'вы', 'あなた', '你', '您']);
+const SELF_WORDS = require('./format').SELF_LABELS;
 
 // When each caption was on screen, in seconds from the start of the
 // recording, in time order. The end Meet reports cannot be trusted: in a real
@@ -244,8 +244,6 @@ function asCaptionShape(meeting, options) {
 function captionHints(meeting) {
   const out = {};
   if (!hasTranscript(meeting) || !(meeting.entries || []).length) return out;
-  const base = Date.parse((meeting.audio && meeting.audio.startedAt) || meeting.startedAt);
-  if (Number.isNaN(base)) return out;
   const captions = captionSpans(meeting).filter((c) => c.name && !SELF_WORDS.has(c.name.toLowerCase()));
   const totals = new Map();
   for (const seg of meeting.segments) {

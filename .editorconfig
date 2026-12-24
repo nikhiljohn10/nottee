@@ -1,0 +1,21 @@
+# Editor settings for every file in nottee. See https://editorconfig.org
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.{py,cs}]
+indent_size = 4
+
+# Windows batch files only work with CRLF line endings.
+[*.cmd]
+end_of_line = crlf
+
+# Two spaces at the end of a line are a line break in Markdown.
+[*.md]
+trim_trailing_whitespace = false

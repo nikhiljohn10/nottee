@@ -53,11 +53,11 @@ public sealed class Paths
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "nottee");
 
         paths.Root = FindRoot();
-        if (paths.Root == "") paths.Problem = "The nottee folder was not found. The app must stay inside the nottee folder (in app\\dist), or NOTTEE_HOME must point to that folder.";
+        if (paths.Root == "") paths.Problem = "The nottee folder was not found. The app must stay inside the nottee folder, or NOTTEE_HOME must point to that folder.";
 
         paths.Port = ReadPort(paths.Root);
 
-        paths.Node = FindNode(paths.Root);
+        paths.Node = FindNode();
         if (paths.Node == "" && paths.Problem == "") paths.Problem = "Node.js was not found. Install Node.js 20 or newer from https://nodejs.org and start nottee again.";
         return paths;
     }
@@ -134,15 +134,9 @@ public sealed class Paths
     private static readonly Regex FullPath = new(@"^([A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*\\[^\\/])", RegexOptions.CultureInvariant);
 
     // nottee runs on the PC's own Node.js (the installer's page "Programs
-    // nottee needs" sees to it). A runtime\node.exe next to nottee, as older
-    // installers left it, still wins when it is there.
-    private static string FindNode(string root)
+    // nottee needs" sees to it).
+    private static string FindNode()
     {
-        if (root != "")
-        {
-            var bundled = Path.Combine(root, "runtime", "node.exe");
-            if (File.Exists(bundled)) return bundled;
-        }
         foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
             try

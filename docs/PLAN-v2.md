@@ -65,6 +65,9 @@ Target machine: Windows 10, GeForce GTX 1080 Ti (11 GB), 64 GB RAM.
 
 ### v1 and v2 side by side
 
+Withdrawn on 24 December 2026 (version 1.1.0): there is no switch. Kept as
+the original plan.
+
 Decided by the owner on 20 December 2026: both versions live under the same
 GUI with a switch, and neither loses any function.
 
@@ -594,9 +597,9 @@ What was decided and why:
   "unknown publisher" appears, and the engine's setup can write its Python
   environment into the program folder. (Since 24 December 2026 the first
   box of the installer also offers an install for all users, which asks for
-  administrator rights. There the `engine` folder is opened to the PC's
-  users so the setup can still write, and all users share one meetings
-  folder. Checked only for the per-user choice; the all-users choice was
+  administrator rights. Up to version 1.3.7 the `engine` folder was opened to the
+  PC's users there; since 1.4.0 the engine's environment is per user. All
+  users share one meetings folder. Checked only for the per-user choice; the all-users choice was
   never run.)
 - **The owner's folder is separate from the program folder.** The installer
   asks for it and writes its place into `nottee.home`. The hub, the engine and
@@ -911,6 +914,57 @@ hands meetings only to that hub. The design and what was checked are in
 - **Not verified:** Firefox; the tray icon's text read by a person; a
   browser that was paired and then had its extension removed and loaded
   again (it gets a new name and has to be paired again).
+
+### Added on 25 December 2026: coding standards and a clean-up pass (version 1.5.1)
+
+No change in what nottee does, apart from one fix in the installer.
+
+- **Fixed: a wrong message at the end of every install.** The installer's
+  page "Programs nottee needs" (new in 1.3.7) showed "Not everything you
+  ticked was installed" with an empty list after an install in which nothing
+  had gone wrong. A condition was written so that Pascal read it differently
+  than meant. Seen in the log of a silent install of the test copy built
+  before the fix; gone in the log of the one built after it. A failed
+  download no longer shows two messages.
+- **What a public repository is expected to have:** `LICENSE` (MIT, as
+  `package.json` already said), `CONTRIBUTING.md`, `SECURITY.md`,
+  `CHANGELOG.md`, `.editorconfig`, line endings fixed in `.gitattributes`, a
+  pull request template and a CI workflow (lint, the tests on Node 20, 22
+  and 24, and a check that the built extension matches `extension/src`).
+  The workflow has never run: nothing was pushed.
+- **Linters.** ESLint 10 for the JavaScript (`eslint.config.js` imports
+  nothing, so there is still nothing to `npm install`; `npm run lint`
+  fetches ESLint with npx) and Ruff for the Python (`ruff.toml`). Both are
+  clean. The Python was formatted by Ruff. The JavaScript was not put
+  through a formatter: Prettier would have rewritten about 8,000 of its
+  12,000 lines, and the GUI has too few tests to check that by more than
+  trust.
+- **Clean-up.** Three read-only reviews (hub and GUI, engine, app with
+  installer and documents) looked for unused code and stale text; each
+  finding was checked against the code before it was applied. Removed:
+  unused variables, parameters, attributes and settings keys; two engine
+  routes, one hub route and one extension message that nothing called; an
+  old one-delay echo helper only a test used; a branch for a bundled
+  Node.js that no install can reach. A test that compared a value with
+  itself now checks the real one. The installer build now builds the
+  extension copies first, and installs `LICENSE`.
+- **Documents** were corrected where they disagreed with the code or with
+  each other (package sizes, the tray icon's colours, how many routes an
+  extension may call, the engine folder in an install for all users).
+- **Left as it is, on purpose:** result fields the engine writes that
+  nothing reads (kept as diagnostics); parameters with a default no caller
+  changes; the pre-flight's own copies of a few engine helpers (it must run
+  before the engine's packages are checked). Found and not changed: a
+  model download that fails during `setup.cmd auto models` still ends with
+  "Setup finished"; the Setup page then shows the model as missing.
+- **Checked:** `npm test` 58 of 58, and 29 of 58 with 29 skipped in a fresh
+  copy of the tracked files without the engine's environment (what the CI
+  will see); the 51 engine unit tests; the pre-flight's self-test; the
+  extension end to end in Chromium, 14 of 14; `npm run test:v2-real`; the
+  app and a test copy of the installer built, installed and removed
+  silently in a temporary folder. **Not checked:** the CI workflow on
+  GitHub, the app's self-test after the two small C# changes, an install
+  through the installer's pages.
 
 ### Deferred to v3: training on the checked lines
 

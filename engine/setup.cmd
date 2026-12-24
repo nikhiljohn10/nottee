@@ -4,7 +4,8 @@ rem Creates a Python 3.11 environment in engine\.venv, installs the pinned
 rem packages from requirements.txt and requirements-gpu.txt into it, and
 rem downloads the Whisper and speaker models into data\models after showing
 rem their size and asking.
-rem Nothing is installed outside the nottee folder. Run it again at any time:
+rem Nothing is installed outside the nottee folder (or, in an install made
+rem for all users, the user's own folder: see below). Run it again at any time:
 rem it reuses the environment and only fetches what is missing.
 rem
 rem While it is under way the file engine\setup.unfinished exists. It is

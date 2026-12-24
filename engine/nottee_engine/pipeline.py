@@ -43,6 +43,7 @@ def emit(progress: float, step: str) -> None:
 
 def split_by_speaker(segment: dict, turns: list[dict]) -> list[dict]:
     """Cut one Whisper line where the speaker changes, using word times."""
+
     def speaker_at(start: float, end: float):
         best, best_overlap = None, 0.0
         for turn in turns:
@@ -65,8 +66,11 @@ def split_by_speaker(segment: dict, turns: list[dict]) -> list[dict]:
     # A word without a speaker belongs to its neighbour.
     for i, label in enumerate(labels):
         if label is None:
-            labels[i] = labels[i - 1] if i > 0 and labels[i - 1] is not None else next(
-                (x for x in labels[i + 1:] if x is not None), None)
+            labels[i] = (
+                labels[i - 1]
+                if i > 0 and labels[i - 1] is not None
+                else next((x for x in labels[i + 1 :] if x is not None), None)
+            )
     groups: list[list[int]] = []
     for i, label in enumerate(labels):
         if groups and labels[groups[-1][-1]] == label:
@@ -95,9 +99,15 @@ def split_by_speaker(segment: dict, turns: list[dict]) -> list[dict]:
     out = []
     for group in again:
         part = [words[i] for i in group]
-        out.append({"start": part[0]["start"], "end": part[-1]["end"],
-                    "text": "".join(w["word"] for w in part).strip(), "words": part,
-                    "cluster": labels[group[0]]})
+        out.append(
+            {
+                "start": part[0]["start"],
+                "end": part[-1]["end"],
+                "text": "".join(w["word"] for w in part).strip(),
+                "words": part,
+                "cluster": labels[group[0]],
+            }
+        )
     return out
 
 
@@ -222,8 +232,12 @@ def process(job: dict) -> dict:
         emit(low, f"Transcribing {label}")
         audio = mic_for_whisper if name == "mic" else tracks[name]
         raw[name], info = transcriber.transcribe(
-            audio, language, task, progress=lambda p, low=low, high=high, label=label: emit(low + (high - low) * p, f"Transcribing {label}"),
-            hints=hints)
+            audio,
+            language,
+            task,
+            progress=lambda p, low=low, high=high, label=label: emit(low + (high - low) * p, f"Transcribing {label}"),
+            hints=hints,
+        )
         detected[name] = info
 
     original = []
@@ -238,8 +252,12 @@ def process(job: dict) -> dict:
             emit(low, step)
             audio = mic_for_whisper if name == "mic" else tracks[name]
             lines, _ = transcriber.transcribe(
-                audio, language, "transcribe",
-                progress=lambda p, low=low, step=step: emit(low + width * p, step), hints=hints)
+                audio,
+                language,
+                "transcribe",
+                progress=lambda p, low=low, step=step: emit(low + width * p, step),
+                hints=hints,
+            )
             low += width
             original += [{"track": name, "start": s["start"], "end": s["end"], "text": s["text"]} for s in lines]
         original.sort(key=lambda s: s["start"])
@@ -257,10 +275,14 @@ def process(job: dict) -> dict:
     samples: dict[int, list[dict]] = {}
     if "system" in tracks:
         emit(0.76, "Finding out who spoke when")
-        turns = speakers.diarize(tracks["system"], progress=lambda p: emit(0.76 + 0.14 * p, "Finding out who spoke when"))
+        turns = speakers.diarize(
+            tracks["system"], progress=lambda p: emit(0.76 + 0.14 * p, "Finding out who spoke when")
+        )
         emit(0.90, "Grouping the voices")
         found = len({t["speaker"] for t in turns})
-        turns = speakers.regroup(tracks["system"], turns, progress=lambda p: emit(0.90 + 0.02 * p, "Grouping the voices"))
+        turns = speakers.regroup(
+            tracks["system"], turns, progress=lambda p: emit(0.90 + 0.02 * p, "Grouping the voices")
+        )
         log(f"speakers: {found} groups from the splitter, {len({t['speaker'] for t in turns})} after grouping by voice")
         emit(0.92, "Taking voice samples")
         samples = speakers.cluster_samples(tracks["system"], turns)
@@ -285,19 +307,40 @@ def process(job: dict) -> dict:
     used = {seg["cluster"] for seg in segments if seg["cluster"] is not None} | set(samples)
     matches = match_clusters(folder, People(Path(job["peopleDir"]))) if job.get("peopleDir") else {}
     for cluster in sorted(used):
-        clusters[str(cluster)] = {"seconds": round(seconds.get(cluster, 0.0), 1),
-                                  "samples": len(samples.get(cluster, [])),
-                                  "match": matches.get(str(cluster))}
+        clusters[str(cluster)] = {
+            "seconds": round(seconds.get(cluster, 0.0), 1),
+            "samples": len(samples.get(cluster, [])),
+            "match": matches.get(str(cluster)),
+        }
 
     main = detected.get("system") or detected.get("mic") or {}
     result = {
         "ok": True,
         "durationMs": int(duration * 1000),
-        "whisper": {"model": transcriber.model_name, "language": job.get("language") or "auto",
-                    "detected": main.get("language"), "task": task, "device": transcriber.device,
-                    "computeType": transcriber.compute_type, "notes": transcriber.notes, "hints": hints,
-                    "finishedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
-        "echo": {k: echo_info.get(k) for k in ("echo", "delayMs", "correlation", "meanEchoShare", "clearShare", "delayMinMs", "delayMaxMs", "delayChanges")},
+        "whisper": {
+            "model": transcriber.model_name,
+            "language": job.get("language") or "auto",
+            "detected": main.get("language"),
+            "task": task,
+            "device": transcriber.device,
+            "computeType": transcriber.compute_type,
+            "notes": transcriber.notes,
+            "hints": hints,
+            "finishedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        },
+        "echo": {
+            k: echo_info.get(k)
+            for k in (
+                "echo",
+                "delayMs",
+                "correlation",
+                "meanEchoShare",
+                "clearShare",
+                "delayMinMs",
+                "delayMaxMs",
+                "delayChanges",
+            )
+        },
         "droppedEchoLines": dropped,
         "segments": segments,
         "original": original,
@@ -311,6 +354,7 @@ def process(job: dict) -> dict:
 def _signs_of_life() -> None:
     """Tell the engine every 10 seconds that this process is still running.
     (Whether the work is getting anywhere is judged from the progress.)"""
+
     def beat() -> None:
         while True:
             time.sleep(10)
@@ -318,6 +362,7 @@ def _signs_of_life() -> None:
                 print(json.dumps({"alive": True}), flush=True)
             except (OSError, ValueError):
                 return
+
     threading.Thread(target=beat, daemon=True).start()
 
 
@@ -363,8 +408,7 @@ def main() -> int:
         process(job)
     except Exception as error:
         log(traceback.format_exc())
-        write_json_atomic(Path(job["dir"]) / "result.json",
-                          {"ok": False, "error": f"{type(error).__name__}: {error}"})
+        write_json_atomic(Path(job["dir"]) / "result.json", {"ok": False, "error": f"{type(error).__name__}: {error}"})
         print(json.dumps({"error": f"{type(error).__name__}: {error}"}), flush=True)
         return 1
     # The result is on disk. Nothing after this point may turn it into a

@@ -21,18 +21,18 @@ from .common import TARGET_RATE, db, log, read_json, write_json_atomic
 
 PEAKS_PER_SECOND = 25
 PEAK_BLOCK = TARGET_RATE // PEAKS_PER_SECOND
-SIGNAL_DB = -50.0            # a block louder than this counts as sound
-SILENT_AFTER_S = 60.0        # warn when a track had no sound in its first minute
+SIGNAL_DB = -50.0  # a block louder than this counts as sound
+SILENT_AFTER_S = 60.0  # warn when a track had no sound in its first minute
 # Warn when the computer's sound was there and then stays away this long. When
 # the owner plugs in a headset, Windows plays through it, but this recording
 # keeps listening to the device it opened: that track is silence from then on.
 # (The microphone is left out: it is quiet for as long as the owner listens.)
 QUIET_AFTER_S = 300.0
 QUIET_TRACKS = ("system",)
-MIC_LOST_AFTER_S = 3.0       # a microphone always delivers; this long without data means it is gone
+MIC_LOST_AFTER_S = 3.0  # a microphone always delivers; this long without data means it is gone
 REOPEN_EVERY_S = 5.0
-LOW_DISK_BYTES = 2 * 1024 ** 3
-STOP_DISK_BYTES = 200 * 1024 ** 2
+LOW_DISK_BYTES = 2 * 1024**3
+STOP_DISK_BYTES = 200 * 1024**2
 TRACKS = ("mic", "system")
 # A chunk that arrives late is held back this long before silence is put in
 # front of it. A chunk is late either because sound is really missing (a
@@ -49,7 +49,7 @@ FOLLOW_EVERY_S = 3.0
 FOLLOW_TRACKS = ("system",)
 PART_NAME = re.compile(r"^(?:mic|system)\.part(\d+)\.flac$")
 MERGE_LOCK = threading.Lock()
-EMPTY_PART_BYTES = 16384      # a FLAC file with a header and no audio is far smaller
+EMPTY_PART_BYTES = 16384  # a FLAC file with a header and no audio is far smaller
 
 
 class Track:
@@ -57,29 +57,28 @@ class Track:
 
     def __init__(self, name: str, folder: Path | None, part: int):
         self.name = name
-        self.folder = folder
         self.source: Source | None = None
         self.device = ""
         self.resampler: MonoResampler | None = None
         self.file = None
         self.path = folder / f"{name}.part{part}.flac" if folder else None
-        self.pos = 0                 # frames placed so far, at the source rate
-        self.written = 0             # frames written, at 16 kHz
+        self.pos = 0  # frames placed so far, at the source rate
+        self.written = 0  # frames written, at 16 kHz
         self.peaks: list[int] = []
         self.remainder = np.zeros(0, dtype=np.int16)
-        self.level = 0.0             # loudest sample of the last moment, 0..1
+        self.level = 0.0  # loudest sample of the last moment, 0..1
         self.heard_at: float | None = None
-        self.attached_at = 0.0       # when the source in use was opened
+        self.attached_at = 0.0  # when the source in use was opened
         self.last_chunk_at: float | None = None
         self.last_chunk_real = time.perf_counter()
         self.gaps = 0
-        self.followed = 0            # how often the track moved to a new default device
-        self.held: list[np.ndarray] = []   # late chunks waiting for the decision
+        self.followed = 0  # how often the track moved to a new default device
+        self.held: list[np.ndarray] = []  # late chunks waiting for the decision
         self.held_frames = 0
         self.held_since = 0.0
-        self.held_lag = 0            # the smallest lag seen while holding, in frames
+        self.held_lag = 0  # the smallest lag seen while holding, in frames
         self.loudest = 0
-        self.state = "absent"        # ok | silent | lost | absent | off
+        self.state = "absent"  # ok | silent | lost | absent | off
         self.open_error = ""
         self.last_reopen = 0.0
 
@@ -176,14 +175,14 @@ class Track:
                 self.held_frames += n
                 self.held_lag = min(self.held_lag, lag)
                 if lag <= tolerance // 2:
-                    self._release(False)       # the device caught up: nothing is missing
+                    self._release(False)  # the device caught up: nothing is missing
                 elif arrived - self.held_since >= HOLD_S:
-                    self._release(True)        # still behind: sound is missing
+                    self._release(True)  # still behind: sound is missing
             elif lag > tolerance:
                 self.held, self.held_frames = [block], n
                 self.held_since, self.held_lag = arrived, lag
             elif -lag > rate // 4:
-                block = block[min(n, -lag):]
+                block = block[min(n, -lag) :]
                 if len(block):
                     self._place(block)
             else:
@@ -217,7 +216,7 @@ class Recorder:
         self.lock = threading.RLock()
         self.thread: threading.Thread | None = None
         self.running = False
-        self.mode = "idle"           # idle | recording | monitor
+        self.mode = "idle"  # idle | recording | monitor
         self.meeting_id = ""
         self.folder: Path | None = None
         self.tracks: dict[str, Track] = {}
@@ -228,9 +227,8 @@ class Recorder:
         self.part = 1
         self.stop_reason = ""
         self.disk_warning = ""
-        self.default_seen: dict[str, str] = {}    # the default device each followed track records
-        self.default_now: dict[str, str] = {}     # what the watcher last read from Windows
-        self.watcher: threading.Thread | None = None
+        self.default_seen: dict[str, str] = {}  # the default device each followed track records
+        self.default_now: dict[str, str] = {}  # what the watcher last read from Windows
         self.last_disk_check = 0.0
 
     def _backend(self):
@@ -252,8 +250,15 @@ class Recorder:
 
     # --- start and stop ---
 
-    def start(self, meeting_id: str, folder: Path | None, mic: str = "", system: str = "",
-              started_at: str = "", monitor: bool = False) -> dict:
+    def start(
+        self,
+        meeting_id: str,
+        folder: Path | None,
+        mic: str = "",
+        system: str = "",
+        started_at: str = "",
+        monitor: bool = False,
+    ) -> dict:
         with self.lock:
             if self.mode == "recording":
                 if not monitor and self.meeting_id == meeting_id:
@@ -282,15 +287,16 @@ class Recorder:
                     track.file.close()
                     track.file = None
                 if track.path is not None and track.path.is_file() and track.path.stat().st_size < 4096:
-                    track.path.unlink()      # an empty part, nothing was recorded into it
+                    track.path.unlink()  # an empty part, nothing was recorded into it
             except Exception:
                 pass
         self.mode = "idle"
         self.tracks = {}
         self.meeting_id = ""
 
-    def _start_locked(self, backend, meeting_id: str, folder: Path | None, mic: str, system: str,
-                      started_at: str, monitor: bool) -> dict:
+    def _start_locked(
+        self, backend, meeting_id: str, folder: Path | None, mic: str, system: str, started_at: str, monitor: bool
+    ) -> dict:
         self.mode = "monitor" if monitor else "recording"
         self.meeting_id = "" if monitor else meeting_id
         self.folder = None if monitor else Path(folder)
@@ -330,19 +336,20 @@ class Recorder:
             self._open_source(track, first=True)
             if track.path is not None:
                 import soundfile as sf
-                track.file = sf.SoundFile(str(track.path), mode="w", samplerate=TARGET_RATE, channels=1,
-                                          format="FLAC", subtype="PCM_16")
+
+                track.file = sf.SoundFile(
+                    str(track.path), mode="w", samplerate=TARGET_RATE, channels=1, format="FLAC", subtype="PCM_16"
+                )
         self.running = True
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
-        self.watcher = threading.Thread(target=self._watch_default, args=(self.thread,), daemon=True)
-        self.watcher.start()
+        threading.Thread(target=self._watch_default, args=(self.thread,), daemon=True).start()
         log(f"{self.mode} started", meeting_id, {n: t.device or t.open_error for n, t in self.tracks.items()})
         return self.status()
 
     def _open_source(self, track: Track, first: bool = False) -> None:
         if self.wanted[track.name] == "none":
-            track.state = "off"      # the owner chose not to record this source
+            track.state = "off"  # the owner chose not to record this source
             return
         backend = self._backend()
         now = backend.clock()
@@ -398,7 +405,7 @@ class Recorder:
             if track.state in ("off", "failed"):
                 continue
             if track.source is None and not now_id:
-                self.default_seen[name] = ""        # no device at all: whatever comes next is new
+                self.default_seen[name] = ""  # no device at all: whatever comes next is new
             elif now_id and now_id != self.default_seen.get(name):
                 if track.source is None:
                     found.append(name)
@@ -427,11 +434,15 @@ class Recorder:
             before = track.device
             self._open_source(track)
             if track.name in found:
-                log(f"{track.name}: a device appeared: {track.device if track.source is not None else 'none that could be opened'}")
+                log(
+                    f"{track.name}: a device appeared: {track.device if track.source is not None else 'none that could be opened'}"
+                )
             if track.name in moved:
                 track.followed += 1
-                log(f"{track.name}: the default device changed from {before or 'none'} to "
-                    f"{track.device if track.source is not None else 'none that could be opened'}")
+                log(
+                    f"{track.name}: the default device changed from {before or 'none'} to "
+                    f"{track.device if track.source is not None else 'none that could be opened'}"
+                )
 
     def _loop(self) -> None:
         backend = self._backend()
@@ -487,9 +498,12 @@ class Recorder:
             # A microphone always delivers. (The second condition only matters
             # for the fast fake devices of the tests, where three seconds on
             # the recording clock are a blink of real time.)
-            if (track.name == "mic" and track.last_chunk_at is not None
-                    and now - track.last_chunk_at > MIC_LOST_AFTER_S
-                    and time.perf_counter() - track.last_chunk_real > min(MIC_LOST_AFTER_S, 0.6)):
+            if (
+                track.name == "mic"
+                and track.last_chunk_at is not None
+                and now - track.last_chunk_at > MIC_LOST_AFTER_S
+                and time.perf_counter() - track.last_chunk_real > min(MIC_LOST_AFTER_S, 0.6)
+            ):
                 lost = True
             if lost:
                 source.stop()
@@ -516,8 +530,7 @@ class Recorder:
         else:
             # There was sound, and now there has been none for a long time
             # (counted from when the device was opened again, if it was away).
-            silent = (track.name in QUIET_TRACKS
-                      and now - max(track.heard_at, track.attached_at) >= QUIET_AFTER_S)
+            silent = track.name in QUIET_TRACKS and now - max(track.heard_at, track.attached_at) >= QUIET_AFTER_S
         if silent:
             track.state = "silent"
         elif track.state in ("silent", "ok"):
@@ -536,7 +549,7 @@ class Recorder:
             self.running = False
             threading.Thread(target=self.stop, daemon=True).start()
         elif free < LOW_DISK_BYTES:
-            self.disk_warning = f"Only {free / 1024 ** 3:.1f} GB of disk space is left on the drive with the recordings."
+            self.disk_warning = f"Only {free / 1024**3:.1f} GB of disk space is left on the drive with the recordings."
         else:
             self.disk_warning = ""
 
@@ -557,18 +570,20 @@ class Recorder:
         if self.mode == "recording" and self.folder is not None:
             # Both files get the same length, so a position means the same
             # moment in each of them.
-            import soundfile as sf
             longest = max([t.written for t in self.tracks.values()] or [0])
             for track in self.tracks.values():
                 recorded = track.resampler is not None
                 result["tracks"][track.name] = {
-                    "recorded": recorded, "device": track.device, "gaps": track.gaps, "off": track.state == "off",
-                    "heard": track.heard_at is not None, "error": track.open_error,
+                    "recorded": recorded,
+                    "device": track.device,
+                    "gaps": track.gaps,
+                    "off": track.state == "off",
+                    "heard": track.heard_at is not None,
+                    "error": track.open_error,
                 }
                 if not recorded and track.path is not None:
                     track.path.unlink(missing_ok=True)
-            result.update(merge_parts(self.folder, self.part, self.offset_s, longest,
-                                      {t.name: t.peaks for t in self.tracks.values() if t.resampler is not None}))
+            result.update(merge_parts(self.folder, self.offset_s, longest))
             result["startedAt"] = self.started_wall
             result["stopReason"] = self.stop_reason
             log("recording stopped", self.meeting_id, f"{result.get('durationMs', 0) / 1000:.1f} s")
@@ -600,44 +615,82 @@ class Recorder:
             tracks = {}
             warnings = []
             for name, track in self.tracks.items():
-                tracks[name] = {"state": track.state, "device": track.device,
-                                "level": round(track.level, 4), "levelDb": round(db(track.level), 1),
-                                "heard": track.heard_at is not None, "gaps": track.gaps, "followed": track.followed}
+                tracks[name] = {
+                    "state": track.state,
+                    "device": track.device,
+                    "level": round(track.level, 4),
+                    "levelDb": round(db(track.level), 1),
+                    "heard": track.heard_at is not None,
+                    "gaps": track.gaps,
+                    "followed": track.followed,
+                }
                 label = "microphone" if name == "mic" else "computer sound"
                 if track.state == "absent":
-                    warnings.append({"code": f"{name}-absent", "text":
-                                     f"The {label} is NOT being recorded: {track.open_error or 'no device was found'}."})
+                    warnings.append(
+                        {
+                            "code": f"{name}-absent",
+                            "text": f"The {label} is NOT being recorded: {track.open_error or 'no device was found'}.",
+                        }
+                    )
                 elif track.state == "lost":
-                    warnings.append({"code": f"{name}-lost", "text":
-                                     f"The {label} device ({track.device}) disappeared. That track is silent until it comes back."})
+                    warnings.append(
+                        {
+                            "code": f"{name}-lost",
+                            "text": f"The {label} device ({track.device}) disappeared. That track is silent until it comes back.",
+                        }
+                    )
                 elif track.state == "failed":
-                    warnings.append({"code": f"{name}-failed", "text":
-                                     f"The {label} is NO LONGER being recorded: it could not be written to disk ({track.open_error})."})
+                    warnings.append(
+                        {
+                            "code": f"{name}-failed",
+                            "text": f"The {label} is NO LONGER being recorded: it could not be written to disk ({track.open_error}).",
+                        }
+                    )
                 elif track.state == "silent" and track.heard_at is None:
-                    warnings.append({"code": f"{name}-silent", "text":
-                                     f"No sound has come from the {label} ({track.device}) since the recording started."})
+                    warnings.append(
+                        {
+                            "code": f"{name}-silent",
+                            "text": f"No sound has come from the {label} ({track.device}) since the recording started.",
+                        }
+                    )
                 elif track.state == "silent":
                     minutes = max(1, int((now - max(track.heard_at, track.attached_at)) // 60))
-                    warnings.append({"code": f"{name}-quiet", "text":
-                                     f"No sound has come from the {label} ({track.device}) for {minutes} "
-                                     f"minute{'' if minutes == 1 else 's'}."
-                                     + (" nottee keeps to the device chosen on the Setup page. If you changed the "
-                                        "loudspeaker or headset in Windows during the meeting, stop the recording, "
-                                        "choose the Windows default on the Setup page and start again."
-                                        if self.wanted.get(name) else "")})
-            notes = [{"code": f"{name}-moved", "text":
-                      f"The {'microphone' if name == 'mic' else 'computer sound'} moved to another device during "
-                      f"this recording ({track.device}). nottee followed it."}
-                     for name, track in self.tracks.items() if track.followed]
+                    warnings.append(
+                        {
+                            "code": f"{name}-quiet",
+                            "text": f"No sound has come from the {label} ({track.device}) for {minutes} "
+                            f"minute{'' if minutes == 1 else 's'}."
+                            + (
+                                " nottee keeps to the device chosen on the Setup page. If you changed the "
+                                "loudspeaker or headset in Windows during the meeting, stop the recording, "
+                                "choose the Windows default on the Setup page and start again."
+                                if self.wanted.get(name)
+                                else ""
+                            ),
+                        }
+                    )
+            notes = [
+                {
+                    "code": f"{name}-moved",
+                    "text": f"The {'microphone' if name == 'mic' else 'computer sound'} moved to another device during "
+                    f"this recording ({track.device}). nottee followed it.",
+                }
+                for name, track in self.tracks.items()
+                if track.followed
+            ]
             if self.disk_warning:
                 warnings.append({"code": "low-disk", "text": self.disk_warning})
-            return {"mode": self.mode, "meetingId": self.meeting_id,
-                    "elapsedS": round(elapsed + self.offset_s, 1), "tracks": tracks, "warnings": warnings,
-                    "notes": notes}
+            return {
+                "mode": self.mode,
+                "meetingId": self.meeting_id,
+                "elapsedS": round(elapsed + self.offset_s, 1),
+                "tracks": tracks,
+                "warnings": warnings,
+                "notes": notes,
+            }
 
 
-def merge_parts(folder: Path, last_part: int | None = None, last_offset_s: float | None = None,
-                last_frames: int | None = None, last_peaks: dict | None = None) -> dict:
+def merge_parts(folder: Path, last_offset_s: float | None = None, last_frames: int | None = None) -> dict:
     """Finish the files of a recording: join the part files of each track
     into <track>.flac. A meeting that was left and joined again has several
     parts; they are joined with silence for the time in between, so positions
@@ -660,6 +713,7 @@ def merge_parts(folder: Path, last_part: int | None = None, last_offset_s: float
 
 def _merge_parts(folder: Path, last_offset_s: float | None, last_frames: int | None) -> dict:
     import soundfile as sf
+
     meta = read_json(folder / "recording.json", {}) or {}
     known = {int(p["part"]): float(p.get("offsetS") or 0.0) for p in (meta.get("parts") or []) if "part" in p}
     present = []
@@ -669,7 +723,9 @@ def _merge_parts(folder: Path, last_offset_s: float | None, last_frames: int | N
     for name in TRACKS:
         final = folder / f"{name}.flac"
         compressed = folder / f"{name}.opus"
-        numbers = sorted(int(m.group(1)) for m in (PART_NAME.match(path.name) for path in folder.glob(f"{name}.part*.flac")) if m)
+        numbers = sorted(
+            int(m.group(1)) for m in (PART_NAME.match(path.name) for path in folder.glob(f"{name}.part*.flac")) if m
+        )
         parts = [(number, folder / f"{name}.part{number}.flac") for number in numbers]
         earlier_file = final if final.is_file() else compressed if compressed.is_file() else None
         if not parts and earlier_file is None:
@@ -711,7 +767,7 @@ def _merge_parts(folder: Path, last_offset_s: float | None, last_frames: int | N
             errors[name] = f"{type(error).__name__}: {error}"
             log(f"{name}: the parts could not be joined ({errors[name]}); they were left as they are")
             if earlier_file is not None:
-                present.append(name)     # what was recorded before is still there
+                present.append(name)  # what was recorded before is still there
                 try:
                     total_frames = max(total_frames, int(sf.info(str(earlier_file)).duration * TARGET_RATE))
                 except Exception:
@@ -719,7 +775,7 @@ def _merge_parts(folder: Path, last_offset_s: float | None, last_frames: int | N
             continue
         usable = (len(data) // PEAK_BLOCK) * PEAK_BLOCK
         blocks = np.abs(data[:usable].astype(np.int32)).reshape(-1, PEAK_BLOCK).max(axis=1) if usable else np.zeros(0)
-        peaks_out[name] = [int(v) >> 7 for v in blocks]      # 0..255
+        peaks_out[name] = [int(v) >> 7 for v in blocks]  # 0..255
         total_frames = max(total_frames, len(data))
         present.append(name)
     if peaks_out:
@@ -741,6 +797,7 @@ def _read_audio(path: Path) -> np.ndarray:
     part. A file that holds audio but cannot be read raises: the caller must
     not go on and replace it with silence."""
     import soundfile as sf
+
     try:
         data, rate = sf.read(str(path), dtype="int16", always_2d=True)
         if rate == TARGET_RATE and data.shape[1] == 1:
@@ -762,7 +819,7 @@ def _read_audio(path: Path) -> np.ndarray:
         except Exception as second:
             raise RuntimeError(f"{path.name} could not be read ({error}; {second})") from second
         if len(data) == 0:
-            raise RuntimeError(f"{path.name} could not be read ({error})")
+            raise RuntimeError(f"{path.name} could not be read ({error})") from error
         log(f"{path.name} was not closed properly; {len(data) / TARGET_RATE:.1f} s were read from it")
         return data
 
@@ -770,6 +827,7 @@ def _read_audio(path: Path) -> np.ndarray:
 def _decode_damaged(path: Path) -> np.ndarray:
     """Whatever can be decoded from a file that ends abruptly."""
     import av
+
     out = []
     with av.open(str(path)) as container:
         stream = container.streams.audio[0]
@@ -788,6 +846,7 @@ def _now_iso() -> str:
 
 def _parse_time(text: str) -> float | None:
     import calendar
+
     try:
         return calendar.timegm(time.strptime(text[:19], "%Y-%m-%dT%H:%M:%S"))
     except (ValueError, TypeError):

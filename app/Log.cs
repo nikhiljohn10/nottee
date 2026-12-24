@@ -16,8 +16,6 @@ public sealed class Log
         try { Directory.CreateDirectory(dir); } catch { }
     }
 
-    public string File => _file;
-
     public void Write(string line)
     {
         lock (_lock)

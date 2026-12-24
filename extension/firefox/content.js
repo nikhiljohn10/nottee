@@ -31,7 +31,7 @@
   const HEARTBEAT_MS = 30000;
 
   const state = {
-    session: null, // { id, startedAt }
+    session: null, // { id }
     starting: false,
     dead: false,
     settings: { capture: true, autoCaptions: true },
@@ -280,7 +280,7 @@
       state.retryAt = Date.now() + 10000;
       return;
     }
-    state.session = { id: reply.id, startedAt };
+    state.session = { id: reply.id };
     state.entries = [];
     state.byElement = new Map();
     state.dirty = new Set();
@@ -412,16 +412,7 @@
     } catch { /* extension was reloaded */ }
   });
 
-  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (message && message.type === 'nottee:probe') {
-      const icon = findIcon(MEET.captionIcons);
-      sendResponse({
-        inCall: Boolean(state.session),
-        lines: state.entries.length,
-        captionsControl: Boolean(icon),
-        captionRegion: Boolean(findRegion()),
-      });
-    }
+  chrome.runtime.onMessage.addListener((message) => {
     if (message && message.type === 'nottee:settings') {
       state.settings = { ...state.settings, ...message.settings };
       state.retryAt = 0;

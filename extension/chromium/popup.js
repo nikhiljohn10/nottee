@@ -10,8 +10,6 @@ const clock = (iso, seconds) => {
 };
 const displayTitle = (m) => (m.title || '').trim() || (m.code ? `Meeting ${m.code}` : 'Untitled meeting');
 
-let hubUrl = 'http://127.0.0.1:4317';
-
 function toMarkdown(meeting) {
   const lines = [`# ${displayTitle(meeting)}`, ''];
   const started = new Date(meeting.startedAt);
@@ -44,7 +42,6 @@ async function download(id) {
 }
 
 function render({ hub, index, settings }) {
-  hubUrl = settings.hubUrl;
   const hubEl = $('hub');
   const connected = Boolean(hub && hub.ok);
   const paired = connected && hub.paired === true;

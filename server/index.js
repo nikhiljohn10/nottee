@@ -32,8 +32,6 @@ const MIME = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.json': 'application/json; charset=utf-8',
 };
 
 function createHub() {
@@ -197,9 +195,9 @@ function createHub() {
   // Guards against other websites talking to the hub from your browser:
   // only the GUI itself, browser extensions and non-browser tools may use the API.
   //
-  // A browser extension gets the two things nottee's own extension needs and
-  // nothing else: asking whether the hub is there, and handing over a
-  // meeting. Any extension can claim to be nottee's (an unpacked extension
+  // A browser extension gets the few things nottee's own extension needs and
+  // nothing else: asking whether the hub is there, pairing, and handing
+  // over a meeting. Any extension can claim to be nottee's (an unpacked extension
   // has no fixed id to check), so reading, deleting, settings and everything
   // under /api/v2 are closed to all of them.
   function extensionMay(method, pathname) {
@@ -273,7 +271,7 @@ function createHub() {
      that only the owner's account can read: a file in the owner's own
      profile (%LOCALAPPDATA%\nottee). The Windows app reads it and hands it to
      its window; a browser gets it once as a cookie, through an address with
-     a code that works one time (see /enter). The two things a browser
+     a code that works one time (see /enter). What a browser
      extension may do (extensionMay) need no key: an extension has no way to
      read the file. Tests keep the key next to their own settings file. */
   const keyFile = process.env.NOTTEE_KEY_FILE
@@ -335,7 +333,7 @@ function createHub() {
     } catch (err) { console.error(`[nottee] The list of paired extensions could not be saved: ${err.message}`); }
   };
   const pairCodes = new Map();   // code -> good until
-  const pairing = { failures: [], refusedAt: 0, refusedClient: '' };
+  const pairing = { failures: [], refusedAt: 0 };
   function pairCode() {
     const now = Date.now();
     for (const [code, until] of pairCodes) if (until < now) pairCodes.delete(code);
@@ -545,9 +543,6 @@ function createHub() {
     }
     if (parts[0] === 'pair' && !hasKey(req)) return send(res, 401, { locked: true, error: 'This page was not opened by nottee.' });
     if (parts[0] === 'pair' && parts[1] === 'code' && method === 'POST') return send(res, 200, pairCode());
-    if (parts[0] === 'pair' && parts.length === 1 && method === 'GET') {
-      return send(res, 200, { paired: paired.map(({ id, name, pairedAt, lastSeen }) => ({ id, name, pairedAt, lastSeen })) });
-    }
     if (parts[0] === 'pair' && parts.length === 2 && method === 'DELETE') {
       const before = paired.length;
       paired = paired.filter((p) => p.id !== parts[1]);
@@ -585,7 +580,6 @@ function createHub() {
         // An extension pushes every few seconds: the window is told once a minute.
         const tell = Date.now() - pairing.refusedAt > 60000;
         pairing.refusedAt = Date.now();
-        pairing.refusedClient = String(req.headers['x-nottee-client'] || '').replace(/[^A-Za-z0-9./ -]/g, '').slice(0, 40);
         if (tell) broadcast({ type: 'paired' });
         return send(res, 401, { pair: true, error: 'This browser extension is not paired with nottee. Open nottee, Setup, and pair it.' });
       }

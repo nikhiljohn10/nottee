@@ -22,7 +22,7 @@ let levels = null;          // latest recorder status pushed by the hub
 const jobs = new Map();     // meeting id -> { progress, step, state }
 const reader = { id: '', view: null, peaks: null, audio: {}, playing: false, span: 0, left: 0, sel: null, cuts: [], savedCuts: '[]', undo: [], redo: [], drafts: new Map(), drag: null, hideCut: false, hear: 'both', current: -1, editing: null, raf: 0, showOriginal: false, canvas: null, keyHandler: null, show: 'both', hasAudio: false };
 const setup = { devices: null, meters: false, test: null, testing: false, log: [], logFor: '', reached: 0 };
-let people = { list: null, samples: new Map(), open: '' };
+const people = { samples: new Map(), open: '' };
 
 const recbar = () => document.getElementById('recbar');
 
@@ -386,7 +386,7 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
     }
     reader.audioKey = `${id}:${audioKey}`;
     reader.peaks = null;
-    let peaks = null;
+    let peaks;
     try { peaks = await ctx.api(`/api/v2/meetings/${id}/peaks`); } catch { peaks = null; }
     if (turn !== ctx.state.turn) {
       // A newer page took over. If it shows this same recording, it gets the waveform.
@@ -1892,7 +1892,7 @@ function speakerPanel(view) {
 export async function renderPeople() {
   const turn = ++ctx.state.turn;
   let data;
-  let storage = null;
+  let storage;
   try {
     [data, storage] = await Promise.all([ctx.api('/api/v2/people'), ctx.api('/api/v2/storage').catch(() => null)]);
   } catch (err) {
@@ -1901,7 +1901,6 @@ export async function renderPeople() {
     return;
   }
   if (turn !== ctx.state.turn) return; // another page was opened meanwhile
-  people.list = data.people;
   const again = () => renderPeople();
   const call = async (path, options, message) => {
     try {

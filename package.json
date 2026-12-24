@@ -1,9 +1,18 @@
 {
   "name": "nottee",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Automatic Google Meet transcripts, kept on your own machine. Browser extension + local hub with a web GUI, optional Google Drive upload and Claude access.",
   "private": true,
   "license": "MIT",
+  "author": "Nikhil John",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nikhiljohn10/nottee.git"
+  },
+  "bugs": {
+    "url": "https://github.com/nikhiljohn10/nottee/issues"
+  },
+  "homepage": "https://github.com/nikhiljohn10/nottee#readme",
   "engines": {
     "node": ">=20"
   },
@@ -14,6 +23,7 @@
     "build:ext": "node scripts/build-extension.js",
     "pack:ext": "node scripts/build-extension.js && node scripts/pack-extension.js",
     "test": "node --test test/*.test.js",
+    "lint": "npx --yes eslint@10.17.0 .",
     "test:e2e": "node test/e2e/run.js",
     "test:v2-real": "node test/v2/real-e2e.js"
   }

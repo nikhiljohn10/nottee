@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import os
 import threading
-from collections import deque
 import time
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -23,7 +23,6 @@ class Source:
     """One input stream. `chunks` receives (clock time, int16 bytes)."""
 
     def __init__(self, kind: str, name: str, rate: int, channels: int):
-        self.kind = kind            # "mic" or "system"
         self.name = name
         self.rate = rate
         self.channels = channels
@@ -56,6 +55,7 @@ class Source:
 
 # --- real devices -----------------------------------------------------------
 
+
 def default_endpoint(flow: int) -> str:
     """The id Windows gives its default playback device (flow 0) or recording
     device (flow 1) at this moment, "" when there is none or it cannot be
@@ -72,8 +72,13 @@ def default_endpoint(flow: int) -> str:
     ole.CLSIDFromString.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(Guid)]
     ole.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
     ole.CoInitializeEx.restype = ctypes.c_long
-    ole.CoCreateInstance.argtypes = [ctypes.POINTER(Guid), ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(Guid),
-                                     ctypes.POINTER(ctypes.c_void_p)]
+    ole.CoCreateInstance.argtypes = [
+        ctypes.POINTER(Guid),
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(Guid),
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
     ole.CoCreateInstance.restype = ctypes.c_long
     ole.CoTaskMemFree.argtypes = [ctypes.c_void_p]
 
@@ -86,19 +91,28 @@ def default_endpoint(flow: int) -> str:
         table = ctypes.cast(ctypes.cast(obj, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
         return ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *argtypes)(table[index])
 
-    started = ole.CoInitializeEx(None, 0)       # 0 or 1: this call counts and is undone below
+    started = ole.CoInitializeEx(None, 0)  # 0 or 1: this call counts and is undone below
     try:
         enumerator = ctypes.c_void_p()
         # MMDeviceEnumerator and its interface IMMDeviceEnumerator.
-        if ole.CoCreateInstance(ctypes.byref(guid("{BCDE0395-E52F-467C-8E3D-C4579291692E}")), None, 23,
-                                ctypes.byref(guid("{A95664D2-9614-4F35-A746-DE8DB63617E6}")),
-                                ctypes.byref(enumerator)) != 0 or not enumerator:
+        if (
+            ole.CoCreateInstance(
+                ctypes.byref(guid("{BCDE0395-E52F-467C-8E3D-C4579291692E}")),
+                None,
+                23,
+                ctypes.byref(guid("{A95664D2-9614-4F35-A746-DE8DB63617E6}")),
+                ctypes.byref(enumerator),
+            )
+            != 0
+            or not enumerator
+        ):
             return ""
         try:
             device = ctypes.c_void_p()
             # GetDefaultAudioEndpoint(flow, role "console").
             found = method(enumerator, 4, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p))(
-                enumerator, flow, 0, ctypes.byref(device))
+                enumerator, flow, 0, ctypes.byref(device)
+            )
             if found != 0 or not device:
                 return ""
             try:
@@ -109,7 +123,7 @@ def default_endpoint(flow: int) -> str:
                 ole.CoTaskMemFree(text)
                 return value
             finally:
-                method(device, 2)(device)           # Release
+                method(device, 2)(device)  # Release
         finally:
             method(enumerator, 2)(enumerator)
     finally:
@@ -118,7 +132,7 @@ def default_endpoint(flow: int) -> str:
 
 
 class WasapiSource(Source):
-    def __init__(self, backend: "WasapiBackend", kind: str, device: dict):
+    def __init__(self, backend: WasapiBackend, kind: str, device: dict):
         super().__init__(kind, str(device["name"]), int(device["defaultSampleRate"]), int(device["maxInputChannels"]))
         self.backend = backend
         self.device = device
@@ -133,9 +147,14 @@ class WasapiSource(Source):
 
         try:
             self.stream = self.backend.pa.open(
-                format=pyaudio.paInt16, channels=self.channels, rate=self.rate,
-                frames_per_buffer=max(256, self.rate // 50), input=True,
-                input_device_index=int(self.device["index"]), stream_callback=callback)
+                format=pyaudio.paInt16,
+                channels=self.channels,
+                rate=self.rate,
+                frames_per_buffer=max(256, self.rate // 50),
+                input=True,
+                input_device_index=int(self.device["index"]),
+                stream_callback=callback,
+            )
         except Exception as error:
             self.error = f"{type(error).__name__}: {error}"
 
@@ -166,6 +185,7 @@ class WasapiBackend:
 
     def __init__(self):
         import pyaudiowpatch as pyaudio
+
         self.pyaudio = pyaudio
         self.pa = pyaudio.PyAudio()
         self.lock = threading.Lock()
@@ -213,10 +233,17 @@ class WasapiBackend:
         found = self._scan()
 
         def row(d, default):
-            return {"name": d["name"], "channels": int(d["maxInputChannels"]),
-                    "rate": int(d["defaultSampleRate"]), "default": bool(default and d["index"] == default["index"])}
-        return {"mic": [row(d, found["mic"]) for d in found["inputs"]],
-                "system": [row(d, found["loopback"]) for d in found["loopbacks"]]}
+            return {
+                "name": d["name"],
+                "channels": int(d["maxInputChannels"]),
+                "rate": int(d["defaultSampleRate"]),
+                "default": bool(default and d["index"] == default["index"]),
+            }
+
+        return {
+            "mic": [row(d, found["mic"]) for d in found["inputs"]],
+            "system": [row(d, found["loopback"]) for d in found["loopbacks"]],
+        }
 
     def open(self, kind: str, wanted: str = "") -> Source | None:
         """The named device, or the Windows default when the name is empty or
@@ -233,12 +260,14 @@ class WasapiBackend:
 
 # --- fake devices for tests -------------------------------------------------
 
+
 class FileSource(Source):
     """Plays a WAV file as if it were a device. A file that ends behaves like
     a loopback device with nothing playing: no more chunks arrive."""
 
-    def __init__(self, backend: "FakeBackend", kind: str, path: Path):
+    def __init__(self, backend: FakeBackend, kind: str, path: Path):
         import soundfile as sf
+
         info = sf.info(str(path))
         super().__init__(kind, f"Fake {kind} ({path.name})", int(info.samplerate), int(info.channels))
         self.backend = backend
@@ -248,6 +277,7 @@ class FileSource(Source):
 
     def start(self) -> None:
         import soundfile as sf
+
         self.data, _ = sf.read(str(self.path), dtype="int16", always_2d=True)
         # All fake devices of one recording play from the same moment, like
         # a microphone and a loudspeaker in one room.
@@ -266,7 +296,7 @@ class FileSource(Source):
         while self.running and sent < len(data):
             due = int((self.backend.clock() - started) * self.rate)
             while sent + step <= due and sent < len(data):
-                block = data[sent: sent + step]
+                block = data[sent : sent + step]
                 sent += len(block)
                 self.chunks.append((started + sent / self.rate, block.tobytes()))
             time.sleep(0.002)
@@ -302,9 +332,16 @@ class FakeBackend:
             path = self.folder / f"{kind}.wav"
             if path.is_file():
                 import soundfile as sf
+
                 info = sf.info(str(path))
-                out[kind].append({"name": f"Fake {kind} ({path.name})", "channels": info.channels,
-                                  "rate": info.samplerate, "default": True})
+                out[kind].append(
+                    {
+                        "name": f"Fake {kind} ({path.name})",
+                        "channels": info.channels,
+                        "rate": info.samplerate,
+                        "default": True,
+                    }
+                )
         return out
 
     def default_id(self, kind: str) -> str:
@@ -330,6 +367,7 @@ def get_backend():
 
 # --- conversion -------------------------------------------------------------
 
+
 class MonoResampler:
     """int16 audio at any rate and channel count -> int16 mono at 16 kHz."""
 
@@ -339,6 +377,7 @@ class MonoResampler:
         self.resampler = None
         if rate != TARGET_RATE:
             import av
+
             self.av = av
             self.resampler = av.AudioResampler(format="s16", layout="mono", rate=TARGET_RATE)
 
@@ -366,6 +405,7 @@ def read_mono16k(path: Path) -> np.ndarray:
     """A recording as float32 mono at 16 kHz (the recorder already writes
     that format; other files are converted)."""
     import soundfile as sf
+
     data, rate = sf.read(str(path), dtype="int16", always_2d=True)
     if rate != TARGET_RATE or data.shape[1] != 1:
         converter = MonoResampler(rate, data.shape[1])
@@ -389,6 +429,7 @@ def compress_track(folder: Path, track: str) -> dict | None:
     browser). The FLAC file is removed only after the Opus file has been read
     back and has the same length."""
     import soundfile as sf
+
     source = folder / f"{track}.flac"
     target = folder / f"{track}.opus"
     if not source.is_file():

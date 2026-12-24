@@ -322,7 +322,7 @@ class Store extends EventEmitter {
     // in another program, folder gone) must never block saving the record.
     writeAtomic(this.filePath(meeting.id), JSON.stringify(meeting, null, 1), { flush: true });
     this.index.set(meeting.id, this.summarize(meeting));
-    let markdown = '';
+    let markdown;
     try {
       markdown = format.toMarkdown(this.effective(meeting), { myName });
       fs.mkdirSync(this.transcriptsDir, { recursive: true });
@@ -357,8 +357,7 @@ class Store extends EventEmitter {
     }
   }
 
-  // Rewrite every Markdown file, e.g. after "my name" changed.
-  // Writes every meeting again. Returns how many Markdown copies could not
+  // Writes every meeting again, e.g. after "my name" changed. Returns how many Markdown copies could not
   // be written (the records themselves are saved either way).
   rebuildAll() {
     let failed = 0;

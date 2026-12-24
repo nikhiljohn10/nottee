@@ -40,7 +40,6 @@ programs.forEach((program, index) => {
     `  Deps[${index}].Installs := ${text(program.installs)};`,
     `  Deps[${index}].RunParams := ${text(run.replace(/^msiexec \/i <file>\s*/, '').replace(/^<file>\s*/, ''))};`,
     `  Deps[${index}].IsMsi := ${/^msiexec /.test(run) ? 'True' : 'False'};`,
-    `  Deps[${index}].NeedsAdmin := ${program.needsAdministrator ? 'True' : 'False'};`,
     `  Deps[${index}].Signer := ${text(/^[A-Za-z0-9 .,&-]*$/.test(program.signedBy || '') ? program.signedBy : '')};`,
   );
 });

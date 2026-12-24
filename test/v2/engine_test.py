@@ -26,9 +26,9 @@ os.environ["NOTTEE_ENGINE_STUB"] = "1"
 os.environ["NOTTEE_FAKE_SPEED"] = "20"
 
 from nottee_engine import api, echo, pipeline  # noqa: E402
+from nottee_engine import recorder as recorder_module  # noqa: E402
 from nottee_engine.audio_io import Source, compress_track, read_mono16k  # noqa: E402
 from nottee_engine.people import AUTO_START, People  # noqa: E402
-from nottee_engine import recorder as recorder_module  # noqa: E402
 from nottee_engine.recorder import Recorder, merge_parts  # noqa: E402
 
 RATE = 16000
@@ -39,6 +39,12 @@ def tone_bursts(seconds: float, rate: int, seed: int, level: float = 0.3) -> np.
     rng = np.random.default_rng(seed)
     gate = np.repeat(rng.random(int(seconds * 4) + 1) > 0.45, rate // 4)[: int(seconds * rate)]
     return (rng.standard_normal(len(gate)) * level * gate).astype(np.float32)
+
+
+def level(samples: np.ndarray, start_s: float, end_s: float) -> float:
+    """How loud a stretch of a 16 kHz track is (root mean square)."""
+    part = samples[int(start_s * RATE) : int(end_s * RATE)]
+    return float(np.sqrt(np.mean(np.square(part, dtype=np.float64))))
 
 
 class Devices:
@@ -80,7 +86,7 @@ class RecorderTests(unittest.TestCase):
     def test_two_tracks_same_length_and_in_sync(self):
         clicks = np.zeros(RATE * 20, dtype=np.float32)
         for second in (1.0, 4.5, 9.25, 13.0, 18.5):
-            clicks[int(second * RATE): int(second * RATE) + 400] = 0.8
+            clicks[int(second * RATE) : int(second * RATE) + 400] = 0.8
         self.devices.write("mic", clicks)
         # The loopback device of a PC is 48 kHz stereo.
         up = np.interp(np.arange(0, len(clicks), RATE / 48000), np.arange(len(clicks)), clicks).astype(np.float32)
@@ -127,7 +133,7 @@ class RecorderTests(unittest.TestCase):
     def test_computer_sound_that_stops_for_a_long_time_is_reported(self):
         # The device that was opened delivers nothing any more. (The limit
         # is 5 minutes; 10 seconds here.)
-        self.devices.write("mic", tone_bursts(4, RATE, 17))         # the microphone is quiet for as long
+        self.devices.write("mic", tone_bursts(4, RATE, 17))  # the microphone is quiet for as long
         self.devices.write("system", tone_bursts(4, RATE, 18))
         limit = recorder_module.QUIET_AFTER_S
         recorder_module.QUIET_AFTER_S = 10.0
@@ -148,7 +154,9 @@ class RecorderTests(unittest.TestCase):
             recorder_module.QUIET_AFTER_S = limit
         self.assertEqual(early["warnings"], [], "no warning before the limit")
         self.assertEqual([w["code"] for w in status["warnings"]], ["system-quiet"])
-        self.assertNotIn("headset", status["warnings"][0]["text"], "the default device is followed, so that is not the reason")
+        self.assertNotIn(
+            "headset", status["warnings"][0]["text"], "the default device is followed, so that is not the reason"
+        )
         self.assertEqual(status["tracks"]["system"]["state"], "silent")
         self.assertTrue(status["tracks"]["system"]["heard"])
 
@@ -184,9 +192,8 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(status["tracks"]["mic"]["state"], "ok")
         mic, system = read_mono16k(self.out / "mic.flac"), read_mono16k(self.out / "system.flac")
         self.assertEqual(len(mic), len(system))
-        level = lambda x, a, b: float(np.sqrt(np.mean(np.square(x[int(a * RATE): int(b * RATE)], dtype=np.float64))))
         self.assertGreater(level(system, 1, 3.5), 0.15, "the loudspeakers before the change")
-        after = level(system, 9, 13)       # white noise loses level when it is brought from 48 to 16 kHz
+        after = level(system, 9, 13)  # white noise loses level when it is brought from 48 to 16 kHz
         self.assertTrue(0.005 < after < 0.05, f"the headset after the change: {after:.4f}")
         self.assertGreater(level(mic, 9, 13), 0.07, "the microphone goes on after the change")
 
@@ -221,7 +228,6 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(status["tracks"]["system"]["followed"], 0)
         mic, system = read_mono16k(self.out / "mic.flac"), read_mono16k(self.out / "system.flac")
         self.assertEqual(len(mic), len(system))
-        level = lambda x, a, b: float(np.sqrt(np.mean(np.square(x[int(a * RATE): int(b * RATE)], dtype=np.float64))))
         self.assertLess(level(mic, 5, 10), 0.001, "silence while there was no microphone")
         self.assertGreater(level(mic, 33, 38), 0.07, "the new microphone is recorded")
         self.assertGreater(level(system, 33, 38), 0.15, "the computer's sound goes on")
@@ -284,7 +290,7 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(track.written, 150 * RATE // 50 + RATE // 2)
         silent = [i for i, peak in enumerate(track.peaks) if peak == 0]
         self.assertEqual(silent, list(range(25, 25 + len(silent))), "the silence sits where the sound was missing")
-        self.assertIn(len(silent), (12, 13))   # 0.5 s at 25 peaks per second
+        self.assertIn(len(silent), (12, 13))  # 0.5 s at 25 peaks per second
 
     def test_no_chunk_is_lost_between_the_device_and_the_recorder(self):
         source = Source("mic", "test", RATE, 1)
@@ -304,7 +310,7 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual([int(at) for at, _ in got], list(range(count)), "every chunk arrives once, in order")
 
     def test_a_microphone_that_disappears_is_reported_and_the_track_stays_aligned(self):
-        self.devices.write("mic", tone_bursts(4, RATE, 2))          # the fake microphone stops after 4 s
+        self.devices.write("mic", tone_bursts(4, RATE, 2))  # the fake microphone stops after 4 s
         self.devices.write("system", tone_bursts(45, RATE, 3))
         status, result = record(Recorder(), self.out, 40)
         self.assertIn("mic-lost", [w["code"] for w in status["warnings"]])
@@ -312,7 +318,9 @@ class RecorderTests(unittest.TestCase):
         mic, system = read_mono16k(self.out / "mic.flac"), read_mono16k(self.out / "system.flac")
         self.assertEqual(len(mic), len(system))
         self.assertGreater(float(np.abs(mic[: 3 * RATE]).max()), 0.05)
-        self.assertEqual(float(np.abs(mic[8 * RATE:]).max()), 0.0, "after the loss the track is silence, not stale sound")
+        self.assertEqual(
+            float(np.abs(mic[8 * RATE :]).max()), 0.0, "after the loss the track is silence, not stale sound"
+        )
 
     def test_a_missing_source_is_reported_and_nothing_is_written_for_it(self):
         self.devices.write("system", tone_bursts(8, RATE, 4))
@@ -345,27 +353,31 @@ class RecorderTests(unittest.TestCase):
         meta = pipeline.read_json(self.out / "recording.json")
         meta["startedAt"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() - first_s - 3)) + ".000Z"
         pipeline.write_json_atomic(self.out / "recording.json", meta)
-        _, second = record(recorder, self.out, first_s + 3 + 5)   # the clock shown continues from the first part
+        _, second = record(recorder, self.out, first_s + 3 + 5)  # the clock shown continues from the first part
         total = second["durationMs"] / 1000
         self.assertGreater(total, first_s + 2 + 4.5, "the time away is part of the recording")
         system = read_mono16k(self.out / "system.flac")
-        gap = system[int((first_s + 0.3) * RATE): int((first_s + 1.8) * RATE)]
+        gap = system[int((first_s + 0.3) * RATE) : int((first_s + 1.8) * RATE)]
         self.assertEqual(float(np.abs(gap).max()), 0.0, "the time away is silence")
-        self.assertGreater(float(np.abs(system[int((total - 3) * RATE):]).max()), 0.05)
+        self.assertGreater(float(np.abs(system[int((total - 3) * RATE) :]).max()), 0.05)
         self.assertEqual(len(pipeline.read_json(self.out / "recording.json")["parts"]), 2)
 
     def _parts(self, seconds=(4, 3), offsets=(0.0, 6.0)):
         """Part files as a recording leaves them when it is never closed."""
         self.out.mkdir(parents=True, exist_ok=True)
         tones = []
-        for number, (length, offset) in enumerate(zip(seconds, offsets), start=1):
+        for number, length in enumerate(seconds, start=1):
             tone = (tone_bursts(length, RATE, 40 + number) * 32767).astype(np.int16)
             tones.append(tone)
             for track in ("mic", "system"):
                 sf.write(str(self.out / f"{track}.part{number}.flac"), tone, RATE, format="FLAC", subtype="PCM_16")
-        pipeline.write_json_atomic(self.out / "recording.json", {
-            "startedAt": "2026-03-02T09:00:00.000Z",
-            "parts": [{"part": n, "offsetS": o} for n, o in enumerate(offsets, start=1)]})
+        pipeline.write_json_atomic(
+            self.out / "recording.json",
+            {
+                "startedAt": "2026-03-02T09:00:00.000Z",
+                "parts": [{"part": n, "offsetS": o} for n, o in enumerate(offsets, start=1)],
+            },
+        )
         return tones
 
     def test_parts_left_by_a_crash_are_joined_each_at_its_place(self):
@@ -379,8 +391,8 @@ class RecorderTests(unittest.TestCase):
         mic, _ = sf.read(str(self.out / "mic.flac"), dtype="int16")
         self.assertEqual(len(mic), 9 * RATE)
         np.testing.assert_array_equal(mic[: 4 * RATE], tones[0])
-        self.assertEqual(int(np.abs(mic[4 * RATE: 6 * RATE]).max()), 0, "the time between the parts is silence")
-        np.testing.assert_array_equal(mic[6 * RATE:], tones[1])
+        self.assertEqual(int(np.abs(mic[4 * RATE : 6 * RATE]).max()), 0, "the time between the parts is silence")
+        np.testing.assert_array_equal(mic[6 * RATE :], tones[1])
         system, _ = sf.read(str(self.out / "system.flac"), dtype="int16")
         self.assertEqual(len(system), 10 * RATE, "the part without a noted start follows what is there")
         self.assertEqual(list(self.out.glob("*.part*.flac")), [])
@@ -452,13 +464,19 @@ class RecorderTests(unittest.TestCase):
         self.assertFalse((self.out / "system.flac").exists())
         second = (tone_bursts(3, RATE, 81, 0.1) * 32767).astype(np.int16)
         sf.write(str(self.out / "system.part2.flac"), second, RATE, format="FLAC", subtype="PCM_16")
-        pipeline.write_json_atomic(self.out / "recording.json", {"startedAt": "2026-03-02T09:00:00.000Z", "parts": [{"part": 1, "offsetS": 0.0}, {"part": 2, "offsetS": 8.0}]})
+        pipeline.write_json_atomic(
+            self.out / "recording.json",
+            {
+                "startedAt": "2026-03-02T09:00:00.000Z",
+                "parts": [{"part": 1, "offsetS": 0.0}, {"part": 2, "offsetS": 8.0}],
+            },
+        )
         result = merge_parts(self.out)
         self.assertNotIn("errors", result)
         joined, _ = sf.read(str(self.out / "system.flac"), dtype="int16")
         self.assertEqual(len(joined), 11 * RATE)
         self.assertGreater(float(np.abs(joined[: 6 * RATE]).max()), 1000, "the first part is still there")
-        np.testing.assert_array_equal(joined[8 * RATE:], second)
+        np.testing.assert_array_equal(joined[8 * RATE :], second)
         self.assertFalse((self.out / "system.opus").exists(), "one file per track is left")
 
     def test_a_recording_that_cannot_start_leaves_the_recorder_free(self):
@@ -468,7 +486,7 @@ class RecorderTests(unittest.TestCase):
         blocked = self.out / "blocked"
         blocked.parent.mkdir(parents=True, exist_ok=True)
         blocked.write_text("a file where the meeting's folder should be")
-        with self.assertRaises(Exception):
+        with self.assertRaises(OSError):
             recorder.start("m1", blocked)
         self.assertEqual(recorder.status()["mode"], "idle")
         # The next meeting is recorded as usual.
@@ -514,12 +532,12 @@ class RecorderTests(unittest.TestCase):
         status = recorder.start("", None, monitor=True)
         self.assertEqual(status["mode"], "monitor")
         loudest = -120.0
-        deadline = time.time() + 5          # generous: the PC may be busy
+        deadline = time.time() + 5  # generous: the PC may be busy
         while loudest <= -60 and time.time() < deadline:
             time.sleep(0.05)
             loudest = max(loudest, recorder.status()["tracks"]["mic"]["levelDb"])
         self.assertGreater(loudest, -60)
-        recorder.start("m1", self.out)       # a real recording takes over from the meters
+        recorder.start("m1", self.out)  # a real recording takes over from the meters
         with self.assertRaises(RuntimeError):
             recorder.start("m2", self.out / "other")
         recorder.stop()
@@ -549,8 +567,8 @@ class EchoTests(unittest.TestCase):
         for start, end in ((12, 16), (30, 33)):
             burst = rng.standard_normal((end - start) * RATE).astype(np.float32)
             burst = np.convolve(burst, np.ones(24) / 24, mode="same") * 1.2
-            owner[start * RATE: end * RATE] = burst
-            system[start * RATE: end * RATE] = 0      # nobody else talks then
+            owner[start * RATE : end * RATE] = burst
+            system[start * RATE : end * RATE] = 0  # nobody else talks then
         room = rng.standard_normal(int(0.12 * RATE)) * np.exp(-np.arange(int(0.12 * RATE)) / (0.03 * RATE)) * 0.2
         room[0] = 1.0
         echoed = np.convolve(system, room)[: len(system)] * gain
@@ -566,7 +584,7 @@ class EchoTests(unittest.TestCase):
 
     def test_delay_is_found(self):
         mic, system, _ = self.make(delay_s=0.07)
-        info = echo.find_delay(mic, system)
+        info = echo.delay_track(mic, system)
         self.assertTrue(info["echo"])
         self.assertLess(abs(info["delayMs"] - 70), 15)
 
@@ -595,9 +613,9 @@ class EchoTests(unittest.TestCase):
         info = {"echo": True, "echoShare": [0.9] * 10 + [0.1] * 10 + [0.6] * 10}
         system = [{"start": 21.0, "end": 25.0, "text": "we need to order twelve new laptops"}]
         mic = [
-            {"start": 2.0, "end": 6.0, "text": "something nobody understands"},          # only echo energy
-            {"start": 12.0, "end": 15.0, "text": "please remember the inspection"},      # the owner
-            {"start": 21.4, "end": 25.2, "text": "We need to order 12 new laptops."},    # same words as the system line
+            {"start": 2.0, "end": 6.0, "text": "something nobody understands"},  # only echo energy
+            {"start": 12.0, "end": 15.0, "text": "please remember the inspection"},  # the owner
+            {"start": 21.4, "end": 25.2, "text": "We need to order 12 new laptops."},  # same words as the system line
         ]
         kept, dropped = pipeline.drop_echo_lines(mic, system, info)
         self.assertEqual(dropped, 2)
@@ -609,8 +627,8 @@ class EchoTests(unittest.TestCase):
         info = {"echo": True, "echoShare": [0.1] * 10 + [0.7] * 10}
         system = [{"start": 2.0, "end": 3.0, "text": "Yes."}, {"start": 12.0, "end": 13.0, "text": "Yes."}]
         mic = [
-            {"start": 3.2, "end": 3.8, "text": "Yes."},      # the owner, right after: hardly any echo was found there
-            {"start": 12.1, "end": 13.1, "text": "Yes."},    # the loudspeaker: most of it was echo
+            {"start": 3.2, "end": 3.8, "text": "Yes."},  # the owner, right after: hardly any echo was found there
+            {"start": 12.1, "end": 13.1, "text": "Yes."},  # the loudspeaker: most of it was echo
         ]
         kept, dropped = pipeline.drop_echo_lines(mic, system, info)
         self.assertEqual(dropped, 1)
@@ -626,7 +644,7 @@ def voice(axis: int, similarity: float = 1.0, other: int = 7, count: int = 3, di
     """`count` embeddings whose cosine with axis `axis` is `similarity`."""
     base = np.zeros(dims, dtype=np.float32)
     base[axis] = similarity
-    base[other] = np.sqrt(max(0.0, 1 - similarity ** 2))
+    base[other] = np.sqrt(max(0.0, 1 - similarity**2))
     return np.stack([unit(base)] * count)
 
 
@@ -685,7 +703,9 @@ class PeopleTests(unittest.TestCase):
         start = self.people.summary()["autoThreshold"]
         self.assertEqual(start, AUTO_START)
         for i in range(7):
-            self.people.add_samples(alice["id"], voice(0, 0.95), refs(f"m{i + 1}", 0), score=start - 0.03, kind="suggestion")
+            self.people.add_samples(
+                alice["id"], voice(0, 0.95), refs(f"m{i + 1}", 0), score=start - 0.03, kind="suggestion"
+            )
         self.assertEqual(self.people.summary()["autoThreshold"], start, "seven confirmations are not enough")
         self.people.add_samples(alice["id"], voice(0, 0.95), refs("m8", 0), score=start - 0.03, kind="suggestion")
         relaxed = self.people.summary()["autoThreshold"]
@@ -707,7 +727,7 @@ class PeopleTests(unittest.TestCase):
     def test_relabelling_replaces_samples_and_unlabelling_removes_them(self):
         alice = self.people.create("Alice")
         self.people.add_samples(alice["id"], voice(0), refs("m1", 0))
-        self.people.add_samples(alice["id"], voice(0, 0.9), refs("m1", 0))      # same speaker, same meeting
+        self.people.add_samples(alice["id"], voice(0, 0.9), refs("m1", 0))  # same speaker, same meeting
         self.assertEqual(len(self.people.samples(alice["id"])), 3)
         self.people.add_samples(alice["id"], voice(0, 0.9), refs("m2", 4))
         self.assertEqual(len(self.people.samples(alice["id"])), 6)
@@ -771,7 +791,7 @@ class RegroupTests(unittest.TestCase):
         t = 0.0
         for index in range(60):
             person = (0, 0, 1, 0, 1, 2)[index % 6]
-            length = 4.0 if index % 5 else 0.6          # some turns are too short for a sample
+            length = 4.0 if index % 5 else 0.6  # some turns are too short for a sample
             turns.append({"start": t, "end": t + length, "speaker": index})
             vectors.append(self.voice(person, 0.5, rng) if length >= 1.0 else None)
             who.append(person)
@@ -780,6 +800,7 @@ class RegroupTests(unittest.TestCase):
 
     def test_fragments_of_one_voice_become_one_group(self):
         from nottee_engine.speakers import regroup_labels
+
         turns, vectors, who = self.meeting()
         labels = regroup_labels(turns, vectors)
         self.assertEqual(len(set(labels)), 3)
@@ -790,6 +811,7 @@ class RegroupTests(unittest.TestCase):
 
     def test_different_voices_stay_apart(self):
         from nottee_engine.speakers import regroup_labels
+
         rng = np.random.default_rng(3)
         turns = [{"start": i * 5.0, "end": i * 5.0 + 4.0, "speaker": i % 2} for i in range(20)]
         vectors = [self.voice(i % 2, 0.5, rng) for i in range(20)]
@@ -797,6 +819,7 @@ class RegroupTests(unittest.TestCase):
 
     def test_a_short_leftover_joins_the_nearest_voice_only_when_close(self):
         from nottee_engine.speakers import regroup_labels
+
         rng = np.random.default_rng(5)
         turns = [{"start": i * 5.0, "end": i * 5.0 + 4.0, "speaker": 0} for i in range(10)]
         vectors = [self.voice(0, 0.5, rng) for _ in range(10)]
@@ -809,9 +832,14 @@ class RegroupTests(unittest.TestCase):
 
     def test_a_turn_without_a_sample_goes_with_its_neighbour(self):
         from nottee_engine.speakers import regroup_labels
+
         rng = np.random.default_rng(1)
-        turns = [{"start": 0.0, "end": 30.0, "speaker": 0}, {"start": 30.4, "end": 30.9, "speaker": 1},
-                 {"start": 100.0, "end": 100.5, "speaker": 2}, {"start": 200.0, "end": 230.0, "speaker": 3}]
+        turns = [
+            {"start": 0.0, "end": 30.0, "speaker": 0},
+            {"start": 30.4, "end": 30.9, "speaker": 1},
+            {"start": 100.0, "end": 100.5, "speaker": 2},
+            {"start": 200.0, "end": 230.0, "speaker": 3},
+        ]
         vectors = [self.voice(0, 0.3, rng), None, None, self.voice(1, 0.3, rng)]
         labels = regroup_labels(turns, vectors)
         self.assertEqual(labels[1], labels[0])
@@ -821,9 +849,10 @@ class RegroupTests(unittest.TestCase):
 class LongTurnTests(unittest.TestCase):
     def test_a_normal_turn_is_embedded_whole_and_a_very_long_one_in_part(self):
         from nottee_engine.speakers import EMBED_MAX_S, turn_audio
+
         audio = np.arange(RATE * 900, dtype=np.float32)
         normal = turn_audio(audio, 10.0, 55.5)
-        np.testing.assert_array_equal(normal, audio[10 * RATE: int(55.5 * RATE)])
+        np.testing.assert_array_equal(normal, audio[10 * RATE : int(55.5 * RATE)])
         whole_minute = turn_audio(audio, 100.0, 100.0 + EMBED_MAX_S)
         self.assertEqual(len(whole_minute), int(EMBED_MAX_S * RATE))
         long = turn_audio(audio, 100.0, 700.0)
@@ -891,16 +920,30 @@ class PipelineTests(unittest.TestCase):
 
     def test_a_line_is_cut_where_the_speaker_changes(self):
         turns = [{"start": 0.0, "end": 2.0, "speaker": 0}, {"start": 2.2, "end": 5.0, "speaker": 1}]
-        segment = {"start": 0.0, "end": 5.0, "text": "good morning thank you very much",
-                   "words": self.words((0.1, "good"), (0.6, "morning"), (2.3, "thank"), (2.8, "you"), (3.3, "very"), (3.8, "much"))}
+        segment = {
+            "start": 0.0,
+            "end": 5.0,
+            "text": "good morning thank you very much",
+            "words": self.words(
+                (0.1, "good"), (0.6, "morning"), (2.3, "thank"), (2.8, "you"), (3.3, "very"), (3.8, "much")
+            ),
+        }
         parts = pipeline.split_by_speaker(segment, turns)
         self.assertEqual([(p["cluster"], p["text"]) for p in parts], [(0, "good morning"), (1, "thank you very much")])
         self.assertEqual(parts[1]["start"], 2.3)
 
     def test_one_stray_word_is_not_a_speaker_change(self):
-        turns = [{"start": 0.0, "end": 1.4, "speaker": 0}, {"start": 1.4, "end": 1.9, "speaker": 1}, {"start": 1.9, "end": 5.0, "speaker": 0}]
-        segment = {"start": 0.0, "end": 4.0, "text": "one two three four five",
-                   "words": self.words((0.1, "one"), (0.7, "two"), (1.45, "three"), (2.0, "four"), (2.6, "five"))}
+        turns = [
+            {"start": 0.0, "end": 1.4, "speaker": 0},
+            {"start": 1.4, "end": 1.9, "speaker": 1},
+            {"start": 1.9, "end": 5.0, "speaker": 0},
+        ]
+        segment = {
+            "start": 0.0,
+            "end": 4.0,
+            "text": "one two three four five",
+            "words": self.words((0.1, "one"), (0.7, "two"), (1.45, "three"), (2.0, "four"), (2.6, "five")),
+        }
         parts = pipeline.split_by_speaker(segment, turns)
         self.assertEqual(len(parts), 1)
         self.assertEqual(parts[0]["cluster"], 0)
@@ -927,7 +970,7 @@ class PipelineTests(unittest.TestCase):
 
         def transcribe(self, audio, language, task, progress=None, hints=""):
             if progress:
-                progress(0.5)       # the stand-in for Whisper reports nothing by itself
+                progress(0.5)  # the stand-in for Whisper reports nothing by itself
             return original_transcribe(self, audio, language, task, progress, hints)
 
         pipeline.emit = lambda progress, step: emitted.append((round(float(progress), 3), step))
@@ -950,7 +993,7 @@ class PipelineTests(unittest.TestCase):
         job_file = folder / "job.json"
         pipeline.write_json_atomic(job_file, {"dir": str(folder)})
         original_emit, argv, beat = pipeline.emit, sys.argv, pipeline._signs_of_life
-        pipeline._signs_of_life = lambda: None      # no thread that prints for the rest of the tests
+        pipeline._signs_of_life = lambda: None  # no thread that prints for the rest of the tests
 
         def emit(progress, step):
             if progress >= 1.0:
@@ -970,8 +1013,13 @@ class PipelineTests(unittest.TestCase):
     def test_cluster_samples_are_saved_merged_and_matched(self):
         folder = Path(tempfile.mkdtemp(prefix="nottee-clu-"))
         try:
-            samples = {0: [{"start": 1.0, "end": 4.0, "embedding": voice(0)[0]}],
-                       1: [{"start": 5.0, "end": 9.0, "embedding": voice(1)[0]}, {"start": 12.0, "end": 15.0, "embedding": voice(1)[0]}]}
+            samples = {
+                0: [{"start": 1.0, "end": 4.0, "embedding": voice(0)[0]}],
+                1: [
+                    {"start": 5.0, "end": 9.0, "embedding": voice(1)[0]},
+                    {"start": 12.0, "end": 15.0, "embedding": voice(1)[0]},
+                ],
+            }
             pipeline.save_clusters(folder, samples)
             embeddings, where = pipeline.load_cluster(folder, 1)
             self.assertEqual(embeddings.shape, (2, 16))

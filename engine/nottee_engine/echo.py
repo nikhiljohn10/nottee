@@ -22,7 +22,7 @@ from .common import TARGET_RATE
 
 FRAME = 512
 HOP = 256
-SMEAR_FRAMES = 14           # about 220 ms of room reverberation
+SMEAR_FRAMES = 14  # about 220 ms of room reverberation
 SMEAR_DECAY = 0.82
 OVERSUBTRACT = 2.5
 FLOOR = 0.05
@@ -40,8 +40,8 @@ TRACK_HOP_S = 2.0
 # recording 95.5% of the windows with sound were above 8; with the tracks
 # paired wrongly (what headphones give) 1.6% were.
 CLEAR_PEAK = 8.0
-ECHO_WINDOWS = 0.3          # this share of clear windows means: loudspeakers
-EARLY_S = 0.05              # the microphone may also be this much early
+ECHO_WINDOWS = 0.3  # this share of clear windows means: loudspeakers
+EARLY_S = 0.05  # the microphone may also be this much early
 
 
 def _peak(mic: np.ndarray, system: np.ndarray, rate: int, max_s: float) -> tuple[int, float]:
@@ -52,7 +52,7 @@ def _peak(mic: np.ndarray, system: np.ndarray, rate: int, max_s: float) -> tuple
     cross = np.fft.rfft(mic, size) * np.conj(np.fft.rfft(system, size))
     cross /= np.maximum(np.abs(cross), 1e-12)
     freq = np.fft.rfftfreq(size, 1.0 / rate)
-    cross[(freq < 200) | (freq > 3800)] = 0      # where speech is
+    cross[(freq < 200) | (freq > 3800)] = 0  # where speech is
     corr = np.fft.irfft(cross, size)
     early, late = int(EARLY_S * rate), int(max_s * rate)
     part = np.concatenate([corr[-early:], corr[: late + 1]])
@@ -68,14 +68,24 @@ def delay_track(mic: np.ndarray, system: np.ndarray, rate: int = TARGET_RATE, ma
     the windows lie. `echo` is False with headphones: then hardly any window
     shows a clear delay."""
     n = min(len(mic), len(system))
-    none = {"echo": False, "correlation": 0.0, "clearShare": 0.0, "delayMs": 0, "delayMinMs": 0, "delayMaxMs": 0,
-            "delayChanges": 0, "delays": [], "hop": int(TRACK_HOP_S * rate), "win": int(TRACK_WIN_S * rate)}
+    none = {
+        "echo": False,
+        "correlation": 0.0,
+        "clearShare": 0.0,
+        "delayMs": 0,
+        "delayMinMs": 0,
+        "delayMaxMs": 0,
+        "delayChanges": 0,
+        "delays": [],
+        "hop": int(TRACK_HOP_S * rate),
+        "win": int(TRACK_WIN_S * rate),
+    }
     if n < rate * 3:
         return {**none, "reason": "too short"}
     win = min(int(TRACK_WIN_S * rate), n)
     hop = int(TRACK_HOP_S * rate)
     starts = list(range(0, n - win + 1, hop))
-    level = np.array([float(np.sqrt(np.mean(np.square(system[a: a + win], dtype=np.float64)))) for a in starts])
+    level = np.array([float(np.sqrt(np.mean(np.square(system[a : a + win], dtype=np.float64)))) for a in starts])
     if level.max() <= 0 or not mic[:n].any():
         return {**none, "reason": "a track is silent", "hop": hop, "win": win}
     # Windows in which the computer played something worth measuring.
@@ -85,7 +95,7 @@ def delay_track(mic: np.ndarray, system: np.ndarray, rate: int = TARGET_RATE, ma
     for k, a in enumerate(starts):
         if not sound[k]:
             continue
-        found[k], quality = _peak(mic[a: a + win], system[a: a + win], rate, max_s)
+        found[k], quality = _peak(mic[a : a + win], system[a : a + win], rate, max_s)
         clear[k] = quality >= CLEAR_PEAK
     share = float(clear.sum() / max(1, sound.sum()))
     info = {**none, "hop": hop, "win": win, "correlation": round(share, 3), "clearShare": round(share, 3)}
@@ -100,23 +110,17 @@ def delay_track(mic: np.ndarray, system: np.ndarray, rate: int = TARGET_RATE, ma
         middle = np.median(np.stack([delays[:-2], delays[1:-1], delays[2:]]), axis=0).astype(np.int64)
         delays = np.concatenate([delays[:1], middle, delays[-1:]])
     steps = np.abs(np.diff(delays))
-    info.update({
-        "echo": True,
-        "delays": [int(d) for d in delays],
-        "delayMs": int(round(float(np.median(found[clear])) * 1000 / rate)),
-        "delayMinMs": int(round(int(delays.min()) * 1000 / rate)),
-        "delayMaxMs": int(round(int(delays.max()) * 1000 / rate)),
-        "delayChanges": int((steps > rate // 100).sum()),
-    })
+    info.update(
+        {
+            "echo": True,
+            "delays": [int(d) for d in delays],
+            "delayMs": int(round(float(np.median(found[clear])) * 1000 / rate)),
+            "delayMinMs": int(round(int(delays.min()) * 1000 / rate)),
+            "delayMaxMs": int(round(int(delays.max()) * 1000 / rate)),
+            "delayChanges": int((steps > rate // 100).sum()),
+        }
+    )
     return info
-
-
-def find_delay(mic: np.ndarray, system: np.ndarray, rate: int = TARGET_RATE, max_s: float = 0.6) -> dict:
-    """Whether the microphone holds the system sound, and the usual delay.
-    `correlation` is the share of windows with a clear delay; near zero
-    means: no echo (headphones)."""
-    info = delay_track(mic, system, rate, max_s)
-    return {k: v for k, v in info.items() if k not in ("delays", "hop", "win")}
 
 
 def align(system: np.ndarray, n: int, track: dict) -> np.ndarray:
@@ -130,7 +134,7 @@ def align(system: np.ndarray, n: int, track: dict) -> np.ndarray:
         b = n if k == len(delays) - 1 else min(n, centre + hop - hop // 2)
         lo, hi = max(a, delay, 0), min(b, len(system) + delay)
         if hi > lo:
-            aligned[lo:hi] = system[lo - delay: hi - delay]
+            aligned[lo:hi] = system[lo - delay : hi - delay]
     return aligned
 
 
@@ -148,8 +152,8 @@ def _istft(spec: np.ndarray, length: int) -> np.ndarray:
     norm = np.zeros(length + FRAME, dtype=np.float32)
     for i in range(len(frames)):
         start = i * HOP
-        out[start: start + FRAME] += frames[i]
-        norm[start: start + FRAME] += window ** 2
+        out[start : start + FRAME] += frames[i]
+        norm[start : start + FRAME] += window**2
     norm[norm < 1e-3] = 1.0
     return (out / norm)[:length]
 
@@ -205,15 +209,15 @@ def remove_echo(mic: np.ndarray, system: np.ndarray, rate: int = TARGET_RATE) ->
         for _ in range(SMEAR_FRAMES):
             tail = np.vstack([np.zeros((1, tail.shape[1]), dtype=tail.dtype), tail[:-1]]) * SMEAR_DECAY
             np.maximum(smeared, tail, out=smeared)
-        mask = 1.0 - OVERSUBTRACT * (smeared ** 2) / np.maximum(mag_m ** 2, 1e-10)
+        mask = 1.0 - OVERSUBTRACT * (smeared**2) / np.maximum(mag_m**2, 1e-10)
         mask = np.clip(mask, FLOOR, 1.0).astype(np.float32)
         # Smooth over neighbouring bands so isolated bins do not chirp.
         mask[:, 1:-1] = (mask[:, :-2] + mask[:, 1:-1] + mask[:, 2:]) / 3.0
         out = _istft(M * mask, len(m))
         keep = min(len(out), block) if end - start > block else len(out)
-        cleaned[start: start + keep] = out[:keep]
+        cleaned[start : start + keep] = out[:keep]
 
-        before = (mag_m ** 2).sum(axis=1)
+        before = (mag_m**2).sum(axis=1)
         after = ((mag_m * mask) ** 2).sum(axis=1)
         for i in range(len(before)):
             second = (start + i * HOP) // rate

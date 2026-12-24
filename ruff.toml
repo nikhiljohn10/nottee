@@ -1,0 +1,23 @@
+# Ruff settings for the Python in engine/ and test/v2.
+# Check:   ruff check .        Format:   ruff format .
+# Ruff is a tool for the developer; the engine does not need it to run.
+target-version = "py311"
+line-length = 120
+extend-exclude = ["engine/.venv", "engine/.wheels", "data", "app", "extension"]
+
+[lint]
+select = [
+  "E", "W",  # pycodestyle
+  "F",       # pyflakes: unused names, undefined names
+  "B",       # bugbear: likely mistakes
+  "UP",      # newer Python syntax
+  "I",       # import order
+  "C4",      # comprehensions
+  "PLE",     # pylint errors
+]
+ignore = [
+  "E501",  # long lines: the formatter wraps what it can; long messages stay whole
+]
+
+[lint.isort]
+known-first-party = ["nottee_engine"]
