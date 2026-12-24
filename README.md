@@ -202,7 +202,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.3.4.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.3.5.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions, the engine's
 source and its own copy of Node. The PC needs neither Node nor the nottee
 source folder afterwards. Build it with (needs
@@ -269,6 +269,11 @@ What it does:
 - **Removes loudspeaker echo.** If you listen through loudspeakers, your
   microphone also hears the others. nottee subtracts them from your track so
   nobody's words appear twice.
+- **Follows your devices.** If you plug in a headset during a call and
+  Windows makes it the default, nottee moves the recording of the computer's
+  sound to it and notes that on the meeting. A microphone that disappears is
+  shown as a warning; when another one appears, nottee picks it up. A device
+  you chose by name on the Setup page is kept.
 - **Splits the others into speakers** ("Speaker 1", "Speaker 2") and shows
   them on a two-lane waveform: you on top, the others below, coloured by
   speaker. Click anywhere to listen.
@@ -408,11 +413,21 @@ Tested on this project's target PC (Windows 10, GTX 1080 Ti):
   track, loudspeaker echo removed, two voices told apart and recognised in a
   second meeting. `npm run test:v2-real` repeats this.
 
+- One real meeting of 88 minutes with loudspeakers was measured afterwards
+  on a copy of its recording. It showed that echo removal had done nothing
+  there, and why; with the fix the echo goes down by about 22 dB on that
+  copy. The numbers are in `docs/REVIEW-2026-12-24.md`.
+- Following a changed output device and finding a microphone again: with
+  simulated devices, and on the real loopback device with a pretended change.
+
 Not tested yet, so treat as unknown until you have tried it:
 
-- A real Google Meet call recorded from start to end.
-- Your real microphone in your room, and echo removal with your real
-  loudspeakers (so far only a simulated room).
+- A real Google Meet call recorded from start to end with this version.
+- Your real microphone with the changed recorder. Tests are not allowed to
+  open the microphone, so the fix for the shifting tracks was tried with
+  simulated devices only.
+- A headset really plugged in, or a microphone really unplugged, during a
+  call.
 - Malayalam in real meetings. One real 30-second sample was translated to
   fluent English; that is encouraging, not a measurement.
 - Recognition of real people across real meetings, and long meetings (clock
@@ -479,8 +494,14 @@ mcp/         MCP server for Claude
 test/        hub tests and the end-to-end harness
 engine/      v2 (Python): nottee_engine/ (recorder, Whisper, echo removal, speakers, voiceprints),
              setup.cmd, preflight.cmd, preflight.py, pinned requirements
+             fetch_wheels.py (downloads the packages so a download can be continued)
+app/         the Windows app and its installer
 docs/        RESEARCH.md: how Carly does it, the options, and why nottee is built this way
-             PLAN-v2.md: the plan for local recording, Whisper and speaker recognition
+             PLAN-v2.md: the plan for local recording, Whisper and speaker recognition,
+             and what was built and verified, version by version
+             REVIEW-2026-12-24.md: the code review, its fixes and the measurements
+             PUBLISHING.md: how to put the extension in the browser stores
+             TEST-AUDIO.md: free recordings on the web for testing
 ```
 
 Edit files in `extension/src`, run `npm run build:ext`, then reload the

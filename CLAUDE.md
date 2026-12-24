@@ -94,7 +94,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (50 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (51 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -271,7 +271,7 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - Write for a reader who was not in the session: plain sentences, no
   shorthand, units on numbers.
 
-## Not yet verified (as of 20 December 2026)
+## Not yet verified (as of 24 December 2026)
 
 - A real Google Meet call. The extension has only run against the simulated
   page. First thing to do on this machine: load the extension, join a call,
@@ -296,6 +296,14 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   real people recognised across meetings, a recording longer than a few
   minutes, the v2 GUI in Firefox. The full list is under "Not verified" in
   `docs/PLAN-v2.md`. Do not describe any of these as working.
+- One real meeting (23 December 2026, 88 minutes, loudspeakers) was recorded
+  by the owner and measured afterwards on a copy. Its findings led to the
+  echo and recorder changes of version 1.3.3. Not done since: a real call
+  recorded with the changed recorder, "Transcribe again" on that meeting,
+  a headset really plugged in or a microphone really unplugged during a call.
+- The engine setup's own download of all packages (about 1.4 GB through
+  `fetch_wheels.py`, with or without the mirror) from start to end. Small
+  sets of packages were downloaded, cut off, continued and installed.
 
 ## v2 constraints (details in `docs/PLAN-v2.md`)
 
@@ -380,7 +388,10 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   Windows which device is the default (`default_endpoint()`), never the
   capture loop itself. Only a track set to "the Windows default" moves; a
   device the owner chose by name is kept. The move is the note
-  `system-moved` on the meeting, not a warning.
+  `system-moved` on the meeting, not a warning. A track without a device
+  is opened again with a fresh device list when Windows names another
+  default for its kind. That reopening closes every stream for a moment,
+  so it must stay tied to such a change and never run on a timer.
 - **The echo delay changes within a meeting.** `echo.py` follows it in
   windows (`delay_track()`); never go back to one delay for a whole
   recording. `CLEAR_PEAK`, `ECHO_WINDOWS`, and `OWN_SHARE` and `OWN_WORDS`

@@ -703,6 +703,37 @@ where a browser exists.
   without Python 3.11; what each browser shows when the button opens
   it; Chrome (not installed on this PC); Vivaldi.
 
+### Added on 24 December 2026: a setup that can be paused and continued (versions 1.3.2 and 1.3.3)
+
+The owner stopped a running setup and got a crash text; then asked for a
+progress bar, a pause, and a download that continues.
+
+- **An unfinished setup is not an installed engine.** `setup.cmd` leaves
+  `engine\setup.unfinished` from its start until the packages are installed
+  and load. While it is there the engine is not started, and the Setup page
+  offers "Continue the setup".
+- **nottee downloads the packages itself** (`engine/fetch_wheels.py`, only
+  the standard library and pip's own copy of `packaging`): into
+  `engine\.wheels`, in pieces of 8 MB fetched 16 at a time, each piece
+  continued after a pause, each file checked against the SHA-256 that
+  pypi.org publishes, then installed without the network. pip's own download
+  is the fallback. The folder is removed when the setup has finished.
+- **Progress** on the Setup page: a bar, megabytes, speed, time left. Pause
+  ends the setup's processes; continuing carries on at the same byte.
+- **A mirror, only when ticked.** Measured on the owner's line (34 Mbit/s):
+  the official file server gave 60 to 80 kB/s per connection and 150 to 530
+  kB/s with 16 to 32 connections; a mirror at Tsinghua University gave 1.4
+  to 3.4 MB/s. The tick box is off by default and not remembered; the
+  checksums still come from pypi.org.
+- **Verified.** With a stand-in script in `npm test` and in the browser
+  (start, progress, pause, continue, an error, a restart with an unfinished
+  setup). The downloader for real on three packages (42 MB): cut off at 3.2
+  MB, continued from there, installed; through the mirror in 29 seconds
+  where the official server took 259. The owner paused and continued a real
+  setup once with the first version of the downloader.
+- **Not verified.** The whole 1.4 GB from start to end with the downloader
+  as it is now, on the official server or the mirror.
+
 ### Added on 24 December 2026: review and fixes (version 1.2.1)
 
 Five reviewers read the whole code base; the findings are in
@@ -803,6 +834,12 @@ Tried with fake devices and, with a pretended change, on the real loopback
 device; never with a headset really plugged in during a call. Details:
 `docs/REVIEW-2026-12-24.md`, "E2 fixed in version 1.3.4".
 
+Version 1.3.5 adds the other half: a track that has no device (it
+disappeared, or there was none) is opened again with a fresh device list
+when Windows names another default for its kind. Before, the recorder
+looked in the device list it had read at the start, so a microphone plugged
+in later, or one that came back under another name, was never found.
+
 ### Deferred to v3: training on the checked lines
 
 The owner's plan: listen to each line, choose whether Meet or Whisper was
@@ -830,8 +867,9 @@ before it is exported (today retention does not look at reviews).
   from Windows 10 version 2004 through a different API than the capture
   library uses; it needs a small native helper. Until then everything the
   default output plays is recorded, including notification sounds.
-- **A local cache of the wheels** (risk table). The versions are pinned and
-  pip keeps its own cache, but no copy is kept in the project.
+- **A lasting local copy of the wheels** (risk table). The versions are
+  pinned, and the setup downloads the files into `engine\.wheels`, but it
+  removes that folder when it has finished.
 - **`large-v3`.** The setting accepts it and the code paths are the same, but
   the model was not downloaded or run.
 
@@ -848,6 +886,11 @@ before it is exported (today retention does not look at reviews).
   the engine being killed in the middle of a real recording (the code paths
   exist and the first two are covered with fake devices where possible).
 - The GUI in Firefox, and with a screen reader.
+- The recorder as changed in versions 1.3.3 to 1.3.5 on a real call: late
+  chunks held back, a headset really plugged in, a microphone really
+  unplugged and another one plugged in.
+- "Transcribe again" on the real meeting of 23 December 2026 with the new
+  echo removal (measured on a copy only).
 - The pass checks of Phases 2 to 5.
 
 ## Risks

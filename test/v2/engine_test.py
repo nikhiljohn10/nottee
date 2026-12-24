@@ -190,6 +190,42 @@ class RecorderTests(unittest.TestCase):
         self.assertTrue(0.005 < after < 0.05, f"the headset after the change: {after:.4f}")
         self.assertGreater(level(mic, 9, 13), 0.07, "the microphone goes on after the change")
 
+    def test_a_microphone_that_comes_back_as_another_device_is_found(self):
+        # The microphone disappears after 3 seconds. Once that is reported,
+        # another one is plugged in and Windows makes it the default. (With
+        # the fast clock of the tests the loss is noticed at about 15 s.)
+        rng = np.random.default_rng(8)
+        self.devices.write("mic", (rng.standard_normal(RATE * 3) * 0.1).astype(np.float32))
+        self.devices.write("system", (rng.standard_normal(RATE * 70) * 0.2).astype(np.float32))
+        self.devices.write("usbmic", (rng.standard_normal(RATE * 70) * 0.1).astype(np.float32))
+        recorder = Recorder()
+        recorder.start("m1", self.out)
+        lost, plugged = None, False
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            status = recorder.status()
+            if lost is None and status["tracks"]["mic"]["state"] == "lost":
+                lost = status
+            if lost and not plugged:
+                (self.devices.folder / "mic.default").write_text("usbmic", encoding="utf-8")
+                plugged = True
+            if status["elapsedS"] >= 40:
+                break
+            time.sleep(0.02)
+        recorder.stop()
+        self.assertIsNotNone(lost, "the loss was reported first")
+        self.assertEqual([w["code"] for w in lost["warnings"]], ["mic-lost"])
+        self.assertEqual(status["tracks"]["mic"]["state"], "ok")
+        self.assertIn("usbmic.wav", status["tracks"]["mic"]["device"])
+        self.assertEqual(status["warnings"], [])
+        self.assertEqual(status["tracks"]["system"]["followed"], 0)
+        mic, system = read_mono16k(self.out / "mic.flac"), read_mono16k(self.out / "system.flac")
+        self.assertEqual(len(mic), len(system))
+        level = lambda x, a, b: float(np.sqrt(np.mean(np.square(x[int(a * RATE): int(b * RATE)], dtype=np.float64))))
+        self.assertLess(level(mic, 5, 10), 0.001, "silence while there was no microphone")
+        self.assertGreater(level(mic, 33, 38), 0.07, "the new microphone is recorded")
+        self.assertGreater(level(system, 33, 38), 0.15, "the computer's sound goes on")
+
     def test_an_output_device_chosen_by_name_is_kept(self):
         rng = np.random.default_rng(6)
         self.devices.write("mic", (rng.standard_normal(RATE * 30) * 0.1).astype(np.float32))

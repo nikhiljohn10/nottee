@@ -322,7 +322,7 @@ class Recorder:
 
         self.t0 = backend.clock()
         self.tracks = {}
-        self.default_seen = {name: self._default_id(backend, name) for name in FOLLOW_TRACKS}
+        self.default_seen = {name: self._default_id(backend, name) for name in TRACKS}
         self.default_now = dict(self.default_seen)
         for name in TRACKS:
             track = Track(name, self.folder, self.part)
@@ -378,18 +378,33 @@ class Recorder:
         backend = self._backend()
         while self.running and self.thread is loop:
             time.sleep(FOLLOW_EVERY_S / max(1.0, getattr(backend, "speed", 1.0)))
-            for name in FOLLOW_TRACKS:
+            for name in TRACKS:
                 self.default_now[name] = self._default_id(backend, name)
 
     def _follow_default(self) -> None:
         """Move to the new default device when Windows changed it. All
         sources are opened again: the device list is only read anew while no
         stream is open. Each track's timeline continues at the clock, so the
-        moment of the change is silence of the right length in both."""
-        moved = [name for name in FOLLOW_TRACKS
-                 if name in self.tracks and self.wanted[name] == "" and self.tracks[name].state not in ("off", "failed")
-                 and self.default_now.get(name) and self.default_now[name] != self.default_seen.get(name)]
-        if not moved:
+        moment of the change is silence of the right length in both.
+
+        The same is done for a track that has no device (it disappeared, or
+        there was none): without a new device list a device that was plugged
+        in since, or that came back under another name, is never found. It
+        is done only when Windows names another default, not every few
+        seconds, because it interrupts the other track for a moment."""
+        moved, found = [], []
+        for name, track in self.tracks.items():
+            now_id = self.default_now.get(name)
+            if track.state in ("off", "failed"):
+                continue
+            if track.source is None and not now_id:
+                self.default_seen[name] = ""        # no device at all: whatever comes next is new
+            elif now_id and now_id != self.default_seen.get(name):
+                if track.source is None:
+                    found.append(name)
+                elif name in FOLLOW_TRACKS and self.wanted[name] == "":
+                    moved.append(name)
+        if not moved and not found:
             return
         backend = self._backend()
         for track in self.tracks.values():
@@ -404,13 +419,15 @@ class Recorder:
             backend.refresh()
         except Exception as error:
             log(f"device list: {type(error).__name__}: {error}")
-        for name in moved:
+        for name in moved + found:
             self.default_seen[name] = self.default_now[name]
         for track in self.tracks.values():
             if track.state in ("off", "failed"):
                 continue
             before = track.device
             self._open_source(track)
+            if track.name in found:
+                log(f"{track.name}: a device appeared: {track.device if track.source is not None else 'none that could be opened'}")
             if track.name in moved:
                 track.followed += 1
                 log(f"{track.name}: the default device changed from {before or 'none'} to "
