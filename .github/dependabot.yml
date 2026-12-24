@@ -1,0 +1,16 @@
+# Dependabot opens a pull request when one of the GitHub actions the
+# workflows use has a new release. Nothing else is given to it on purpose:
+# the Python packages are pinned as one resolved set (cuDNN must stay at
+# 9.10.2) and Windows App SDK stays on the 1.8 line; see CLAUDE.md.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # A release has to be a week old before it is proposed.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']

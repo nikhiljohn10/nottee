@@ -71,5 +71,20 @@ environment variables listed in CLAUDE.md. Do not point a test at `data/`.
   the two manifests.
 - Add a line to [CHANGELOG.md](CHANGELOG.md) under "Unreleased".
 
+## Releasing (maintainer)
+
+1. Raise the version in `package.json` and `app/nottee.csproj`, and give
+   it a section in `CHANGELOG.md`.
+2. Push a tag of that version, for example `v1.5.2`.
+3. The release workflow builds the installer and the two extension
+   packages on a clean Windows machine and puts them into a **draft**
+   release with their SHA-256 checksums. It stops if the tag and the files
+   name different versions.
+4. Look at the draft on the Releases page and publish it by hand.
+
+The installer is not code-signed. Anyone can check that a file was built by
+the workflow from that tag with
+`gh attestation verify <file> --repo nikhiljohn10/nottee`.
+
 By contributing you agree that your work is published under the
 [MIT licence](LICENSE).

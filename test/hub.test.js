@@ -3,6 +3,7 @@
 // stand-in for Google's endpoints) and the MCP server. Run with: npm test
 
 const test = require('node:test');
+const releaseNotes = require('../scripts/release-notes.js');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -948,4 +949,13 @@ test('a hub started by the Windows app (--managed) leaves when the app closes it
   const code = await Promise.race([closed, new Promise((resolve) => setTimeout(() => resolve('still running'), 9000))]);
   if (code === 'still running') child.kill();
   assert.equal(code, 0, 'the hub leaves by itself once the input is closed');
+});
+
+test('the release text comes from the changelog, and only for the version in the files', () => {
+  const version = require('../package.json').version;
+  const text = releaseNotes.notes('v' + version);
+  assert.match(text, /^### /);
+  assert.doesNotMatch(text, /^## /m);
+  assert.throws(() => releaseNotes.notes(version), /not a version tag/);
+  assert.throws(() => releaseNotes.notes('v0.0.1'), /package\.json says/);
 });

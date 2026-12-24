@@ -1,0 +1,31 @@
+name: Package check
+
+# Looks the pinned Python packages of the engine up in the OSV database of
+# known weaknesses, every week and whenever a requirement file changes.
+# It only reports. A version is changed by hand: the whole set has to be
+# resolved again, and cuDNN must stay at 9.10.2 (see CLAUDE.md).
+# The NuGet packages of the Windows app are not covered: the scanner needs a
+# lock file for them.
+on:
+  schedule:
+    - cron: '41 4 * * 1'
+  push:
+    branches: [main]
+    paths: ['engine/requirements*.txt', '.github/workflows/packages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@b063649de1d90608953d3544d68935524358a428 # v2.8.1
+    with:
+      scan-args: |-
+        --lockfile=requirements.txt:engine/requirements.txt
+        --lockfile=requirements.txt:engine/requirements-gpu.txt
+        --lockfile=requirements.txt:engine/requirements-tools.txt

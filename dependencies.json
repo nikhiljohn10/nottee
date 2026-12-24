@@ -176,7 +176,9 @@
       { "name": "Inno Setup", "version": "6", "usedFor": "Builds the installer.", "site": "https://jrsoftware.org/isinfo.php" },
       { "name": "Playwright with Chromium", "version": "any current", "usedFor": "The extension's end-to-end test only.", "site": "https://playwright.dev/" },
       { "name": "ESLint", "version": "10.17.0", "usedFor": "Checks the JavaScript (npm run lint fetches it with npx).", "site": "https://eslint.org/" },
-      { "name": "Ruff", "version": "0.17.8", "usedFor": "Checks and formats the Python.", "site": "https://docs.astral.sh/ruff/" }
+      { "name": "Ruff", "version": "0.17.8", "usedFor": "Checks and formats the Python.", "site": "https://docs.astral.sh/ruff/" },
+      { "name": "web-ext", "version": "10.10.0", "usedFor": "Mozilla's linter for the Firefox copy of the extension (CI only).", "site": "https://github.com/mozilla/web-ext" },
+      { "name": "zizmor", "version": "1.33.1", "usedFor": "Checks the GitHub workflow files (CI only).", "site": "https://docs.zizmor.sh/" }
     ]
   }
 }

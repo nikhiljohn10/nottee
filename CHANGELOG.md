@@ -8,6 +8,13 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+### Added
+- CI also builds the Windows app, runs Mozilla's add-on linter on the
+  Firefox copy and checks the workflow files; CodeQL code scanning; a weekly
+  check of the pinned Python packages; Dependabot for the workflow actions.
+- A release workflow: a version tag builds the installer and the extension
+  packages into a draft release with checksums and a build attestation.
+
 ## 1.5.2 - 2026-12-25
 
 ### Fixed

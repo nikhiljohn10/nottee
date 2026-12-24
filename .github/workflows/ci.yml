@@ -23,12 +23,15 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false
       - name: JavaScript (ESLint)
         run: npm run lint
       - name: Python (Ruff)
         run: |
           pipx run ruff==0.17.8 check .
           pipx run ruff==0.17.8 format --check .
+      - name: Workflow files (zizmor)
+        run: pipx run zizmor==1.33.1 --offline .github
       - name: The built extension matches extension/src
         run: |
           npm run build:ext
@@ -48,6 +51,40 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
+          package-manager-cache: false
       # The hub has no packages to install. Without engine\.venv the tests of
       # the recording side that need the Python engine are skipped.
       - run: npm test
+
+  extension:
+    name: Firefox add-on lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # Mozilla's own linter, the one addons.mozilla.org runs on an upload.
+      - run: npx --yes web-ext@10.10.0 lint --source-dir extension/firefox
+
+  app:
+    name: Windows app
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: |
+          & app\build.cmd
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: C# formatting
+        run: dotnet format app\nottee.csproj --verify-no-changes --no-restore --severity warn
+        env:
+          NUGET_PACKAGES: ${{ github.workspace }}\app\.packages

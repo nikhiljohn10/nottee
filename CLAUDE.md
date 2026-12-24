@@ -113,6 +113,7 @@ dependencies.json   the public list of everything nottee downloads or expects on
                     the PC: programs, pinned packages, models, the mirror
 scripts/make-installer-deps.js   makes app/installer/deps.generated.iss from it
 scripts/build-extension.js, pack-extension.js   behind build:ext and pack:ext
+scripts/release-notes.js   checks a release tag against the files; the release text
 eslint.config.js, ruff.toml, .editorconfig, .github/workflows/ci.yml   lint settings and CI
 app/installer/      nottee.iss (Inno Setup script); out/ and deps.generated.iss are gitignored
 app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
@@ -344,10 +345,24 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   `ruff format .` after a Python change. Both must stay clean; the CI
   workflow (`.github/workflows/ci.yml`) runs them, the tests on Node 20, 22
   and 24, and checks that the built extension matches `extension/src`.
+  It also builds the Windows app, runs Mozilla's `web-ext lint` on the
+  Firefox copy and `zizmor` on the workflow files.
   `eslint.config.js` imports nothing on purpose, so there is still nothing
   to `npm install`. Ruff is a developer's tool and is not in the engine's
   requirement files.
 - A change a user would notice gets a line in `CHANGELOG.md`.
+- **Workflows** (`.github/workflows`): `ci.yml`, `codeql.yml` (code
+  scanning), `packages.yml` (weekly check of the pinned Python packages; it
+  only reports), `release.yml`. Every action is pinned to a commit; keep it
+  so, and keep `permissions: contents: read` at the top of each file.
+  Dependabot (`.github/dependabot.yml`) is given the actions only, never
+  the Python packages or the NuGet packages.
+- **A release is made by a version tag** (`v1.5.2`): `release.yml` builds
+  the installer and the extension packages and makes a *draft* release;
+  `scripts/release-notes.js` stops it unless the tag, `package.json`,
+  `app/nottee.csproj` and `CHANGELOG.md` name the same version. Pushing a
+  tag is publishing: never push one without the owner saying so. No
+  workflow has run yet; nothing was pushed.
 - The owner prefers that you decide and move on. State the choice and the
   reason in one line instead of asking, unless the choice risks their data or
   cannot be undone.
