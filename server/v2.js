@@ -29,7 +29,9 @@ const RECOVER_MS = Number(process.env.NOTTEE_V2_RECOVER_MS || 15000);
 function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onTranscribed = () => {} }) {
   const root = configFile.ROOT;
   const python = process.env.NOTTEE_ENGINE_PYTHON || path.join(root, 'engine', '.venv', 'Scripts', 'python.exe');
-  const token = crypto.randomBytes(24).toString('hex');
+  // A new one for every start of the engine (startEngine): a token that
+  // another program on this PC may have seen is worth nothing afterwards.
+  let token = crypto.randomBytes(24).toString('hex');
   const engine = { state: 'off', child: null, error: '', log: [], health: null, restarts: 0, stopping: false, starting: null };
   const recording = { id: '', manual: false, status: null, starting: false, lastSound: 0, warnings: new Set() };
   const monitor = { on: false, until: 0 };
@@ -106,7 +108,11 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     engine.state = 'starting';
     engine.error = '';
     engine.stopping = false;
+    token = crypto.randomBytes(24).toString('hex');
     engine.starting = new Promise((resolve, reject) => {
+      // The token goes only to our own engine: nothing is asked on the port
+      // before this child said that it listens there.
+      let listening = false;
       const child = spawn(python, ['-m', 'nottee_engine', '--port', String(enginePort()), '--data', store.dataDir], {
         cwd: path.join(root, 'engine'),
         env: { ...process.env, NOTTEE_ENGINE_TOKEN: token, NOTTEE_ENGINE_WATCH_PARENT: '1', NOTTEE_ENGINE_HUB_PID: String(process.pid), PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' },
@@ -119,6 +125,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       child.stderr.on('data', (text) => {
         for (const line of String(text).split(/\r?\n/)) {
           if (!line.trim()) continue;
+          if (/listening on 127\.0\.0\.1:/.test(line)) listening = true;
           engine.log.push(line);
           if (engine.log.length > 60) engine.log.shift();
           if (process.env.NOTTEE_ENGINE_LOG) console.error(line);
@@ -156,6 +163,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       const probe = async () => {
         if (settled) return;
         try {
+          if (!listening || engine.child !== child) throw new Error('not listening yet');
           engine.health = await call('GET', '/health');
           engine.state = 'ready';
           engine.restarts = 0;
@@ -518,7 +526,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const spec = {
       meetingId: id,
       dir: audioDir(id),
-      language: typeof options.language === 'string' && options.language ? options.language : (meeting.whisperOptions && meeting.whisperOptions.language) || cfg.language,
+      language: typeof options.language === 'string' && /^(auto|[a-z]{2,3})$/.test(options.language) ? options.language : (meeting.whisperOptions && meeting.whisperOptions.language) || cfg.language,
       task: TASKS.has(options.task) ? options.task : (meeting.whisperOptions && meeting.whisperOptions.task) || cfg.task,
       keepOriginal: typeof options.keepOriginal === 'boolean' ? options.keepOriginal : Boolean(cfg.keepOriginal),
       model: cfg.model,
@@ -1198,7 +1206,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   function pinnedCount() {
     let count = 0;
-    for (const name of ['requirements.txt', 'requirements-gpu.txt']) {
+    for (const name of ['requirements-tools.txt', 'requirements.txt', 'requirements-gpu.txt']) {
       try {
         count += fs.readFileSync(path.join(path.dirname(setupScript), name), 'utf8').split(/\r?\n/).filter((line) => /^[A-Za-z0-9_.-]+\s*==/.test(line.trim())).length;
       } catch { /* no such file (a test): the steps alone give the progress */ }
@@ -1566,6 +1574,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
           return send(res, 200, { ok: true });
         }
         if (parts[4] === 'merge') {
+          if (!/^\d{1,4}$/.test(String(b.into))) throw fail(400, 'Not a speaker group.');
           await mergeClusters(id, key, String(b.into));
           return send(res, 200, { ok: true });
         }
@@ -1578,6 +1587,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       }
       if (parts[2] === 'segments' && parts[4] === 'move' && method === 'POST') {
         const b = await body();
+        if (b.cluster !== 'new' && !/^\d{1,4}$/.test(String(b.cluster))) throw fail(400, 'Not a speaker group.');
         const created = moveSegment(id, Number(parts[3]), b.cluster === 'new' ? 'new' : String(b.cluster));
         return send(res, 200, { ok: true, cluster: created });
       }

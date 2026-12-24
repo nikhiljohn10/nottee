@@ -256,7 +256,10 @@ function createHub() {
   function noteClient(req) {
     const tag = String(req.headers['x-nottee-client'] || '');
     const match = tag.match(/^([a-z]{2,20})\/([0-9][0-9.]{0,15})$/i);
-    if (match) clients.set(match[1].toLowerCase(), { version: match[2], lastSeen: new Date().toISOString() });
+    if (!match) return;
+    const name = match[1].toLowerCase();
+    if (!clients.has(name) && clients.size >= 20) return;   // a caller cannot grow the list without end
+    clients.set(name, { version: match[2], lastSeen: new Date().toISOString() });
   }
 
   function status() {
@@ -359,7 +362,11 @@ function createHub() {
     const method = req.method;
     noteClient(req);
 
-    if (parts[0] === 'health' && method === 'GET') return send(res, 200, status());
+    if (parts[0] === 'health' && method === 'GET') {
+      // An extension learns that the hub is there, not where its folders are.
+      const { transcriptsDir, mirrorError, ...open } = status();
+      return send(res, 200, /^(chrome|moz)-extension:\/\//.test(req.headers.origin || '') ? open : { ...open, transcriptsDir, mirrorError });
+    }
 
     // Everything v2 (recording, Whisper, speakers) lives behind /api/v2.
     if (parts[0] === 'v2') return v2.api(req, res, url, parts.slice(1));

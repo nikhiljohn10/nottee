@@ -1,7 +1,7 @@
 """Downloads the pinned packages of the nottee engine so that a download can
 be paused, cut off and continued, and is not held back by one slow connection.
 
-    python fetch_wheels.py <folder> requirements.txt requirements-gpu.txt
+    python fetch_wheels.py <folder> requirements-tools.txt requirements.txt requirements-gpu.txt
 
 pip downloads one file over one connection and starts a file again from zero
 when it is interrupted. The two largest files here are several hundred
@@ -115,7 +115,33 @@ def best_wheel(name: str, version: str) -> dict:
     if best is None:
         raise RuntimeError(f"pypi.org has no file of {name} {version} for this Python")
     item = best[1]
-    return {"name": item["filename"], "url": item["url"], "size": int(item["size"]), "sha256": item["digests"]["sha256"]}
+    return checked({"name": item["filename"], "url": item["url"], "size": int(item["size"]), "sha256": item["digests"]["sha256"]})
+
+
+def checked(item: dict) -> dict:
+    """The file's name is used as a path inside the folder: it must be a
+    plain wheel name, whoever sent it."""
+    name = str(item.get("name") or "")
+    if name != Path(name).name or not re.fullmatch(r"[A-Za-z0-9._+-]+\.whl", name):
+        raise RuntimeError(f"not a file name of a package: {name!r}")
+    return item
+
+
+def intact(item: dict, folder: Path) -> bool:
+    """Whether the file that is already there is the one pypi.org published.
+    A file with the right name alone proves nothing: it is hashed again."""
+    path = folder / item["name"]
+    if not path.is_file():
+        return False
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    if path.stat().st_size == item["size"] and digest.hexdigest() == item["sha256"]:
+        return True
+    print(f"      {item['name']} in the folder is not the published file; downloading it again.", flush=True)
+    path.unlink()
+    return False
 
 
 def which_files(wanted: list[tuple[str, str]], folder: Path) -> list[dict]:
@@ -256,7 +282,7 @@ def main() -> int:
         if old.name != "index.json" and base not in names:
             old.unlink()
 
-    todo = [item for item in items if not (folder / item["name"]).exists()]
+    todo = [item for item in items if not intact(item, folder)]
     meter = Meter(sum(item["size"] for item in items))
     meter.done = sum(item["size"] for item in items if item not in todo)
     work = []

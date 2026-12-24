@@ -10,6 +10,8 @@ import argparse
 import hmac
 import json
 import os
+import re
+import socket
 import subprocess
 import sys
 import threading
@@ -292,6 +294,9 @@ class Engine:
             return job
         if parts == ["jobs"]:
             spec = dict(body)
+            # The model's name becomes a folder name under data/models.
+            if spec.get("model") and not re.fullmatch(r"[A-Za-z0-9._-]+", str(spec["model"])):
+                raise ValueError("Not a model name")
             spec["dir"] = str(self.inside_data(body["dir"]))
             spec["peopleDir"] = str(self.data_dir / "people")
             return self.jobs.add(spec)
@@ -351,6 +356,19 @@ class Engine:
         raise LookupError("Not found")
 
 
+class ExclusiveServer(ThreadingHTTPServer):
+    """The engine's port belongs to the engine alone. Python's server asks
+    Windows to share the address by default; then another program on this PC
+    could listen on the same port and receive the hub's requests."""
+
+    allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def make_handler(engine: Engine, port: int):
     class Handler(BaseHTTPRequestHandler):
         server_version = "nottee-engine"
@@ -376,11 +394,18 @@ def make_handler(engine: Engine, port: int):
             if self.headers.get("Origin"):
                 return self._send(403, {"error": "Browsers may not call the engine"})
             given = self.headers.get("X-Nottee-Token") or ""
-            if not hmac.compare_digest(given, engine.token):
+            # Compared as bytes: two texts cannot be compared when one holds
+            # a character outside ASCII.
+            if not hmac.compare_digest(given.encode("utf-8", "replace"), engine.token.encode("utf-8")):
                 return self._send(403, {"error": "Wrong or missing token"})
             body = {}
             if method == "POST":
-                length = int(self.headers.get("Content-Length") or 0)
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = -1
+                if length < 0:
+                    return self._send(400, {"error": "Content-Length is not a length"})
                 if length > MAX_BODY:
                     return self._send(413, {"error": "Request too large"})
                 if length:
@@ -445,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
         log("NOTTEE_ENGINE_TOKEN is missing. The engine is started by the nottee hub, not by hand.")
         return 2
     engine = Engine(Path(args.data), token)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(engine, args.port))
+    server = ExclusiveServer(("127.0.0.1", args.port), make_handler(engine, args.port))
     server.daemon_threads = True
     log(f"listening on 127.0.0.1:{args.port}{' (stand-in models)' if stub_mode() else ''}")
     # If the hub goes away without saying goodbye, stop too: an engine nobody

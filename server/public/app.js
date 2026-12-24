@@ -215,7 +215,7 @@ function meetingActions(id, titleText, meeting, copyText, rerender) {
       try { await api(`/api/meetings/${id}/drive`, { method: 'POST', body: {} }); toast('Sent to Google Drive'); rerender(); } catch (err) { toast(err.message); event.target.disabled = false; }
     } }),
     meeting.drive && meeting.drive.link && h('a', { class: 'btn', href: meeting.drive.link, target: '_blank', rel: 'noopener', text: 'Open in Google Drive' }),
-    meeting.url && h('a', { class: 'btn', href: meeting.url, target: '_blank', rel: 'noopener', text: 'Open meeting link' }),
+    /^https:\/\//i.test(meeting.url || '') && h('a', { class: 'btn', href: meeting.url, target: '_blank', rel: 'noopener', text: 'Open meeting link' }),
     h('button', { class: 'btn danger', text: 'Delete', onclick: async () => {
       if (!window.confirm(`Delete “${titleText}”? It moves to the trash folder inside your nottee data folder.`)) return;
       try {

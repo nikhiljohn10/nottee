@@ -578,6 +578,44 @@ test('restore: brings back meetings and settings, keeps what is only on this com
   assert.ok(fs.existsSync(root));
 });
 
+test('a backup.json that was tampered with cannot make a restore or a backup touch files outside their folders', async () => {
+  const root = path.join(tmp, 'backups', 'nottee-backup');
+  const data = path.join(tmp, 'data');
+  const manifestFile = path.join(root, 'backup.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+
+  // Restore: on Windows a backslash is a separator too, so this path leaves
+  // the data folder although it holds no "/../".
+  const escapes = ['data/meetings/..\\..\\escaped-restore.txt', 'data/meetings/../../escaped-restore.txt', 'data/people/C:escaped-restore.txt'];
+  fs.writeFileSync(path.join(root, 'escaped-restore.txt'), 'planted');
+  fs.writeFileSync(manifestFile, JSON.stringify({ ...manifest, files: [...manifest.files, ...escapes.map((p) => ({ path: p, size: 7, mtimeMs: 1 }))] }));
+  for (const m of (await call('GET', '/api/meetings')).json.meetings.filter((x) => x.status === 'live')) hub.store.update(m.id, { status: 'ended' });
+  await runBackupJob('restore');
+  assert.equal(fs.existsSync(path.join(tmp, 'escaped-restore.txt')), false, 'nothing was written outside the data folder');
+  assert.equal(fs.existsSync(path.join(data, 'escaped-restore.txt')), false);
+
+  // Backup: a path of the old list that is "no longer in the data folder" is
+  // moved to removed/. It must not be a file somewhere else.
+  fs.writeFileSync(path.join(tmp, 'victim.txt'), 'not nottee\'s file');
+  fs.writeFileSync(manifestFile, JSON.stringify({ ...manifest, files: [...manifest.files, { path: '../../victim.txt', size: 18, mtimeMs: 1 }, { path: 'data/meetings/..\\..\\..\\..\\victim.txt', size: 18, mtimeMs: 1 }] }));
+  await runBackupJob('backup');
+  assert.equal(fs.readFileSync(path.join(tmp, 'victim.txt'), 'utf8'), 'not nottee\'s file', 'a file outside the backup was not moved');
+  fs.rmSync(path.join(root, 'escaped-restore.txt'), { force: true });
+
+  // A stored meeting whose file names point elsewhere (a restored record can
+  // hold anything) does not get another file deleted or moved.
+  fs.writeFileSync(path.join(tmp, 'keep.md'), 'keep');
+  assert.equal((await call('PUT', '/api/ingest/badnames0001', meetingBody({ code: 'bad-name-sss', title: 'Bad names', status: 'ended' }))).status, 200);
+  const record = path.join(data, 'meetings', 'badnames0001.json');
+  const stored = JSON.parse(fs.readFileSync(record, 'utf8'));
+  const escape = path.relative(hub.store.transcriptsDir, path.join(tmp, 'keep.md'));
+  hub.store.index.get('badnames0001').mdFile = escape;
+  fs.writeFileSync(record, JSON.stringify({ ...stored, mdFile: escape, mirrorFile: escape }));
+  assert.equal((await call('PATCH', '/api/meetings/badnames0001', { title: 'Renamed' })).status, 200);
+  assert.equal((await call('DELETE', '/api/meetings/badnames0001')).status, 200);
+  assert.equal(fs.readFileSync(path.join(tmp, 'keep.md'), 'utf8'), 'keep');
+});
+
 test('backups of older and newer versions: older settings are brought up, unknown things are kept, and only a format that cannot be read is refused', async () => {
   const root = path.join(tmp, 'backups', 'nottee-backup');
   const manifestFile = path.join(root, 'backup.json');

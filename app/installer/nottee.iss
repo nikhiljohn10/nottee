@@ -104,6 +104,7 @@ Source: "{#Repo}\engine\preflight.py"; DestDir: "{app}\engine"; Flags: ignorever
 Source: "{#Repo}\engine\fetch_wheels.py"; DestDir: "{app}\engine"; Flags: ignoreversion
 Source: "{#Repo}\engine\requirements.txt"; DestDir: "{app}\engine"; Flags: ignoreversion
 Source: "{#Repo}\engine\requirements-gpu.txt"; DestDir: "{app}\engine"; Flags: ignoreversion
+Source: "{#Repo}\engine\requirements-tools.txt"; DestDir: "{app}\engine"; Flags: ignoreversion
 Source: "{#Repo}\package.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Repo}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 

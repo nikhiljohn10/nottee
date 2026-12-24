@@ -202,7 +202,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.3.5.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.3.6.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions, the engine's
 source and its own copy of Node. The PC needs neither Node nor the nottee
 source folder afterwards. Build it with (needs
@@ -459,6 +459,12 @@ marks each one as not recorded. `data\audio` holds your recordings and
 - **Tell people.** Recording or transcribing a conversation without the other
   participants knowing is illegal in some places and unwelcome in most. Say
   that you are taking a transcript.
+- **One user per PC.** nottee is built for your own PC. Other Windows
+  accounts on the same PC are not kept out: a program of another account
+  could call the hub. An install "for all users" also lets every account
+  change the recording engine's files. Use that only where the accounts
+  trust each other. `docs/SECURITY-2026-12-24.md` has the audit and what is
+  open.
 - **Local only.** The hub listens on 127.0.0.1 and refuses requests from other
   websites. Transcripts and settings (including a Google refresh token, if you
   connect Drive) are plain files in this folder; `.gitignore` keeps them out of
@@ -502,6 +508,7 @@ docs/        RESEARCH.md: how Carly does it, the options, and why nottee is buil
              REVIEW-2026-12-24.md: the code review, its fixes and the measurements
              PUBLISHING.md: how to put the extension in the browser stores
              TEST-AUDIO.md: free recordings on the web for testing
+             SECURITY-2026-12-24.md: the security audit, what was fixed, what is open
 ```
 
 Edit files in `extension/src`, run `npm run build:ext`, then reload the

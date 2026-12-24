@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -68,6 +69,9 @@ class People:
         write_json_atomic(self._index_path(), data)
 
     def _voice_path(self, person_id: str) -> Path:
+        # The id becomes a file name: only the form this class gives out.
+        if not re.fullmatch(r"p_[0-9a-f]{8}", str(person_id)):
+            raise KeyError("No such person")
         return self.folder / f"{person_id}.npz"
 
     def _load_voice(self, person_id: str) -> dict:

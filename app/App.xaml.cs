@@ -40,7 +40,9 @@ public partial class App : Application
         _paths = paths;
         _background = args.Contains("--background");
         var at = Array.IndexOf(args, "--selftest");
-        if (at >= 0 && at + 1 < args.Length) _selfTestDir = args[at + 1];
+        // The self-test drives the app from a file. It is for tests only, so
+        // it also needs NOTTEE_APP_SELFTEST=1: an argument alone never switches it on.
+        if (at >= 0 && at + 1 < args.Length && Environment.GetEnvironmentVariable("NOTTEE_APP_SELFTEST") == "1") _selfTestDir = args[at + 1];
         Log = new Log(paths.LogDir, "app.log");
         Hub = new Hub(paths, Log);
         InitializeComponent();

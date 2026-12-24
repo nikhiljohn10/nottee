@@ -59,6 +59,13 @@ const inside = (child, parent) => {
   const rel = path.relative(path.resolve(parent), path.resolve(child));
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 };
+// A path from backup.json is somebody else's text. It may only name a file
+// under one of the four data folders: forward slashes only (on Windows a
+// backslash is a separator too), no drive or stream colon, no "." or "..".
+const dataPath = (p) => typeof p === 'string' && p.length < 1000
+  && /^data\/(meetings|transcripts|audio|people)\//.test(p)
+  && !/[\\:\0]/.test(p)
+  && p.split('/').every((part) => part !== '' && part !== '.' && part !== '..' && !/[. ]$/.test(part));
 const megabytes = (bytes) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${Math.max(bytes ? 1 : 0, Math.round(bytes / 1024 ** 2))} MB`);
 const sameTime = (a, b) => Math.abs(Number(a) - Number(b)) < 2500; // FAT keeps times to 2 seconds
 
@@ -257,7 +264,7 @@ function inspect(ctx, action) {
 
   // What would be copied.
   if (action === 'backup') {
-    const known = new Map(((manifest && manifest.files) || []).map((f) => [f.path, f]));
+    const known = new Map(((manifest && manifest.files) || []).filter((f) => f && dataPath(f.path)).map((f) => [f.path, f]));
     const local = listData(dataDir);
     const seen = new Set();
     for (const file of local) {
@@ -277,8 +284,10 @@ function inspect(ctx, action) {
     }
   } else if (manifest) {
     for (const file of manifest.files) {
-      if (typeof file.path !== 'string' || !/^data\/(meetings|transcripts|audio|people)\//.test(file.path) || file.path.split('/').includes('..')) continue;
+      if (!file || !dataPath(file.path)) continue;
       const local = path.join(dataDir, ...file.path.split('/').slice(1));
+      const full = path.join(plan.root, ...file.path.split('/'));
+      if (!inside(local, dataDir) || !inside(full, plan.root)) continue;
       let here = null;
       try { here = fs.statSync(local); } catch { /* not on this PC */ }
       if (here && here.size === file.size && sameTime(here.mtimeMs, file.mtimeMs)) { plan.same += 1; continue; }
@@ -408,8 +417,10 @@ async function runBackup(ctx, onProgress = () => {}) {
   if (plan.removed.length) {
     removedTo = path.join(plan.root, 'removed', stamp());
     for (const file of plan.removed) {
+      if (!dataPath(file.path)) continue;
       const from = path.join(plan.root, ...file.path.split('/'));
       const to = path.join(removedTo, ...file.path.split('/'));
+      if (!inside(from, plan.root) || !inside(to, removedTo)) continue;
       try {
         fs.mkdirSync(path.dirname(to), { recursive: true });
         fs.renameSync(from, to);

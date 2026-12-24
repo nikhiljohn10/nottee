@@ -985,7 +985,9 @@ def download_whisper() -> None:
         raise RuntimeError("model.bin is missing or has the wrong size after the download")
     say("    checking the checksum of model.bin ...")
     if sha256_of(model_bin) != WHISPER["model_bin_sha256"]:
-        raise RuntimeError("the checksum of model.bin does not match")
+        # Not left on disk: a file of the right size counts as the model.
+        model_bin.unlink(missing_ok=True)
+        raise RuntimeError("the checksum of model.bin does not match; the file was removed")
 
 
 def stage_models(report: Report, assume_yes: bool, want_whisper: bool, want_speakers: bool) -> dict:

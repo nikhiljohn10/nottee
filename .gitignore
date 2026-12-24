@@ -29,3 +29,7 @@ app/installer/out/
 extension/dist/
 engine/setup.unfinished
 engine/.wheels/
+
+# Written by the installer into an installed copy; never part of the source
+nottee.home
+app/nottee.runname

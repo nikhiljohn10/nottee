@@ -1,0 +1,7 @@
+# The tools that install the other packages. Python 3.11.9 brings pip 24.0
+# and setuptools 65.5.0, which both have known vulnerabilities (checked on
+# osv.dev on 24 December 2026). The setup brings them to these versions
+# first. Checked on pypi.org on 24 December 2026; both need Python 3.10 or
+# later.
+pip==26.3.1
+setuptools==84.2.1

@@ -90,7 +90,7 @@ engine/nottee_engine/   the engine: api.py (loopback HTTP, token), recorder.py,
                     speakers.py, people.py, pipeline.py (one process per transcription)
 engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     (downloads the packages so a download can be continued),
-                    requirements.txt,
+                    requirements.txt, requirements-tools.txt (pip and setuptools),
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
@@ -137,6 +137,21 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - Secrets never reach the GUI: go through `publicView()` in `config.js`.
 - Meeting ids are validated (`Store.validId`) before touching the disk.
 - File names must be legal on Windows (`safeFileName`).
+
+### Security audit
+- `docs/SECURITY-2026-12-24.md` is the audit of 24 December 2026: what was
+  checked, what was fixed and what is open. Read its "Open" list before
+  changing the installer's rights, the hub's guard or the engine's token.
+- nottee assumes one user per PC. Do not describe it as safe on a PC shared
+  by accounts that do not trust each other.
+- A path or file name that comes from a file somebody else may have written
+  (`backup.json`, a restored meeting record) is checked before it is joined
+  to a folder: `dataPath()` in `server/backup.js`, `plainName()` in
+  `server/store.js`. On Windows a backslash separates too.
+- The engine gets a new token at every start, and the hub asks nothing on
+  the engine's port before its own engine said that it listens.
+- The repository is public on GitHub. Never push without the owner saying
+  so each time.
 
 ### Backup and restore
 - Only by hand: `POST /api/backup/run` with `confirmed: true`, sent by the
@@ -245,7 +260,8 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - Package versions in `app/nottee.csproj` are pinned. Windows App SDK stays on
   the 1.8 line until 2.x is checked on Windows 10. Packages are restored into
   `app/.packages`, never into the user profile on drive C.
-- Test the app with `--selftest <folder>` and the env vars of the hub tests,
+- Test the app with `--selftest <folder>` together with
+  `NOTTEE_APP_SELFTEST=1` (the argument alone does nothing) and the env vars of the hub tests,
   plus `NOTTEE_APP_STATE_DIR` (logs and browser cache) and
   `NOTTEE_APP_RUN_NAME` (the name of the start-at-login entry; a test copy
   of the installer sets the same through `app\nottee.runname`), so a test

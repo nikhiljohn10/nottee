@@ -129,9 +129,12 @@ pause >nul
 :install_packages
 rem Download first, in a way that can be continued, then install from the
 rem folder without the network.
-".venv\Scripts\python.exe" fetch_wheels.py .wheels requirements.txt requirements-gpu.txt
+".venv\Scripts\python.exe" fetch_wheels.py .wheels requirements-tools.txt requirements.txt requirements-gpu.txt
 if errorlevel 1 goto pip_online
 echo       Installing the packages ...
+rem First pip and setuptools themselves: the ones Python 3.11 brings are old.
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --no-index --no-cache-dir --find-links .wheels --only-binary=:all: -r requirements-tools.txt
+if errorlevel 1 goto pip_online
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --no-index --no-cache-dir --find-links .wheels --only-binary=:all: -r requirements.txt
 if errorlevel 1 goto pip_online
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --no-index --no-cache-dir --find-links .wheels --only-binary=:all: -r requirements-gpu.txt
@@ -141,6 +144,8 @@ goto pip_check
 :pip_online
 echo.
 echo       That did not work. Letting pip download in its own way ...
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% %PIPNET% --only-binary=:all: -r requirements-tools.txt
+if errorlevel 1 goto pip_failed
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% %PIPNET% --only-binary=:all: -r requirements.txt
 if errorlevel 1 goto pip_failed
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% %PIPNET% --only-binary=:all: -r requirements-gpu.txt

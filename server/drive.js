@@ -55,6 +55,7 @@ class Drive {
     const pending = this.pending.get(state);
     if (!pending) throw Object.assign(new Error('This sign-in link has expired. Start again from Settings.'), { status: 400 });
     this.pending.delete(state);
+    if (Date.now() - pending.createdAt > 15 * 60000) throw Object.assign(new Error('This sign-in link has expired. Start again from Settings.'), { status: 400 });
     const body = new URLSearchParams({
       client_id: this.cfg.clientId,
       code,

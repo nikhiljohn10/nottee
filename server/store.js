@@ -18,6 +18,14 @@ const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{5,99}$/;
 // ended and brings nothing new (see ingest()).
 const LATE_PUSH_MS = 60 * 60 * 1000;
 
+// A file name read from a stored meeting (a restored backup can hold
+// anything): only a bare name is ever joined to a folder.
+const plainName = (name) => typeof name === 'string' && name !== '' && !/[\\/:]/.test(name) && path.basename(name) === name && name !== '.' && name !== '..';
+// The meeting's address becomes a link in the window: web addresses only.
+const webAddress = (value) => {
+  try { return value && new URL(value).protocol === 'https:' ? value : undefined; } catch { return undefined; }
+};
+
 class Store extends EventEmitter {
   constructor(dataDir, getConfig = () => ({})) {
     super();
@@ -161,7 +169,7 @@ class Store extends EventEmitter {
     const endedBefore = meeting.endedAt;
     const fields = {
       code: text(incoming.code, 60),
-      url: text(incoming.url, 500),
+      url: webAddress(text(incoming.url, 500)),
       browser: text(incoming.browser, 40),
       selfName: text(incoming.selfName, 120),
       startedAt: validDate(incoming.startedAt),
@@ -240,7 +248,7 @@ class Store extends EventEmitter {
     if (!meeting) return false;
     const stamp = Date.now();
     moveQuietly(this.filePath(id), path.join(this.trashDir, `${id}.${stamp}.json`));
-    if (meeting.mdFile) moveQuietly(path.join(this.transcriptsDir, meeting.mdFile), path.join(this.trashDir, `${stamp} ${meeting.mdFile}`));
+    if (plainName(meeting.mdFile)) moveQuietly(path.join(this.transcriptsDir, meeting.mdFile), path.join(this.trashDir, `${stamp} ${meeting.mdFile}`));
     this.index.delete(id);
     this.emit('change', { type: 'deleted', id });
     return true;
@@ -301,7 +309,7 @@ class Store extends EventEmitter {
     for (const other of this.index.values()) {
       if (other.id !== meeting.id && other.mdFile === mdName) { mdName = `${format.fileBaseName(meeting, ` [${String(meeting.id).slice(-6)}]`)}.md`; break; }
     }
-    if (meeting.mdFile && meeting.mdFile !== mdName) removeQuietly(path.join(this.transcriptsDir, meeting.mdFile));
+    if (plainName(meeting.mdFile) && meeting.mdFile !== mdName) removeQuietly(path.join(this.transcriptsDir, meeting.mdFile));
     meeting.mdFile = mdName;
     // The record first: it is the source of truth. The Markdown copy is made
     // from it and can be made again, so a copy that cannot be written (open
@@ -330,7 +338,7 @@ class Store extends EventEmitter {
     if (!dir || meeting.status !== 'ended') return;
     try {
       fs.mkdirSync(dir, { recursive: true });
-      if (meeting.mirrorFile && meeting.mirrorFile !== meeting.mdFile) removeQuietly(path.join(dir, meeting.mirrorFile));
+      if (plainName(meeting.mirrorFile) && meeting.mirrorFile !== meeting.mdFile) removeQuietly(path.join(dir, meeting.mirrorFile));
       writeAtomic(path.join(dir, meeting.mdFile), markdown);
       if (meeting.mirrorFile !== meeting.mdFile) {
         meeting.mirrorFile = meeting.mdFile;
