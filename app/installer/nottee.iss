@@ -8,7 +8,12 @@
 ; live in a folder of their own (asked for on a page of this installer), whose
 ; place is written to "nottee.home" in the program folder.
 ;
-; It installs for the current user only and asks for no administrator rights.
+; Its first box asks whether to install for the current user only (no
+; administrator rights, the default) or for all users of the PC. "All users"
+; makes Windows ask for administrator rights and installs into Program Files.
+; On the command line: /CURRENTUSER or /ALLUSERS. A silent install without
+; either is for the current user. An update keeps the choice of the install
+; it finds, without asking.
 ; /DTestBuild makes a copy under another name and id, for trying an install
 ; without touching a real one.
 
@@ -36,11 +41,13 @@ AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 VersionInfoVersion={#AppVersion}
 VersionInfoDescription={#AppName} setup
-DefaultDirName={localappdata}\Programs\{#AppName}
+DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 AllowNoIcons=yes
 PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog commandline
+UsePreviousPrivileges=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
@@ -60,6 +67,14 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Put a shortcut on the desktop"; Flags: unchecked
+
+[Dirs]
+; An install for all users lies in Program Files, where a program without
+; administrator rights cannot write. The engine's setup, which nottee starts
+; without those rights, builds the Python environment in engine\.venv, so
+; this one folder is opened to the PC's users. Everything else stays
+; read-only for them. A per-user install needs no such step.
+Name: "{app}\engine"; Permissions: users-modify; Check: IsAdminInstallMode
 
 [InstallDelete]
 ; Program files of an older version, so a file that no longer exists does not
@@ -150,6 +165,9 @@ begin
     'If you already have a nottee folder with a "data" folder and "nottee.config.json" in it, choose that folder to keep using your meetings.',
     False, '');
   HomePage.Add('');
+  if IsAdminInstallMode then
+    HomePage.SubCaptionLabel.Caption := HomePage.SubCaptionLabel.Caption + #13#10 + #13#10 +
+      'You are installing for all users of this PC. They share this one folder: every Windows user who starts {#AppName} reads and writes the same meetings, and needs the right to write here.';
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
@@ -268,7 +286,9 @@ end;
 
 { "Start at login" is a value under the user's Run key that the app writes
   when the owner ticks it (named "nottee"; the test build looks for
-  "nottee test"). Remove it only when it starts this install. }
+  "nottee test"). Remove it only when it starts this install.
+  Removing an install for all users reaches only the Run key of the user who
+  runs the removal; another user's entry stays and then starts nothing. }
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Command: String;

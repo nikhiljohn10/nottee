@@ -117,6 +117,46 @@ not have to be running.
 - Copy, download as Markdown / text / SRT / JSON, send to Drive, delete
   (deleted meetings move to `data/trash/`, nothing is erased).
 
+## Backup and restore
+
+Settings has a section "Backup and restore". Enter a folder, best on another
+drive, and save it. Nothing is backed up or restored by itself: it happens
+only when you press a button there.
+
+- **Check and back up** copies your settings and the whole data folder into
+  `nottee-backup` inside that folder: meetings, transcripts, recordings, and
+  the people nottee knows with their voiceprints. Later backups copy only
+  what changed. A file that is no longer in the data folder is moved to the
+  backup's `removed` folder, never erased.
+- **Check and restore** copies the backup back and takes over its settings.
+  Meetings that are only on this computer stay. A file the backup replaces,
+  and the settings as they were, are moved to a `restore-...` folder in the
+  trash folder inside the data folder first.
+- **Three checks run before either.** The page shows them and starts nothing
+  while one of them stops it:
+  1. *Settings and version:* the format of the settings and of the backup,
+     and which nottee version made the backup.
+  2. *Dependencies:* Node.js, and for a restore whether the recording engine
+     and its models are on this computer (without them recordings can be
+     restored, read and played, but not transcribed again).
+  3. *Requirements:* the folder can be written to and is outside the data
+     folder, there is enough free space, file names are not too long, and no
+     meeting is being recorded or transcribed.
+- **What is in a backup:** plain copies with the same names and layout as the
+  data folder, a list of every file with its checksum (`backup.json`), and a
+  `README.txt` that explains it. The files can be read, or copied back by
+  hand, without nottee.
+- **Keep it private.** The backup holds your voiceprints and, if you
+  connected it, the access to your Google Drive.
+- **Not in a backup:** the models (they can be downloaded again) and the
+  trash folder.
+- **Between versions:** a backup from an older nottee restores into a newer
+  one; its settings are brought to the current format. A backup from a newer
+  nottee restores into an older one as long as the newer version says the
+  older can read it; settings the older version does not know are kept. Only
+  a backup in a format this version cannot read is refused, with the advice
+  to update nottee first.
+
 ## The Windows app
 
 `app\dist\nottee.exe` runs nottee without a terminal window. It starts the hub
@@ -162,7 +202,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.2.1.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.3.0.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions, the engine's
 source and its own copy of Node. The PC needs neither Node nor the nottee
 source folder afterwards. Build it with (needs
@@ -172,10 +212,20 @@ source folder afterwards. Build it with (needs
 app\build-installer.cmd
 ```
 
-- **It installs for your Windows user only** and asks for no administrator
-  rights. The default program folder is `%LOCALAPPDATA%\Programs\nottee`; you
-  can choose another, for example on a drive with more room. Recording
-  later adds about 2.3 GB of Python packages to that folder.
+- **Its first box asks who to install for.** "Install for me only" is the
+  default: it asks for no administrator rights and proposes
+  `%LOCALAPPDATA%\Programs\nottee`. "Install for all users" makes Windows ask
+  for administrator rights and proposes `C:\Program Files\nottee`. You can
+  choose another program folder either way, for example on a drive with more
+  room. Recording later adds about 2.3 GB of Python packages to that folder.
+- **An install for all users** still has one meetings folder, shared by every
+  Windows user who starts nottee, and "Start at login" stays a choice of
+  each user. The `engine` folder inside the program folder is writable by
+  the PC's users, because the recording setup runs without administrator
+  rights and builds its Python environment there.
+- **An update does not ask again.** It installs the way, and into the folder,
+  of the copy it finds. For a silent install, `/CURRENTUSER` or `/ALLUSERS`
+  chooses; without either it is for the current user.
 - **It asks where your meetings are kept.** Transcripts, recordings,
   voiceprints, models and `nottee.config.json` go into that folder, never into
   the program folder. To keep using meetings you already have, choose the

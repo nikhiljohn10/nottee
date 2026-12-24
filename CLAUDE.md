@@ -80,6 +80,7 @@ mcp/server.js       stdio MCP server: list_meetings, search_transcripts, get_tra
 test/hub.test.js    node:test suite
 test/e2e/           Playwright runner and the simulated Meet page
 server/browsers.js  finds the installed browsers and opens their extensions page
+server/backup.js    backup and restore: the three checks, the copy, the manifest
 server/v2.js        v2 on the hub: engine process, recording, transcription queue,
                     labels, people, retention, /api/v2 routes
 server/v2view.js    reads a recorded meeting in the shape v1 code expects; no engine needed
@@ -134,6 +135,32 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - Secrets never reach the GUI: go through `publicView()` in `config.js`.
 - Meeting ids are validated (`Store.validId`) before touching the disk.
 - File names must be legal on Windows (`safeFileName`).
+
+### Backup and restore
+- Only by hand: `POST /api/backup/run` with `confirmed: true`, sent by the
+  Settings page after it showed the checks. Never add a timer, a start-up
+  run or any other automatic backup or restore.
+- `inspect()` in `server/backup.js` runs the three checks (settings and
+  version, dependencies, requirements) before every backup and every restore
+  and changes nothing. A `block` stops the run.
+- Nothing is erased. A backup moves files that left the data folder to
+  `removed/` inside the backup. A restore moves what it replaces, and the
+  settings as they were, to `data/trash/restore-<time>/`, and leaves meetings
+  that are only on this PC alone.
+- The backup is plain copies in the layout of the data folder. Keep it that
+  way: it is what lets every version, and a person without nottee, use it.
+- Compatibility: `backup.json` carries `format.version` and
+  `format.minReader`. Raise `minReader` only when an older version really
+  could not restore the backup; adding things needs no new number. Keys this
+  version does not know, in `backup.json` and in the settings, are kept.
+  Settings go through `migrate()` in `server/config.js`; raise
+  `SETTINGS_VERSION` only when a key is renamed or changes its meaning.
+- A backup holds the whole settings file (it can hold a Google refresh
+  token) and the voiceprints, because the owner asked for a whole backup on
+  24 December 2026. That is the one way voiceprints leave `data/people`, and
+  only to the folder the owner chose. No secret may reach the GUI through
+  the backup routes.
+- A restore keeps this PC's `port`, `dataDir` and backup folder.
 
 ### Extension
 - Edit only `extension/src/` and the two manifests, then run
@@ -195,8 +222,14 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   (and `engine/preflight.py`) and `Paths.Home` in the app read it, and the
   settings file and `data` live in that folder. Without the file everything
   is as before (the nottee folder itself). Keep the three readers the same.
-- The installer (`app/installer/nottee.iss`) installs per user without
-  administrator rights, never writes or deletes the owner's folder, refuses a
+- The installer (`app/installer/nottee.iss`) asks whether to install for the
+  current user (the default, no administrator rights) or for all users (the
+  owner asked for that choice on 24 December 2026; Windows then asks for
+  administrator rights). It asks for those rights in no other case. In an
+  all-users install only `engine` in the program folder is writable by the
+  PC's users (the engine's setup runs without administrator rights), and the
+  app itself is started as the ordinary user, never elevated. The installer
+  never writes or deletes the owner's folder, refuses a
   program folder that holds `data`, `.git` or `nottee.config.json` or that is
   not empty and not an earlier nottee install (`ProgramFolderProblem`), uses
   `SuppressibleMsgBox` so a silent install never waits for a click, and
@@ -243,7 +276,8 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - `start-nottee.cmd` on Windows.
 - The installer in real use. A test copy ("nottee test") was installed,
   updated, started and removed in a temporary folder on this PC, silently and
-  once through its pages. Never done: the real installer on the owner's
+  once through its pages. Never done: an install for all users (it needs
+  administrator rights; the owner will try it), the real installer on the owner's
   profile, an install on another PC, a download through a browser (the
   SmartScreen warning), Recording mode set up inside an installed copy.
 - The Windows app in daily use. It was driven through its self-test on a
@@ -318,7 +352,8 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   meeting (`audio.warnings`). "Off" is only for a source the owner switched
   off on the Setup page.
 - **Voiceprints** stay in `data/people`, are never uploaded (Drive gets the
-  Markdown only), and deleting a person removes the `.npz` and every
+  Markdown only; a backup the owner starts copies them to the folder the
+  owner chose), and deleting a person removes the `.npz` and every
   reference in every meeting. An automatic label adds no samples until the
   owner confirms it.
 - **Audio** stays lossless until a meeting is marked as labelled. After that

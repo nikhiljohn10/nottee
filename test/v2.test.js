@@ -697,6 +697,29 @@ v2test('when the engine dies during a recording, the recording goes on as a new 
   assert.ok(done.lines.length > 0);
 });
 
+v2test('a backup or a restore does not start while a meeting is being recorded', async () => {
+  assert.equal((await call('PUT', '/api/settings', { backupDir: path.join(tmp, 'backups') })).status, 200);
+  const started = await call('POST', '/api/v2/record/start', { title: 'While backing up' });
+  assert.equal(started.status, 200, JSON.stringify(started.json));
+  await waitFor(async () => { const s = await recStatus(); return s.recording && s.recording.status && s.recording.status.elapsedS >= 3; }, 'the recording');
+  const check = (await call('POST', '/api/backup/check', { action: 'backup' })).json;
+  assert.equal(check.ok, false);
+  assert.ok(check.checks.some((c) => c.group === 'requirements' && c.level === 'block' && /being recorded/.test(c.text)));
+  assert.equal((await call('POST', '/api/backup/run', { action: 'backup', confirmed: true })).status, 409);
+  assert.equal(fs.existsSync(path.join(tmp, 'backups', 'nottee-backup')), false);
+  assert.equal((await call('POST', '/api/v2/record/stop', {})).status, 200);
+  await waitFor(async () => { const v = await view(started.json.id); return v.v2 && v.v2.state === 'done'; }, 'its transcript');
+  // With the engine installed and nothing running, the checks pass and the recording is in the backup.
+  const free = (await call('POST', '/api/backup/check', { action: 'backup' })).json;
+  assert.equal(free.ok, true, JSON.stringify(free.checks.filter((c) => c.level === 'block')));
+  assert.equal((await call('POST', '/api/backup/run', { action: 'backup', confirmed: true })).status, 202);
+  await waitFor(async () => { const b = (await call('GET', '/api/backup')).json; return !b.job.running && b.job.endedAt ? b : null; }, 'the backup');
+  assert.ok(fs.existsSync(path.join(tmp, 'backups', 'nottee-backup', 'data', 'audio', started.json.id, 'system.flac')));
+  const manifest = JSON.parse(fs.readFileSync(path.join(tmp, 'backups', 'nottee-backup', 'backup.json'), 'utf8'));
+  assert.ok(manifest.counts.recorded >= 1 && manifest.counts.people >= 1, JSON.stringify(manifest.counts));
+  assert.equal(manifest.engine.version.length > 0, true);
+});
+
 v2test('a recording that could not be closed is not written off: its audio is collected when the engine is back', async () => {
   const started = await call('POST', '/api/v2/record/start', { title: 'Cannot be closed' });
   assert.equal(started.status, 200, JSON.stringify(started.json));

@@ -364,3 +364,16 @@ canvas.wave-over { display: block; width: 100%; height: 26px; background: var(--
 .browsers { list-style: none; padding: 0; display: grid; gap: 1rem; }
 .browsers .formrow { margin-top: 0.4rem; }
 .browsers p { margin: 0; }
+
+/* ---------- Settings: backup and restore ---------- */
+.backup-box { display: grid; gap: 0.6rem; margin-top: 1rem; }
+.backup-box progress { width: 100%; }
+.backup-checks { border: 1px solid var(--line); border-radius: 6px; padding: 0.8rem 1rem; background: var(--surface); }
+.backup-checks h3 { margin: 0 0 0.4rem; }
+.backup-checks h4 { margin: 0.8rem 0 0.2rem; font-size: var(--s1); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.backup-checks ul { margin: 0; padding-left: 1.1rem; font-size: var(--s2); }
+.backup-checks li { margin: 0.2rem 0; }
+.check-ok strong { color: #1c7a4a; }
+.check-warn strong { color: #a36100; }
+.check-block strong { color: var(--live); }
+@media (prefers-color-scheme: dark) { .check-ok strong { color: #6fd39c; } .check-warn strong { color: #f0b860; } }

@@ -1433,7 +1433,31 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     await stopEngine();
   }
 
-  return { api, close, statusView, queueTranscription, applyRetention, engine, recording };
+  // Why the data folder should be left alone right now, or ''. Backup and
+  // restore ask before they run.
+  function busy() {
+    if (recording.id || recording.starting) return 'A meeting is being recorded.';
+    if (testing) return 'A test recording is running.';
+    if ([...jobs.values()].some((j) => j.state === 'running' || j.state === 'queued')) return 'A meeting is being transcribed.';
+    if (setupRun.running) return 'The recording engine is being set up.';
+    return '';
+  }
+
+  function engineInfo() {
+    return { installed: installed(), state: engine.state, version: (engine.health && engine.health.version) || '', models: (engine.health && engine.health.models) || null };
+  }
+
+  // After a restore the people and the recordings on disk have changed under
+  // a running engine: start it afresh so it reads them again.
+  async function restartEngine() {
+    if (!installed() || setupRun.running || closed) return;
+    try { await stopEngine(); } catch { /* it was not running */ }
+    engine.restarts = 0;
+    await startEngine().catch(() => {});
+    broadcast({ type: 'v2:status' });
+  }
+
+  return { api, close, statusView, queueTranscription, applyRetention, engine, recording, busy, engineInfo, restartEngine };
 }
 
 module.exports = { createV2 };

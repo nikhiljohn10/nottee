@@ -22,8 +22,38 @@ function home() {
   return ROOT;
 }
 
+// The format of the settings file. Raise it only when a key changes its
+// meaning or is renamed, and add the step to migrate(). Adding a key needs no
+// new number: a missing key gets its default, and a key this version does
+// not know is kept as it is, so a file written by a newer nottee loses
+// nothing when an older one saves it.
+//   1  versions 1.0 to 1.2.1 (no settingsVersion in the file; 1.0 and 1.1
+//      also held `mode`, the switch to a captions-only mode that is gone)
+//   2  version 1.3.0: settingsVersion, backup
+const SETTINGS_VERSION = 2;
+
+// Bring settings read from a file (this PC's, or a backup's) to the current
+// format. Returns a new object; `from` is the format they were in.
+function migrate(stored) {
+  const config = stored && typeof stored === 'object' && !Array.isArray(stored) ? JSON.parse(JSON.stringify(stored)) : {};
+  const from = Number.isInteger(config.settingsVersion) && config.settingsVersion > 0 ? config.settingsVersion : 1;
+  const notes = [];
+  if (from < 2) {
+    // Up to version 1.1 there was a switch between a captions-only mode and
+    // recording. It is gone; the Markdown copies written in that mode are
+    // made again once (see index.js).
+    if (config.mode === 'captions') config.wasCaptionsMode = true;
+    if ('mode' in config) { delete config.mode; notes.push('The switch to a captions-only mode no longer exists.'); }
+  }
+  // Settings from a newer nottee keep their number, so going back to that
+  // version finds them as it left them.
+  config.settingsVersion = Math.max(from, SETTINGS_VERSION);
+  return { config, from, newer: from > SETTINGS_VERSION, notes };
+}
+
 function defaults() {
   return {
+    settingsVersion: SETTINGS_VERSION,
     port: 4317,
     dataDir: path.join(HOME, 'data'),
     // Optional second folder that receives a copy of every finished transcript
@@ -50,6 +80,11 @@ function defaults() {
       // What happens to audio once a meeting is labelled:
       // 'compress' | 'lossless' | '30d' | '7d'
       retention: 'compress',
+    },
+    // Backup and restore are started by hand on the Settings page; `dir` is
+    // the folder the owner chose for the backup.
+    backup: {
+      dir: '',
     },
     drive: {
       enabled: false,
@@ -86,11 +121,7 @@ function load() {
       console.error(`[nottee] Could not read ${CONFIG_PATH}: ${err.message}. Using defaults.`);
     }
   }
-  const config = merge(defaults(), stored);
-  // Up to version 1.0 there was a switch between a captions-only mode and
-  // recording. It is gone; a settings file may still carry the key.
-  if (config.mode === 'captions') config.wasCaptionsMode = true;
-  delete config.mode;
+  const config = merge(defaults(), migrate(stored).config);
   if (process.env.NOTTEE_PORT) config.port = Number(process.env.NOTTEE_PORT);
   if (process.env.NOTTEE_DATA_DIR) config.dataDir = path.resolve(process.env.NOTTEE_DATA_DIR);
   return config;
@@ -110,6 +141,8 @@ function publicView(config) {
     mirrorDir: config.mirrorDir,
     myName: config.myName,
     staleMinutes: config.staleMinutes,
+    settingsVersion: config.settingsVersion,
+    backup: { dir: (config.backup && config.backup.dir) || '' },
     engine: { ...config.engine },
     drive: {
       enabled: config.drive.enabled,
@@ -124,4 +157,4 @@ function publicView(config) {
   };
 }
 
-module.exports = { ROOT, HOME, CONFIG_PATH, defaults, load, save, merge, publicView };
+module.exports = { ROOT, HOME, CONFIG_PATH, SETTINGS_VERSION, defaults, load, save, merge, migrate, publicView };

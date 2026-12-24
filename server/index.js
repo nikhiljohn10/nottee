@@ -15,6 +15,7 @@ const { Store } = require('./store');
 const { Drive } = require('./drive');
 const { createV2 } = require('./v2');
 const browsers = require('./browsers');
+const backup = require('./backup');
 
 const VERSION = require('../package.json').version;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -89,6 +90,64 @@ function createHub() {
       if (config.drive.enabled && config.drive.autoUpload && drive.isConnected()) scheduleUpload(id, 4000);
     },
   });
+
+  /* ---------- backup and restore, by hand from the Settings page ---------- */
+
+  const backupJob = { running: false, action: '', progress: null, startedAt: '', endedAt: '', error: '', result: null };
+  const requirements = backup.requirementsHash(configFile.ROOT);
+  const backupContext = () => ({
+    config,
+    dataDir: store.dataDir,
+    root: configFile.ROOT,
+    appVersion: VERSION,
+    engine: v2.engineInfo(),
+    requirements,
+    busy: backupJob.running ? 'A backup or a restore is already running.' : v2.busy(),
+    liveMeetings: store.list().filter((m) => m.status === 'live').length,
+  });
+  const backupView = () => ({
+    dir: (config.backup && config.backup.dir) || '',
+    backup: backup.describe((config.backup && config.backup.dir) || ''),
+    job: { running: backupJob.running, action: backupJob.action, progress: backupJob.progress, startedAt: backupJob.startedAt, endedAt: backupJob.endedAt, error: backupJob.error, result: backupJob.result },
+  });
+
+  function startBackupJob(action) {
+    Object.assign(backupJob, { running: true, action, progress: null, startedAt: new Date().toISOString(), endedAt: '', error: '', result: null });
+    let lastSent = 0;
+    const onProgress = (progress) => {
+      backupJob.progress = progress;
+      if (Date.now() - lastSent < 250 && progress.current) return;
+      lastSent = Date.now();
+      broadcast({ type: 'backup:progress', action, ...progress });
+    };
+    const context = backupContext();
+    context.busy = v2.busy(); // this job itself is not a reason to refuse
+    const work = action === 'backup' ? backup.runBackup(context, onProgress) : backup.runRestore(context, onProgress).then(async (result) => {
+      // Take over the settings, then read the data folder again.
+      const { settings, ...rest } = result;
+      if (settings) saveConfig(settings);
+      store.open(config.dataDir);
+      // A meeting that was running when the backup was made is not running
+      // now. (The check refused to start while a meeting was live, so every
+      // live one here came out of the backup.)
+      let closedLive = 0;
+      for (const summary of store.list()) {
+        if (summary.status !== 'live') continue;
+        if (store.update(summary.id, { status: 'ended', endedAt: summary.updatedAt })) closedLive += 1;
+      }
+      broadcast({ type: 'reloaded' });
+      await v2.restartEngine();
+      return { ...rest, settingsRestored: Boolean(settings), closedLive };
+    });
+    work.then((result) => { backupJob.result = result; }, (err) => {
+      backupJob.error = err.message || 'It failed.';
+      console.error(`[nottee] ${action}: ${err.stack || err.message}`);
+    }).finally(() => {
+      backupJob.running = false;
+      backupJob.endedAt = new Date().toISOString();
+      broadcast({ type: 'backup:done', action, ok: !backupJob.error });
+    });
+  }
 
   const staleTimer = setInterval(() => {
     // A failed write here must not end the hub, and a recording with it.
@@ -215,6 +274,11 @@ function createHub() {
       const n = Number(patch.staleMinutes);
       if (Number.isFinite(n) && n >= 1 && n <= 240) next.staleMinutes = Math.round(n);
     }
+    if (typeof patch.backupDir === 'string') {
+      const dir = patch.backupDir.trim();
+      if (dir && !path.isAbsolute(dir)) errors.push('Write the backup folder as a full path with its drive letter, for example E:\\Backups.');
+      else next.backup = { ...(next.backup || {}), dir: dir ? path.resolve(dir) : '' };
+    }
     let reopen = false;
     if (typeof patch.dataDir === 'string' && patch.dataDir.trim() && path.resolve(patch.dataDir.trim()) !== config.dataDir) {
       const dir = path.resolve(patch.dataDir.trim());
@@ -336,6 +400,21 @@ function createHub() {
 
     if (parts[0] === 'setup' && parts[1] === 'browsers' && parts[3] === 'open' && method === 'POST') {
       return send(res, 200, browsers.openExtensionsPage(String(parts[2] || '')));
+    }
+    if (parts[0] === 'backup' && !parts[1] && method === 'GET') return send(res, 200, backupView());
+    if (parts[0] === 'backup' && (parts[1] === 'check' || parts[1] === 'run') && method === 'POST') {
+      const input = await readJson(req);
+      const action = input.action === 'restore' ? 'restore' : input.action === 'backup' ? 'backup' : '';
+      if (!action) throw Object.assign(new Error('Say whether to "backup" or "restore".'), { status: 400 });
+      // The three checks run before every backup and every restore.
+      const found = backup.inspect(backupContext(), action);
+      const answer = { ok: found.ok, checks: found.checks, summary: found.summary };
+      if (parts[1] === 'check') return send(res, 200, answer);
+      if (!found.ok) return send(res, 409, { error: 'The checks did not pass. Nothing was changed.', ...answer });
+      // The page shows the checks and what will happen, and asks, before it sends this.
+      if (input.confirmed !== true) throw Object.assign(new Error('Confirm it on the Settings page first.'), { status: 400 });
+      startBackupJob(action);
+      return send(res, 202, { started: true, ...answer });
     }
     if (parts[0] === 'settings' && method === 'GET') {
       const root = configFile.ROOT;

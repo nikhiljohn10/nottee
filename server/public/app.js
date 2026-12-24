@@ -462,7 +462,154 @@ function renderSettings() {
     h('pre', { text: snippet }),
     h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'button', text: 'Copy config', onclick: async () => { try { await navigator.clipboard.writeText(snippet); toast('Copied config'); } catch { toast('Select the text and copy it by hand.'); } } })),
     v2.settingsSection(), // v2 hook
+    backupSection(),
   ));
+  // What the backup folder holds is read on its own, so the page shows up at once.
+  if (!backupUi.info && !backupUi.loading) refreshBackup();
+}
+
+/* ---------- Settings: backup and restore ---------- */
+
+// Backup and restore run only when a button here is pressed. Each press
+// first asks the hub for its three checks (settings format, dependencies,
+// requirements) and shows them; the run starts only from that list.
+const backupUi = { info: null, loading: false, action: '', check: null, progress: null };
+
+async function refreshBackup() {
+  backupUi.loading = true;
+  try { backupUi.info = await api('/api/backup'); } catch { backupUi.info = null; }
+  backupUi.loading = false;
+  if (backupUi.info && backupUi.info.job.running) backupUi.action = backupUi.info.job.action;
+  drawBackup();
+}
+
+function drawBackup() {
+  const box = document.getElementById('backup-box');
+  if (box) box.replaceChildren(...backupBody());
+}
+
+function backupSection() {
+  return h('section', { class: 'backup', 'aria-label': 'Backup and restore' },
+    h('h2', { text: 'Backup and restore' }),
+    h('p', { text: 'A backup copies your settings and everything in the data folder to a folder you choose: meetings, transcripts, recordings, and the people nottee knows with their voiceprints. Nothing is backed up or restored by itself; it happens only when you press a button here.' }),
+    h('p', { class: 'facts', text: 'The backup holds your voiceprints and, if you connected it, the access to your Google Drive. Keep it somewhere only you can reach. The models are not included; they can be downloaded again.' }),
+    h('form', { onsubmit: async (event) => {
+      event.preventDefault();
+      try {
+        await api('/api/settings', { method: 'PUT', body: { backupDir: event.target.querySelector('#backupDir').value } });
+        await loadSettings();
+        backupUi.check = null;
+        toast('Saved the backup folder');
+        await refreshBackup();
+      } catch (err) { toast(err.message); }
+    } },
+      h('div', { class: 'field' }, h('label', { for: 'backupDir', text: 'Backup folder' }),
+        h('input', { id: 'backupDir', type: 'text', spellcheck: 'false', value: (state.settings.backup && state.settings.backup.dir) || '', placeholder: 'E:\\Backups' }),
+        h('small', { text: 'Best on another drive than the data folder. nottee makes a folder "nottee-backup" inside it.' })),
+      h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'submit', text: 'Save backup folder' }))),
+    h('div', { id: 'backup-box', class: 'backup-box' }, backupBody()));
+}
+
+function backupBody() {
+  const info = backupUi.info;
+  if (!info) return [h('p', { class: 'seen', text: backupUi.loading ? 'Looking at the backup folder…' : 'The backup folder could not be looked at.' })];
+  const out = [];
+  const b = info.backup;
+  if (!b.set) out.push(h('p', { class: 'seen', text: 'No backup folder is set yet.' }));
+  else if (b.error) out.push(h('p', { class: 'banner warn', text: b.error }));
+  else if (!b.found) out.push(h('p', { class: 'seen', text: `There is no backup in ${b.folder} yet.` }));
+  else out.push(h('p', { class: 'seen ok', text: `${b.folder} holds a backup from ${new Date(b.updatedAt).toLocaleString()}: ${plural(b.meetings, 'meeting')} (${b.recorded} recorded), ${b.size}, made by nottee ${b.app || '?'}${b.computer ? ` on ${b.computer}` : ''}.` }));
+
+  const job = info.job;
+  if (job.running) {
+    const p = backupUi.progress || job.progress;
+    out.push(h('p', { class: 'banner', id: 'backup-progress', role: 'status', text: progressText(job.action, p) }),
+      h('progress', { id: 'backup-bar', max: '1', value: String(p && p.bytesTotal ? p.bytes / p.bytesTotal : 0) }));
+    return out;
+  }
+  if (job.endedAt && !backupUi.check) {
+    if (job.error) out.push(h('p', { class: 'banner warn', role: 'alert', text: `The ${job.action} did not finish: ${job.error} Nothing was erased; run it again when the cause is gone.` }));
+    else if (job.result) out.push(...resultLines(job.result));
+  }
+
+  const start = async (action) => {
+    backupUi.action = action;
+    backupUi.check = null;
+    try { backupUi.check = await api('/api/backup/check', { method: 'POST', body: { action } }); } catch (err) { toast(err.message); }
+    drawBackup();
+  };
+  out.push(h('div', { class: 'formrow' },
+    h('button', { class: 'btn', type: 'button', text: 'Check and back up', disabled: !b.set, onclick: () => start('backup') }),
+    h('button', { class: 'btn', type: 'button', text: 'Check and restore', disabled: !b.set, onclick: () => start('restore') })));
+
+  const check = backupUi.check;
+  if (check) {
+    const action = backupUi.action;
+    const titles = { settings: 'Settings and version', dependencies: 'Dependencies', requirements: 'Requirements' };
+    const marks = { ok: 'ok', warn: 'note', block: 'stops it' };
+    const panel = h('div', { class: 'backup-checks' }, h('h3', { text: action === 'backup' ? 'Checks before the backup' : 'Checks before the restore' }));
+    for (const group of ['settings', 'dependencies', 'requirements']) {
+      const items = check.checks.filter((c) => c.group === group);
+      if (!items.length) continue;
+      panel.append(h('h4', { text: titles[group] }), h('ul', {}, items.map((c) => h('li', { class: `check-${c.level}` }, h('strong', { text: `${marks[c.level]}: ` }), c.text))));
+    }
+    const s = check.summary;
+    if (check.ok) {
+      panel.append(h('p', { text: action === 'backup'
+        ? `The backup would copy ${plural(s.copyFiles, 'file')} (${s.copySize}); ${plural(s.unchanged, 'file')} ${s.unchanged === 1 ? 'is' : 'are'} already up to date.`
+        : `The restore would copy ${plural(s.copyFiles, 'file')} (${s.copySize}) from the backup of ${new Date(s.backupFrom).toLocaleString()}; ${plural(s.unchanged, 'file')} ${s.unchanged === 1 ? 'is' : 'are'} already the same. Meetings that are only on this computer stay. The settings are replaced by the backup's.` }));
+    } else {
+      panel.append(h('p', { class: 'banner warn', role: 'alert', text: `The ${action} cannot run until the points marked "stops it" are solved. Nothing was changed.` }));
+    }
+    panel.append(h('div', { class: 'formrow' },
+      h('button', { class: 'btn primary', type: 'button', disabled: !check.ok, text: action === 'backup' ? 'Back up now' : 'Restore now', onclick: async () => {
+        if (action === 'restore' && !window.confirm(`Restore from the backup of ${new Date(s.backupFrom).toLocaleString()}?\n\nThe settings of this computer are replaced by the backup's. ${s.replaced ? `${plural(s.replaced, 'file')} that differ are replaced by the backup's copy. ` : ''}What is replaced is moved to the trash folder inside the data folder, not erased.`)) return;
+        try {
+          await api('/api/backup/run', { method: 'POST', body: { action, confirmed: true } });
+          backupUi.check = null;
+          backupUi.progress = null;
+          await refreshBackup();
+        } catch (err) { toast(err.message); await start(action); }
+      } }),
+      h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { backupUi.check = null; drawBackup(); } })));
+    out.push(panel);
+  }
+  return out;
+}
+
+function progressText(action, p) {
+  const verb = action === 'backup' ? 'Backing up' : 'Restoring';
+  if (!p) return `${verb}…`;
+  const mb = (n) => `${Math.round(n / 1048576)} MB`;
+  return `${verb}: ${p.done} of ${plural(p.total, 'file')} (${mb(p.bytes)} of ${mb(p.bytesTotal)}). Leave nottee running until it has finished.`;
+}
+
+function resultLines(r) {
+  const at = new Date(r.at).toLocaleString();
+  const lines = [];
+  if (r.action === 'backup') {
+    lines.push(h('p', { class: 'seen ok', text: `Backup finished ${at}: ${plural(r.copied, 'file')} copied, ${r.unchanged} already up to date, ${plural(r.meetings, 'meeting')} in the backup.` }));
+    if (r.removed) lines.push(h('p', { class: 'seen', text: `${plural(r.removed, 'file')} no longer in the data folder ${r.removed === 1 ? 'was' : 'were'} moved to ${r.removedTo}.` }));
+  } else {
+    lines.push(h('p', { class: 'seen ok', text: `Restore finished ${at}: ${plural(r.copied, 'file')} copied, ${r.unchanged} already the same${r.settingsRestored ? ', settings restored' : ''}.` }));
+    if (r.replacedTo) lines.push(h('p', { class: 'seen', text: `What was replaced, and the settings as they were, are in ${r.replacedTo}.` }));
+    for (const note of r.notes || []) lines.push(h('p', { class: 'banner warn', text: note }));
+  }
+  return lines;
+}
+
+function onBackupEvent(event) {
+  if (event.type === 'backup:progress') {
+    backupUi.progress = event;
+    const line = document.getElementById('backup-progress');
+    const bar = document.getElementById('backup-bar');
+    if (line) line.textContent = progressText(event.action, event);
+    if (bar) bar.value = event.bytesTotal ? event.bytes / event.bytesTotal : 0;
+    if (!line && backupUi.info && !backupUi.info.job.running) refreshBackup();
+  } else if (event.type === 'backup:done') {
+    backupUi.progress = null;
+    refreshBackup();
+  }
 }
 
 async function loadSettings() {
@@ -534,6 +681,7 @@ function listen() {
       // v2 hook: levels and progress arrive several times a second and must
       // not reload the lists.
       if (typeof event.type === 'string' && event.type.startsWith('v2:')) v2.onEvent(event);
+      else if (typeof event.type === 'string' && event.type.startsWith('backup:')) onBackupEvent(event);
       else scheduleRefresh(event);
     } catch { /* ignore malformed frame */ }
   };

@@ -592,7 +592,12 @@ What was decided and why:
 
 - **Per user, no administrator rights.** No Windows prompt naming an
   "unknown publisher" appears, and the engine's setup can write its Python
-  environment into the program folder.
+  environment into the program folder. (Since 24 December 2026 the first
+  box of the installer also offers an install for all users, which asks for
+  administrator rights. There the `engine` folder is opened to the PC's
+  users so the setup can still write, and all users share one meetings
+  folder. Checked only for the per-user choice; the all-users choice was
+  never run.)
 - **The owner's folder is separate from the program folder.** The installer
   asks for it and writes its place into `nottee.home`. The hub, the engine and
   the app read that file. Choosing the existing nottee folder keeps the
@@ -721,6 +726,49 @@ Verified with `npm test` (41 tests, including 7 new ones and 7 new engine
 unit tests), `npm run test:v2-real`, and a test install in a temporary
 folder. Not verified: any of it on a real meeting, a really full disk, a
 file really held by antivirus (the tests use stand-ins for both).
+
+### Added on 24 December 2026: backup and restore (version 1.3.0)
+
+The owner asked for a backup of the whole settings and all recordings to a
+folder set in Settings, with backup and restore started only by hand, three
+checks before each (settings version, dependencies, requirements), and the
+widest compatibility between versions.
+
+- **Where:** `server/backup.js`, routes `GET /api/backup`,
+  `POST /api/backup/check` and `POST /api/backup/run`, and a section on the
+  Settings page. The folder is `config.backup.dir`.
+- **What a backup is:** plain copies of `meetings`, `transcripts`, `audio`
+  and `people` in the layout of the data folder, the settings file, a
+  manifest (`backup.json`: every file with size, time and SHA-256, the
+  versions that wrote it, counts, the last 30 runs) and a `README.txt`.
+  Models and the trash folder are left out.
+- **Incremental:** a file is copied when its size or time differs from the
+  manifest. Each copy is written under a temporary name and renamed.
+- **Nothing is erased:** see the rules in `CLAUDE.md`.
+- **Compatibility, three layers.**
+  1. The layout is the data folder's own, readable without nottee.
+  2. The manifest says which format wrote it and the oldest reader that can
+     restore it (`format.minReader`). A reader refuses only when that is
+     above its own. Unknown keys are kept on the next backup.
+  3. The settings file now carries `settingsVersion` (2). A file without it
+     is format 1 (versions 1.0 to 1.2.1). `migrate()` brings older settings
+     up; settings from a newer version keep their number and their unknown
+     keys.
+- **A restore keeps** this PC's port, data folder and backup folder, clears
+  a copy folder that does not exist here, closes meetings that were running
+  when the backup was made, and restarts the engine so it reads the people
+  and recordings again.
+- **Verified** with `npm test`: a round trip with a recording and a people
+  folder, incremental runs, removed files, the checks that stop a run (no
+  folder, inside the data folder, a meeting recording or live, a damaged
+  manifest, a missing file, a format that cannot be read), settings of
+  version 1.0 and of an invented newer version, and that no secret reaches
+  the page. By hand in the browser on a demo hub: the checks, a backup and
+  the restore check.
+- **Not verified:** a backup of the owner's real data; a backup of many
+  gigabytes (speed, a drive unplugged half-way); a network drive or a FAT
+  drive; a restore on another PC; a restore between two really different
+  nottee versions (the tests rewrite the manifest and settings by hand).
 
 ### Deferred to v3: training on the checked lines
 

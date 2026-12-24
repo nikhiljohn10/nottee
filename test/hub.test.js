@@ -397,6 +397,197 @@ test('the Setup page lists the browsers found and opens only their own extension
   assert.equal(fs.readFileSync(out, 'utf8'), 'chrome://extensions');
 });
 
+// Backup and restore, started by hand from the Settings page.
+const backupJob = async () => {
+  for (let i = 0; i < 200; i += 1) {
+    const view = (await call('GET', '/api/backup')).json;
+    if (!view.job.running && view.job.endedAt) return view.job;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error('the backup job did not end');
+};
+const runBackupJob = async (action) => {
+  const started = await call('POST', '/api/backup/run', { action, confirmed: true });
+  assert.equal(started.status, 202, JSON.stringify(started.json));
+  const job = await backupJob();
+  assert.equal(job.error, '', job.error);
+  return job.result;
+};
+const checkOf = async (action) => (await call('POST', '/api/backup/check', { action })).json;
+const blocks = (answer) => answer.checks.filter((c) => c.level === 'block').map((c) => c.text).join(' | ');
+
+test('backup: three checks first, then settings and the whole data folder are copied; later runs copy only what changed', async () => {
+  const dir = path.join(tmp, 'backups');
+  const root = path.join(dir, 'nottee-backup');
+  const data = path.join(tmp, 'data');
+  // A recording and a voiceprint library, as the engine would leave them.
+  const id = 'backup000001';
+  assert.equal((await call('PUT', `/api/ingest/${id}`, meetingBody({ code: 'bak-upup-one', title: 'Backed up', status: 'ended' }))).status, 200);
+  fs.mkdirSync(path.join(data, 'audio', id), { recursive: true });
+  fs.writeFileSync(path.join(data, 'audio', id, 'system.flac'), Buffer.alloc(50000, 7));
+  fs.writeFileSync(path.join(data, 'audio', id, 'system.part2.flac.tmp'), 'half-written');
+  fs.mkdirSync(path.join(data, 'people'), { recursive: true });
+  fs.writeFileSync(path.join(data, 'people', 'people.json'), JSON.stringify({ people: [] }));
+
+  // Nothing runs without a folder, a full path, or a folder outside the data.
+  assert.match(blocks(await checkOf('backup')), /No backup folder is set/);
+  assert.equal((await call('PUT', '/api/settings', { backupDir: 'relative\\folder' })).status, 400);
+  assert.equal((await call('PUT', '/api/settings', { backupDir: path.join(data, 'inside') })).status, 200);
+  assert.match(blocks(await checkOf('backup')), /inside the data folder/);
+  assert.equal((await call('POST', '/api/backup/run', { action: 'backup', confirmed: true })).status, 409);
+  assert.equal(fs.existsSync(path.join(data, 'inside', 'nottee-backup')), false, 'a refused backup writes nothing');
+  assert.equal((await call('PUT', '/api/settings', { backupDir: dir })).status, 200);
+
+  const first = await checkOf('backup');
+  assert.equal(first.ok, true, blocks(first));
+  for (const group of ['settings', 'dependencies', 'requirements']) assert.ok(first.checks.some((c) => c.group === group), `the ${group} check ran`);
+  assert.ok(first.summary.copyFiles >= 4);
+  const secret = hub.getConfig().drive.refreshToken || hub.getConfig().drive.clientSecret;
+  assert.ok(secret, 'the test needs a Drive secret in the settings');
+  assert.equal(JSON.stringify(first).includes(secret), false, 'the checks show no secrets');
+  assert.equal((await call('POST', '/api/backup/run', { action: 'backup' })).status, 400, 'not without the confirmation the page asks for');
+  assert.equal((await call('GET', '/api/backup', undefined, { Origin: 'chrome-extension://abcdefghijklmnop' })).status, 403);
+
+  const done = await runBackupJob('backup');
+  assert.equal(done.copied, first.summary.copyFiles);
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'backup.json'), 'utf8'));
+  assert.deepEqual(manifest.format, { version: 1, minReader: 1 });
+  assert.equal(manifest.settingsVersion, 2);
+  assert.equal(manifest.counts.recorded, 1);
+  assert.ok(manifest.files.every((f) => /^[0-9a-f]{64}$/.test(f.sha256)));
+  assert.ok(fs.existsSync(path.join(root, 'data', 'meetings', `${id}.json`)));
+  assert.deepEqual(fs.readFileSync(path.join(root, 'data', 'audio', id, 'system.flac')), Buffer.alloc(50000, 7));
+  assert.ok(fs.existsSync(path.join(root, 'data', 'people', 'people.json')));
+  assert.equal(fs.existsSync(path.join(root, 'data', 'audio', id, 'system.part2.flac.tmp')), false, 'half-written files are left out');
+  assert.equal(fs.existsSync(path.join(root, 'data', 'trash')), false, 'the trash folder is not backed up');
+  assert.ok(fs.existsSync(path.join(root, 'README.txt')));
+  // The settings are whole, secrets included, so a restore is complete.
+  assert.ok(fs.readFileSync(path.join(root, 'settings', 'nottee.config.json'), 'utf8').includes(secret));
+  assert.equal(JSON.stringify((await call('GET', '/api/backup')).json).includes(secret), false);
+
+  // Nothing changed: nothing is copied again.
+  assert.equal((await runBackupJob('backup')).copied, 0);
+  // One file changed, one meeting deleted: only that is copied, and the
+  // deleted meeting's files are kept under removed/, not erased.
+  fs.writeFileSync(path.join(data, 'audio', id, 'system.flac'), Buffer.alloc(60000, 9));
+  assert.equal((await call('DELETE', '/api/meetings/mdlocked0001')).status, 200);
+  const again = await checkOf('backup');
+  assert.equal(again.summary.copyFiles, 1);
+  assert.equal(again.summary.removed, 2);
+  const second = await runBackupJob('backup');
+  assert.equal(second.copied, 1);
+  assert.equal(second.removed, 2);
+  assert.ok(fs.existsSync(path.join(second.removedTo, 'data', 'meetings', 'mdlocked0001.json')));
+  assert.equal(fs.existsSync(path.join(root, 'data', 'meetings', 'mdlocked0001.json')), false);
+  assert.equal(fs.readFileSync(path.join(root, 'data', 'audio', id, 'system.flac')).length, 60000);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'backup.json'), 'utf8')).runs.length, 3);
+});
+
+test('restore: brings back meetings and settings, keeps what is only on this computer, and erases nothing', async () => {
+  const root = path.join(tmp, 'backups', 'nottee-backup');
+  const data = path.join(tmp, 'data');
+  const id = 'backup000001';
+  const nameBefore = hub.getConfig().myName;
+  const portBefore = hub.getConfig().port;
+
+  // Since the backup: a meeting was deleted, a recording damaged, a setting
+  // changed, and a new meeting arrived.
+  assert.equal((await call('DELETE', '/api/meetings/unread000001')).status, 200);
+  fs.writeFileSync(path.join(data, 'audio', id, 'system.flac'), 'damaged');
+  assert.equal((await call('PUT', '/api/settings', { myName: 'Changed After Backup' })).status, 200);
+  assert.equal((await call('PUT', '/api/ingest/onlyhere0001', meetingBody({ code: 'onl-yher-eee', title: 'Only on this computer', status: 'ended' }))).status, 200);
+
+  // A meeting that is running stops a restore.
+  assert.equal((await call('PUT', '/api/ingest/livenow00001', meetingBody({ code: 'liv-enow-www', status: 'live' }))).status, 200);
+  const refused = await checkOf('restore');
+  assert.equal(refused.ok, false);
+  assert.match(blocks(refused), /A meeting is running/);
+  for (const m of (await call('GET', '/api/meetings')).json.meetings.filter((x) => x.status === 'live')) hub.store.update(m.id, { status: 'ended' });
+
+  const check = await checkOf('restore');
+  assert.equal(check.ok, true, blocks(check));
+  assert.ok(check.checks.some((c) => c.group === 'dependencies' && c.level === 'warn' && /recording engine is not installed/.test(c.text)), 'says what the missing engine means');
+  assert.ok(check.summary.replaced >= 1);
+  const result = await runBackupJob('restore');
+  assert.equal(result.settingsRestored, true);
+  assert.equal(result.settings, undefined, 'the settings themselves are not sent to the page');
+
+  assert.equal((await call('GET', '/api/meetings/unread000001')).status, 200, 'the deleted meeting is back');
+  assert.equal(fs.readFileSync(path.join(data, 'audio', id, 'system.flac')).length, 60000, 'the recording is back');
+  assert.equal((await call('GET', '/api/meetings/onlyhere0001')).status, 200, 'a meeting only on this computer stays');
+  assert.equal(hub.getConfig().myName, nameBefore, 'the settings are the backup\'s');
+  assert.equal(hub.getConfig().port, portBefore);
+  assert.equal(hub.getConfig().dataDir, data, 'the data folder of this computer is kept');
+  assert.equal(hub.getConfig().backup.dir, path.join(tmp, 'backups'));
+  // What was replaced is in the trash folder, with the settings as they were.
+  assert.equal(fs.readFileSync(path.join(result.replacedTo, 'data', 'audio', id, 'system.flac'), 'utf8'), 'damaged');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(result.replacedTo, 'nottee.config.json'), 'utf8')).myName, 'Changed After Backup');
+  // Meetings that were running when the backup was made are closed, not running.
+  assert.ok(result.closedLive >= 1, 'the backup held meetings that were live');
+  assert.equal((await call('GET', '/api/meetings')).json.meetings.filter((m) => m.status === 'live').length, 0);
+  assert.equal((await checkOf('restore')).ok, true, 'and a restore can be run again');
+  assert.ok(fs.existsSync(root));
+});
+
+test('backups of older and newer versions: older settings are brought up, unknown things are kept, and only a format that cannot be read is refused', async () => {
+  const root = path.join(tmp, 'backups', 'nottee-backup');
+  const manifestFile = path.join(root, 'backup.json');
+  const settingsFile = path.join(root, 'settings', 'nottee.config.json');
+  const original = fs.readFileSync(manifestFile, 'utf8');
+  const settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
+  const writeManifest = (change) => { const m = JSON.parse(original); change(m); fs.writeFileSync(manifestFile, JSON.stringify(m)); };
+
+  // Written by version 1.0: no format number in the settings, and the switch
+  // to a captions-only mode that no longer exists.
+  const old = { ...settings, myName: 'From Version One', mode: 'captions' };
+  delete old.settingsVersion;
+  delete old.backup;
+  fs.writeFileSync(settingsFile, JSON.stringify(old));
+  writeManifest((m) => { m.settingsVersion = 1; m.app = { version: '1.0.0' }; delete m.dataVersion; });
+  const older = await checkOf('restore');
+  assert.equal(older.ok, true, blocks(older));
+  assert.ok(older.checks.some((c) => c.group === 'settings' && /older format \(1\)/.test(c.text)));
+  await runBackupJob('restore');
+  assert.equal(hub.getConfig().myName, 'From Version One');
+  assert.equal(hub.getConfig().settingsVersion, 2);
+  assert.equal('mode' in hub.getConfig(), false);
+  assert.equal(hub.getConfig().backup.dir, path.join(tmp, 'backups'));
+
+  // Written by a newer version that only added things: it restores, with a
+  // note, and nothing it added is dropped.
+  fs.writeFileSync(settingsFile, JSON.stringify({ ...settings, settingsVersion: 9, somethingNew: { level: 3 } }));
+  writeManifest((m) => { m.format = { version: 7, minReader: 1 }; m.settingsVersion = 9; m.dataVersion = 4; m.app = { version: '4.2.0' }; m.addedLater = { keep: 'me' }; });
+  const newer = await checkOf('restore');
+  assert.equal(newer.ok, true, blocks(newer));
+  assert.ok(newer.checks.some((c) => c.level === 'warn' && /newer format \(9/.test(c.text)));
+  assert.ok(newer.checks.some((c) => c.level === 'warn' && /newer layout \(4/.test(c.text)));
+  await runBackupJob('restore');
+  assert.deepEqual(hub.getConfig().somethingNew, { level: 3 });
+  assert.equal(hub.getConfig().settingsVersion, 9);
+  await runBackupJob('backup');
+  const after = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+  assert.deepEqual(after.addedLater, { keep: 'me' }, 'a key this version does not know stays in the backup');
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsFile, 'utf8')).somethingNew, { level: 3 });
+
+  // Written in a format this version cannot read: refused both ways, nothing touched.
+  writeManifest((m) => { m.format = { version: 9, minReader: 9 }; m.app = { version: '9.0.0' }; });
+  const before = fs.readFileSync(manifestFile, 'utf8');
+  assert.match(blocks(await checkOf('restore')), /cannot restore\. Update nottee first/);
+  assert.match(blocks(await checkOf('backup')), /cannot add to/);
+  assert.equal((await call('POST', '/api/backup/run', { action: 'restore', confirmed: true })).status, 409);
+  assert.equal(fs.readFileSync(manifestFile, 'utf8'), before);
+
+  // A damaged list, and a backup with a file missing.
+  fs.writeFileSync(manifestFile, '{ not json');
+  assert.match(blocks(await checkOf('restore')), /is damaged/);
+  fs.writeFileSync(manifestFile, original);
+  fs.rmSync(path.join(tmp, 'data', 'audio', 'backup000001', 'system.flac'));
+  fs.renameSync(path.join(root, 'data', 'audio', 'backup000001', 'system.flac'), path.join(root, 'kept-aside.flac'));
+  assert.match(blocks(await checkOf('restore')), /missing from the backup folder/);
+  fs.renameSync(path.join(root, 'kept-aside.flac'), path.join(root, 'data', 'audio', 'backup000001', 'system.flac'));
+  assert.equal((await checkOf('restore')).ok, true);
+});
+
 test('a hub started by the Windows app (--managed) leaves when the app closes its input', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nottee-managed-'));
   const port = 4394;
