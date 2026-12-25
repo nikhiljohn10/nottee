@@ -398,6 +398,28 @@ class Engine:
                 "matches": pipeline.match_clusters(self.inside_data(body["dir"]), people, body.get("rejected")),
                 "rev": people.summary()["rev"],
             }
+        if parts == ["overlaps"]:
+            # Where two people talk at once in a meeting that is already
+            # transcribed. The work is done by a process of its own.
+            folder = self.inside_data(body["dir"])
+            done = subprocess.run(
+                [sys.executable, "-m", "nottee_engine.overlap", str(folder)],
+                cwd=str(ENGINE_DIR),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=900,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                check=False,
+            )
+            try:
+                answer = json.loads(done.stdout.strip().splitlines()[-1])
+            except (IndexError, ValueError):
+                answer = {"ok": False, "error": f"The search ended with exit code {done.returncode} and no answer."}
+            if not answer.get("ok"):
+                raise ValueError(answer.get("error") or "The search for two voices failed.")
+            return {"overlaps": answer["overlaps"]}
         if parts == ["compress"]:
             folder = self.inside_data(body["dir"])
             done = [r for r in (compress_track(folder, name) for name in ("mic", "system")) if r]

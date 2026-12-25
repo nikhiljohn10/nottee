@@ -89,14 +89,15 @@ server/v2view.js    reads a recorded meeting in the shape v1 code expects; no en
 server/public/v2.js v2 GUI: recording bar, waveform reader, People, Setup, Settings
 engine/nottee_engine/   the engine: api.py (loopback HTTP, token), recorder.py,
                     audio_io.py (WASAPI and fake devices), echo.py, transcriber.py,
-                    speakers.py, people.py, pipeline.py (one process per transcription)
+                    speakers.py, people.py, pipeline.py (one process per transcription),
+                    overlap.py (where two people talk at once)
 engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     (downloads the packages so a download can be continued),
                     requirements.txt, requirements-tools.txt (pip and setuptools),
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (55 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (58 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -561,6 +562,19 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   (`highlightLine()` in `server/v2view.js` finds the line). It changes no
   segment and no caption entry. The Markdown copy lists the highlights of
   lines that are not trimmed away (`highlightLines` from `asCaptionShape()`).
+- **Two voices at once.** `meeting.overlaps` is a list of `{ start, end }`
+  in seconds: where two people talk at once on the system track, found by
+  `engine/nottee_engine/overlap.py` with the segmentation model. It only
+  marks lines in the reader (`twoVoices` on a line, `markTwoVoices()` in
+  `server/v2.js`); the Markdown copy, search, exports, Drive and MCP do not
+  show it, and it changes no audio, segment or caption. A missing key means
+  "not known", an empty list "none". A meeting without the key is searched
+  once when it is opened (`findOverlaps()`, through the engine's
+  `POST /overlaps`, which runs a process of its own), never while a meeting
+  is being recorded or transcribed. The numbers measured on the two real
+  meetings (2.8% and 6.2% of the others' speech) are why nottee marks and
+  does not separate: do not add a separation model without a new
+  measurement.
 - **Listening aids change nothing.** Speed, "Skip silence", hearing one
   speaker alone and skipping a speaker only move the playhead in the reader
   (`skipTarget()` in `server/public/v2.js`). They store nothing on the

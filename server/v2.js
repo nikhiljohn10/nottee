@@ -644,6 +644,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         applyMatch(m.clusters[key], c.match);
       }
       m.turns = result.turns || [];
+      // Where two of the others talk at once. A missing list means "not
+      // known" (the search failed), which is not the same as an empty one.
+      if (Array.isArray(result.overlaps)) m.overlaps = cleanOverlaps(result.overlaps);
+      else delete m.overlaps;
       m.original = result.original || [];
       m.whisper = result.whisper;
       m.echo = { ...result.echo, droppedLines: result.droppedEchoLines || 0 };
@@ -695,6 +699,65 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       for (const [key, c] of Object.entries(m.clusters || {})) applyMatch(c, answer.matches[key]);
       m.matchedRev = answer.rev;
     });
+  }
+
+  /* ---------- two voices at once ---------- */
+
+  // The stretches of the others' track where two people talk at once are
+  // found by the engine and kept on `meeting.overlaps` as [{ start, end }] in
+  // seconds. They only mark lines in the reader: no audio, segment or caption
+  // is changed, and nothing that people read outside the reader shows them.
+  function cleanOverlaps(list) {
+    const out = [];
+    for (const item of Array.isArray(list) ? list.slice(0, 20000) : []) {
+      const start = Number(item && item.start);
+      const end = Number(item && item.end);
+      if (Number.isFinite(start) && Number.isFinite(end) && end > start && start >= 0) out.push({ start: Math.round(start * 100) / 100, end: Math.round(end * 100) / 100 });
+    }
+    return out.sort((a, b) => a.start - b.start);
+  }
+
+  // A meeting transcribed before this existed gets its list the first time
+  // it is opened: a search of some seconds per hour of recording, in a
+  // process of the engine's own. Never while a meeting is being recorded or
+  // transcribed, and tried once per meeting while the hub runs.
+  const overlapsAsked = new Set();
+  async function findOverlaps(id) {
+    const meeting = store.get(id);
+    if (!meeting || meeting.overlaps !== undefined || overlapsAsked.has(id)) return;
+    if (!v2view.hasTranscript(meeting) || !meeting.audio || !meeting.audio.system || meeting.audio.deletedAt) return;
+    if (engine.state !== 'ready' || recording.id || jobs.size || (meeting.v2 && meeting.v2.state !== 'done')) return;
+    overlapsAsked.add(id);
+    const transcribed = meeting.whisper && meeting.whisper.finishedAt;
+    let answer;
+    try {
+      answer = await call('POST', '/overlaps', { dir: audioDir(id) });
+    } catch (err) {
+      console.error(`[nottee] ${id}: the search for two voices at once failed: ${err.message}`);
+      return;
+    }
+    mutate(id, (m) => {
+      // Transcribed again in the meantime: that run brought its own list.
+      if (m.overlaps !== undefined || !m.whisper || m.whisper.finishedAt !== transcribed) return false;
+      m.overlaps = cleanOverlaps(answer.overlaps);
+      return undefined;
+    });
+  }
+
+  // How long two voices are heard inside each line of the others; lines with
+  // less than half a second are left unmarked.
+  function markTwoVoices(meeting, lines) {
+    const overlaps = Array.isArray(meeting.overlaps) ? meeting.overlaps : [];
+    for (const line of lines) {
+      let inside = 0;
+      if (line.track === 'system') {
+        for (const part of overlaps) {
+          if (part.start >= line.end) break;
+          inside += Math.max(0, Math.min(part.end, line.end) - Math.max(part.start, line.start));
+        }
+      }
+      line.twoVoices = inside >= 0.5 ? Math.round(inside * 10) / 10 : 0;
+    }
   }
 
   // After the engine comes up: carry on with meetings that were recorded but
@@ -1134,6 +1197,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const library = v2view.loadPeople(store.dataDir);
     const numbers = v2view.clusterNumbers(meeting);
     const lines = v2view.lines(meeting, { myName: config.myName || '', dataDir: store.dataDir, captions: true });
+    markTwoVoices(meeting, lines);
     const person = (id) => (id && library.people.has(id) ? library.people.get(id) : null);
     const clusters = Object.entries(meeting.clusters || {}).map(([key, c]) => {
       const who = person(c.personId);
@@ -1166,6 +1230,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       whisperOptions: meeting.whisperOptions || null,
       echo: meeting.echo || null,
       cuts: v2view.cutsOf(meeting),
+      // Where two of the others talk at once; null while that is not known.
+      overlaps: Array.isArray(meeting.overlaps) ? meeting.overlaps : null,
       v2: meeting.v2 || null,
       job: job ? { state: job.state, progress: job.progress, step: job.step, stalledS: job.stalledS || 0, attempt: job.attempt || 1 } : null,
       selfName: v2view.selfName(meeting, config.myName || ''),
@@ -1580,6 +1646,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
       if (parts.length === 2 && method === 'GET') {
         await rematch(id).catch(() => {});
+        // Not waited for: the reader is told when the list is there.
+        findOverlaps(id).catch(() => {});
         return send(res, 200, meetingView(store.get(id)));
       }
       if (parts[2] === 'audio' && method === 'GET' && (parts[3] === 'mic' || parts[3] === 'system')) return serveAudio(req, res, audioDir(id), parts[3]);

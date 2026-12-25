@@ -547,6 +547,33 @@ v2test('a line is highlighted with a kind and a note: the Markdown copy lists it
   assert.doesNotMatch(md(), /## Highlights/);
 });
 
+v2test('where two people talk at once is kept with the meeting and marks the lines; a meeting without it gets it when it is opened', async () => {
+  const id = first.id;
+  const md = () => fs.readFileSync(path.join(tmp, 'data', 'transcripts', stored(id).mdFile), 'utf8');
+
+  // The transcription brought the list (the stand-in finds one stretch).
+  const before = await view(id);
+  assert.equal(before.overlaps.length, 1);
+  assert.ok(before.overlaps[0].end - before.overlaps[0].start >= 0.5);
+  assert.deepEqual(stored(id).overlaps, before.overlaps);
+  assert.ok(before.lines.every((l) => typeof l.twoVoices === 'number'));
+  const marked = before.lines.filter((l) => l.twoVoices > 0);
+  assert.ok(marked.length >= 1, 'a line of the others is marked');
+  assert.ok(marked.every((l) => l.track === 'system'));
+  // It marks lines in the reader only: nothing people read elsewhere changes.
+  assert.doesNotMatch(md(), /two voices/i);
+
+  // A meeting transcribed before this existed has no list. Opening it starts
+  // the search, and the lines themselves stay as they are.
+  const segments = JSON.stringify(stored(id).segments);
+  hub.store.mutate(id, (m) => { delete m.overlaps; });
+  assert.equal('overlaps' in stored(id), false);
+  const again = await waitFor(async () => { const v = await view(id); return v.overlaps ? v : null; }, 'the search for two voices in a meeting that had no list');
+  assert.deepEqual(again.overlaps, before.overlaps);
+  assert.deepEqual(again.lines.filter((l) => l.twoVoices > 0).map((l) => l.seq), marked.map((l) => l.seq));
+  assert.equal(JSON.stringify(stored(id).segments), segments);
+});
+
 v2test('deleting a meeting moves its audio to the trash folder too', async () => {
   const dir = path.join(tmp, 'data', 'audio', first.id);
   assert.ok(fs.existsSync(dir));

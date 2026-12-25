@@ -28,7 +28,7 @@ os.environ["NOTTEE_FAKE_SPEED"] = "20"
 
 import preflight  # noqa: E402
 
-from nottee_engine import api, echo, pipeline  # noqa: E402
+from nottee_engine import api, echo, overlap, pipeline  # noqa: E402
 from nottee_engine import recorder as recorder_module  # noqa: E402
 from nottee_engine.audio_io import Source, compress_track, read_mono16k  # noqa: E402
 from nottee_engine.people import AUTO_START, People  # noqa: E402
@@ -558,6 +558,55 @@ class RecorderTests(unittest.TestCase):
         self.assertLess(abs(after.frames / after.samplerate - before.frames / before.samplerate), 0.2)
         self.assertLess(answer["after"], answer["before"])
         self.assertEqual(len(read_mono16k(self.out / "system.opus")) // RATE, before.frames // RATE)
+
+
+class OverlapTests(unittest.TestCase):
+    """Where two people talk at once: the parts that need no model."""
+
+    def test_runs_become_stretches_short_ones_are_left_out_and_near_ones_joined(self):
+        frame = 0.02
+        two = np.zeros(1000, dtype=bool)
+        two[100:150] = True  # 1 second
+        two[155:180] = True  # 0.1 second later: the same stretch
+        two[400:405] = True  # 0.1 second long: too short
+        two[990:1000] = True  # at the very end, 0.2 second: too short
+        self.assertEqual(overlap.stretches(two, frame), [{"start": 2.0, "end": 3.6}])
+        self.assertEqual(overlap.stretches(np.zeros(50, dtype=bool), frame), [])
+        self.assertEqual(overlap.stretches(np.ones(50, dtype=bool), frame), [{"start": 0.0, "end": 1.0}])
+
+    def test_every_moment_of_a_track_gets_the_answer_of_the_window_it_lies_in(self):
+        # A stand-in for the model: "two voices" wherever the sound is 1.
+        window, shift = 1000, 10
+        audio = np.zeros(4321, dtype=np.float32)
+        audio[1500:2600] = 1.0  # crosses the edges of several windows
+        audio[4200:4321] = 1.0  # runs to the end of the track
+        seen = []
+
+        def run(x):
+            seen.append(x.shape)
+            frames = x[:, 0, :].reshape(x.shape[0], window // shift, shift).mean(axis=2)
+            scores = np.zeros((x.shape[0], window // shift, 7), dtype=np.float32)
+            scores[:, :, 4] = frames
+            scores[:, :, 0] = 0.5
+            return scores
+
+        classes = overlap.frame_classes(audio, run, window, shift)
+        self.assertEqual(len(classes), 432)
+        self.assertTrue(all(shape[1:] == (1, window) for shape in seen))
+        expected = audio[: 432 * shift].reshape(432, shift).mean(axis=1) > 0.5
+        np.testing.assert_array_equal(classes >= overlap.FIRST_PAIR, expected)
+
+    def test_the_stand_in_marks_the_middle_of_the_second_stretch_of_sound(self):
+        rate = 16000
+        audio = np.zeros(rate * 10, dtype=np.float32)
+        tone = (0.3 * np.sin(np.arange(rate * 2) * 0.2)).astype(np.float32)
+        audio[rate : rate * 3] = tone
+        audio[rate * 5 : rate * 7] = tone
+        found = overlap.two_voices(audio)
+        self.assertEqual(len(found), 1)
+        self.assertAlmostEqual(found[0]["start"], 5.6, delta=0.1)
+        self.assertAlmostEqual(found[0]["end"], 6.4, delta=0.1)
+        self.assertEqual(overlap.two_voices(audio[: rate * 4]), [])
 
 
 class EchoTests(unittest.TestCase):

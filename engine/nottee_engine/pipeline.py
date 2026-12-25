@@ -14,6 +14,7 @@ Steps:
   5. split the system track into speakers and cut its lines at speaker changes
   6. voice samples per speaker, saved next to the audio
   7. compare every speaker with the voiceprint library
+  8. note where two people talk at once on the system track
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from pathlib import Path
 import numpy as np
 
 from . import echo as echo_mod
+from . import overlap as overlap_mod
 from .audio_io import read_mono16k, track_path
 from .common import TARGET_RATE, log, read_json, stub_mode, write_json_atomic
 from .people import People
@@ -271,6 +273,7 @@ def process(job: dict) -> dict:
     tracks.pop("mic", None)
 
     speakers = Speakers()
+    overlaps: list[dict] | None = [] if "system" not in tracks else None
     turns: list[dict] = []
     samples: dict[int, list[dict]] = {}
     if "system" in tracks:
@@ -286,6 +289,15 @@ def process(job: dict) -> dict:
         log(f"speakers: {found} groups from the splitter, {len({t['speaker'] for t in turns})} after grouping by voice")
         emit(0.92, "Taking voice samples")
         samples = speakers.cluster_samples(tracks["system"], turns)
+        # Where two of the others talk at once. This only marks lines in the
+        # reader, so a failure here must not cost the transcript: the result
+        # then says "not known" (None), which is not "none" ([]).
+        emit(0.95, "Looking for two voices at once")
+        try:
+            overlaps = overlap_mod.two_voices(tracks["system"])
+        except Exception as error:
+            log(f"two voices: not found out ({type(error).__name__}: {error})")
+            overlaps = None
     save_clusters(folder, samples)
 
     segments = []
@@ -346,6 +358,7 @@ def process(job: dict) -> dict:
         "original": original,
         "clusters": clusters,
         "turns": [{"start": round(t["start"], 2), "end": round(t["end"], 2), "cluster": t["speaker"]} for t in turns],
+        "overlaps": overlaps,
     }
     write_json_atomic(folder / "result.json", result)
     return result

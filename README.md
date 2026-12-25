@@ -209,7 +209,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.6.0.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.6.1.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -413,6 +413,12 @@ of capture, Whisper and the speaker models and writes
   **select** selects everything they said, to trim it or to keep only it.
   nottee cannot separate voices that overlap: people who talk at the same
   time are heard, and selected, together.
+- **Two voices at once:** when two of the other people talk at the same
+  time, the line is marked "two voices" and the waveform shows a dark bar
+  under the others' track. Such a line may mix the two or miss one of them,
+  so it is worth checking by ear. nottee marks these lines; it does not
+  separate the voices. A meeting transcribed with an earlier version gets
+  its marks the first time it is opened, if its audio is still there.
 - **Highlights:** the ☆ next to a line, or H while listening, marks the line
   as a highlight, a decision, an action item or a question, with a note. The
   highlights are listed above the transcript, flagged on the waveform, and

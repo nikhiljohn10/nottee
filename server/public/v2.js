@@ -559,10 +559,12 @@ function buildReader(view) {
 
   if (lines.length) {
     const showOriginal = reader.showOriginal && view.original.length;
+    const twoVoiceLines = lines.filter((l) => l.twoVoices > 0).length;
     const script = el('section', { class: 'script', 'aria-label': 'Transcript' });
     const head = el('div', { class: 'script-head' },
       el('span', { text: view.whisper ? `Whisper ${view.whisper.model}, ${view.whisper.task === 'translate' ? 'written in English' : 'as spoken'}${view.whisper.detected ? `, heard ${view.whisper.detected}` : ''}${view.whisper.device === 'cpu' ? ', on the processor' : ''}.` : '' }),
       view.whisper && view.whisper.hints && el('span', { title: view.whisper.hints, text: ` Given ${ctx.plural(view.whisper.hints.split(' ').length, 'word')} of name hints.` }),
+      twoVoiceLines > 0 && el('span', { title: 'Marked "two voices" below, and with a dark bar under the others\' track of the waveform. nottee marks these lines; it cannot separate the voices.', text: ` ${ctx.plural(twoVoiceLines, 'line')} of the others ${twoVoiceLines === 1 ? 'has' : 'have'} two people talking at once.` }),
       view.echo && view.echo.echo && el('span', { text: ` Loudspeaker echo removed from your track${view.echo.droppedLines ? ` (${ctx.plural(view.echo.droppedLines, 'repeated line')} dropped)` : ''}.` }),
       view.original.length > 0 && el('button', { class: 'linkish', type: 'button', text: showOriginal ? 'Show the English text' : 'Show the text as spoken', onclick: () => { reader.showOriginal = !reader.showOriginal; renderReader(id, null, true); } }),
     );
@@ -846,6 +848,7 @@ function lineRow(view, line, hasAudio) {
   const who = el('div', { class: 'who' },
     el('span', { text: line.speaker }),
     line.labelSource === 'auto' && el('span', { class: 'tag', title: 'Recognised by voice. Confirm or correct it in the speaker list above.', text: `voice match ${percent(line.confidence)}` }),
+    line.twoVoices > 0 && el('span', { class: 'tag two', title: `Two people talk at once for ${lengthOf(line.twoVoices)} of this line. The text may mix them or miss one of them, so this line is worth checking by ear.`, text: 'two voices' }),
     line.track === 'system' && el('button', { class: 'linkish small', type: 'button', title: 'This line belongs to someone else', text: 'not them', onclick: () => { reader.editing = editing ? null : { kind: 'move', seq: line.seq }; renderReader(view.id, null, true); } }),
     // Shown only on a line that is trimmed away.
     hasAudio && el('button', { class: 'linkish small restore-line', type: 'button', title: 'Take this line out of the cuts. Nothing is saved until you press Save trim.', text: 'bring back', onclick: () => restoreSpan(line.start, line.end) }),
@@ -2136,6 +2139,15 @@ function drawWave(playhead = currentTime()) {
       g.fillRect(x, middle - height / 2, 1, height);
     }
   });
+
+  // Two voices at once on the others' track: a dark bar along the bottom of
+  // that track.
+  g.fillStyle = ink;
+  for (const part of view.overlaps || []) {
+    if (part.end < left || part.start > left + span) continue;
+    const x0 = Math.max(0, xOf(part.start));
+    g.fillRect(x0, RULER + LANES - 5, Math.max(1.5, Math.min(cssWidth, xOf(part.end)) - x0), 4);
+  }
 
   // The speakers' lanes: one thin row each, a block wherever that person
   // speaks. Someone who is not heard right now is drawn faint.

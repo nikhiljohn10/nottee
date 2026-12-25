@@ -8,6 +8,18 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.6.1 - 2026-12-25
+
+### Added
+- **Lines with two voices are marked.** When two of the other people talk at
+  once, the line says "two voices" and the waveform shows a dark bar under
+  the others' track at that moment. Such a line may mix the two or miss one
+  of them, so it is worth checking by ear. nottee only marks these lines; it
+  does not separate the voices. A new transcription finds them by itself. A
+  meeting transcribed with an earlier version gets its marks the first time
+  it is opened, which takes some seconds per hour of recording and needs the
+  recording engine to be running and the audio to be still there.
+
 ## 1.6.0 - 2026-12-25
 
 ### Added
