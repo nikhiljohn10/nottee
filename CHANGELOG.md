@@ -18,6 +18,12 @@ with what was measured and verified, are under "As built" in
   <https://nottee.nikz.in/>, and the screenshot
   for the store listing.
 
+### Security
+- `npm start` opens the browser without going through `cmd.exe`, and only on
+  the hub's own address. Reported by CodeQL; no way to misuse the old code
+  was found, because an address that is not a plain port number never got
+  that far.
+
 ## 1.5.2 - 2026-12-25
 
 ### Fixed

@@ -661,6 +661,19 @@ test('the hub answers only to who holds its key: a program of another user of th
   assert.equal((await bare('GET', '/enter?code=' + '0'.repeat(48))).headers.get('set-cookie'), null, 'a guessed code gives nothing');
 });
 
+test('the browser is opened only on the hub\'s own address, and never through a command interpreter', () => {
+  const { browserCommand } = require('../server/index.js');
+  for (const platform of ['win32', 'darwin', 'linux']) {
+    const [cmd, args] = browserCommand(hub.enterUrl(), platform);
+    assert.doesNotMatch(cmd, /^(cmd|powershell|pwsh|sh|bash)(\.exe)?$/i);
+    assert.match(args[args.length - 1], new RegExp(`^http://127\\.0\\.0\\.1:${PORT}/enter\\?code=[0-9a-f]+$`));
+    assert.ok(browserCommand(BASE, platform), 'the plain address is opened too');
+  }
+  for (const bad of [`${BASE}&calc`, `${BASE}/enter?code=ab&calc`, `${BASE} & calc`, 'http://127.0.0.1:4317 & calc/', 'http://example.com/', 'file:///C:/Windows/System32/calc.exe', `http://localhost:${PORT}`, '', undefined]) {
+    assert.equal(browserCommand(bad, 'win32'), null, `refused: ${bad}`);
+  }
+});
+
 test('pairing: the hub takes meetings only from a paired extension, and proves to it that it is the real hub', async () => {
   const crypto = require('node:crypto');
   const sign = (secret, text) => crypto.createHmac('sha256', secret).update(text).digest('hex');

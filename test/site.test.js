@@ -65,8 +65,9 @@ test('the guide pages share one navigation, and each has a title and a descripti
 test('the website loads nothing from another site', () => {
   for (const file of pages()) {
     const html = fs.readFileSync(file, 'utf8');
-    for (const [tag] of html.matchAll(/<(script|link|img|iframe|video|audio|source)\b[^>]*>/g)) {
-      const from = (/\s(?:src|href)="([^"]+)"/.exec(tag) || [])[1] || '';
+    // Upper-case tags and attributes without double quotes count too.
+    for (const [tag] of html.matchAll(/<(script|link|img|iframe|video|audio|source)\b[^>]*>/gi)) {
+      const from = (/\s(?:src|href)\s*=\s*["']?([^"'\s>]+)/i.exec(tag) || [])[1] || '';
       assert.ok(!/^(https?:)?\/\//.test(from), `${rel(file)} loads ${from}`);
     }
   }

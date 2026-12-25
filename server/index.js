@@ -785,9 +785,20 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+// The program and arguments that open the hub's own address in the default
+// browser. Only that address is opened (the port, and at most a one-time
+// code), and never through a command interpreter such as cmd.exe, which
+// would read characters like & in an address as commands.
+function browserCommand(url, platform = process.platform) {
+  if (!/^http:\/\/127\.0\.0\.1:\d{1,5}(?:\/enter\?code=[0-9a-f]{1,128})?$/.test(String(url))) return null;
+  return platform === 'win32' ? ['rundll32.exe', ['url.dll,FileProtocolHandler', url]]
+    : platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+}
+
 function openBrowser(url) {
-  const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
-    : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  const command = browserCommand(url);
+  if (!command) return;
+  const [cmd, args] = command;
   const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
   child.on('error', () => {});
   child.unref();
@@ -843,4 +854,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createHub };
+module.exports = { createHub, browserCommand };
