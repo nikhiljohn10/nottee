@@ -8,6 +8,40 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.6.0 - 2026-12-25
+
+### Added
+- **Playback speed.** A recorded meeting plays at 0.5× to 2×. J makes it
+  slower, L faster, K pauses (pressed again: back to normal speed). The
+  speed chosen last is used again.
+- **Skip silence.** A switch under the waveform: while playing, every
+  stretch where nobody speaks for 2 seconds or longer is passed over.
+  Nothing is trimmed by it.
+- **Speaker lanes.** Under the two tracks, one thin lane per person shows
+  when they speak. Each person has a chip with their talking time: the name
+  plays that person alone, **skip** passes over what they say, **select**
+  selects everything they said, to trim it or to keep only it. Voices that
+  overlap cannot be separated: people who talk at the same time are heard,
+  and selected, together.
+- **Trim from the transcript.** The ▭ next to a line selects that line on
+  the waveform; Shift-click selects every line up to there, Ctrl-click adds
+  or removes a line. Delete trims what is selected. A trimmed line has a
+  **bring back** link. Clicking a line in a speaker's lane selects it too.
+- **Snapping and nudging.** An edge you drag lands on the start or end of a
+  line, on the edge of a cut or on the playhead when one is near (S switches
+  this off and on, Alt drags freely). The comma and full stop keys move the
+  edge touched last by 0.1 second, with Shift by 1 second.
+- **Highlights.** The ☆ next to a line, or H while listening, marks it as a
+  highlight, a decision, an action item or a question, with a note. The
+  highlights are listed above the transcript, flagged on the waveform, and
+  written at the top of the Markdown copy, so they also reach Drive and
+  Claude. They are kept when a meeting is transcribed again.
+- **Check line by line.** One button plays the next line that is not checked
+  yet in a loop; W, M or E judges it and the next one starts. X leaves a
+  line for later, Esc stops.
+- The keys of the reader are listed under "Keyboard and mouse" below the
+  waveform.
+
 ## 1.5.3 - 2026-12-25
 
 ### Added

@@ -183,6 +183,46 @@ function isCut(cuts, start, end) {
   return cutSeconds(cuts, start, end) > (end - start) / 2;
 }
 
+/* ---------- highlights ---------- */
+
+// The owner can mark a line as worth finding again: a plain highlight, a
+// decision, an action item or a question, with a short note. A highlight is
+// kept on `meeting.highlights` with the track and the times of its line and
+// not with the line's number, so it is still there after the meeting was
+// transcribed again. The segments and the caption entries are not changed.
+const HIGHLIGHT_KINDS = ['star', 'decision', 'action', 'question'];
+const HIGHLIGHT_LABELS = { star: 'Highlight', decision: 'Decision', action: 'Action item', question: 'Question' };
+
+function highlightsOf(meeting) {
+  return Array.isArray(meeting && meeting.highlights) ? meeting.highlights.filter((h) => h && HIGHLIGHT_KINDS.includes(h.kind)) : [];
+}
+
+// The line a highlight belongs to: the one on the same track that shares the
+// most time with it, and at least half of the shorter of the two.
+function highlightLine(segments, highlight) {
+  let best = null;
+  let bestScore = 0;
+  for (const seg of segments || []) {
+    if (seg.track !== highlight.track) continue;
+    if (seg.start === highlight.start && seg.end === highlight.end) return seg;
+    const overlap = Math.min(seg.end, highlight.end) - Math.max(seg.start, highlight.start);
+    const needed = Math.min(seg.end - seg.start, highlight.end - highlight.start) / 2;
+    if (overlap > bestScore && overlap >= needed) { bestScore = overlap; best = seg; }
+  }
+  return best;
+}
+
+// Line number -> its highlight.
+function highlightMap(meeting) {
+  const map = new Map();
+  if (!hasTranscript(meeting)) return map;
+  for (const highlight of highlightsOf(meeting)) {
+    const seg = highlightLine(meeting.segments, highlight);
+    if (seg && !map.has(seg.id)) map.set(seg.id, highlight);
+  }
+  return map;
+}
+
 // `captions: true` also gives each line the text Meet showed for it. That
 // costs a pass over every caption, so only the reader asks for it.
 // Every line says whether it is trimmed away (`cut`); the reader shows those
@@ -190,6 +230,7 @@ function isCut(cuts, start, end) {
 function lines(meeting, { myName = '', dataDir = '', captions = false } = {}) {
   if (!hasTranscript(meeting)) return [];
   const cuts = cutsOf(meeting);
+  const marked = highlightMap(meeting);
   const shown = new Map();
   if (captions) {
     for (const c of alignCaptions(meeting, myName)) {
@@ -210,6 +251,7 @@ function lines(meeting, { myName = '', dataDir = '', captions = false } = {}) {
       text: review ? review.text : seg.text, cluster: seg.cluster == null ? null : seg.cluster,
       speaker: who.name, speakerKey: who.key, personId: who.personId, labelSource: who.labelSource, confidence: who.confidence,
       cut: isCut(cuts, seg.start, seg.end),
+      highlight: marked.has(seg.id) ? { kind: marked.get(seg.id).kind, note: marked.get(seg.id).note || '' } : null,
     };
     if (captions) {
       line.whisperText = seg.text;
@@ -225,12 +267,16 @@ function lines(meeting, { myName = '', dataDir = '', captions = false } = {}) {
 // owner trimmed away are left out here, which keeps them out of the Markdown,
 // search, the exports, Drive and the MCP server.
 function asCaptionShape(meeting, options) {
-  const entries = lines(meeting, options).filter((line) => !line.cut).map((line) => ({ seq: line.seq, speaker: line.speaker, text: line.text, at: line.at, end: line.endAt }));
+  const kept = lines(meeting, options).filter((line) => !line.cut);
+  const entries = kept.map((line) => ({ seq: line.seq, speaker: line.speaker, text: line.text, at: line.at, end: line.endAt }));
+  // The highlighted lines, for the list at the top of the Markdown copy.
+  const highlightLines = kept.filter((line) => line.highlight).map((line) => ({ kind: line.highlight.kind, label: HIGHLIGHT_LABELS[line.highlight.kind], note: line.highlight.note, speaker: line.speaker, text: line.text, at: line.at }));
   const whisper = meeting.whisper || {};
   const english = whisper.task === 'translate' ? ', written in English' : '';
   return {
     ...meeting,
     entries,
+    highlightLines,
     speakerAliases: {},
     selfName: '',
     sourceLine: `Recorded and transcribed on this computer by nottee (Whisper ${whisper.model || 'medium'}${english})`,
@@ -270,4 +316,4 @@ function captionHints(meeting) {
   return out;
 }
 
-module.exports = { loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, clusterNumbers, selfName, cleanCuts, cutsOf, cutSeconds, isCut };
+module.exports = { loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, clusterNumbers, selfName, cleanCuts, cutsOf, cutSeconds, isCut, HIGHLIGHT_KINDS, HIGHLIGHT_LABELS, highlightsOf, highlightLine };

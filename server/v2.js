@@ -798,6 +798,45 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     });
   }
 
+  // Highlights. The owner marks a line as a highlight, a decision, an action
+  // item or a question, with a short note; "none" takes the mark away. It is
+  // kept on `meeting.highlights` with the line's track and times (see
+  // v2view.js), so transcribing again keeps it. Nothing else is touched.
+  function setHighlight(id, segmentId, kind, note) {
+    const meeting = store.get(id);
+    if (!meeting || !v2view.hasTranscript(meeting)) throw fail(404, 'This meeting has no transcript yet.');
+    const seg = meeting.segments.find((s) => s.id === segmentId);
+    if (!seg) throw fail(404, 'No such line');
+    if (kind !== 'none' && !v2view.HIGHLIGHT_KINDS.includes(kind)) throw fail(400, 'Choose "star", "decision", "action", "question" or "none".');
+    const words = typeof note === 'string' ? note.replace(/\s+/g, ' ').trim().slice(0, 500) : '';
+    const others = v2view.highlightsOf(meeting).filter((h) => v2view.highlightLine(meeting.segments, h) !== seg);
+    if (kind !== 'none' && others.length >= 2000) throw fail(400, 'This meeting has too many highlights.');
+    mutate(id, (m) => {
+      const target = m.segments.find((s) => s.id === segmentId);
+      const list = v2view.highlightsOf(m).filter((h) => v2view.highlightLine(m.segments, h) !== target);
+      if (kind !== 'none') {
+        const text = target.review && typeof target.review.text === 'string' ? target.review.text : target.text;
+        list.push({ track: target.track, start: target.start, end: target.end, kind, note: words, text: String(text || '').slice(0, 4000), at: new Date().toISOString() });
+        list.sort((a, b) => a.start - b.start);
+      }
+      if (list.length) m.highlights = list;
+      else delete m.highlights;
+    });
+    // The Markdown copy lists the highlights: refresh the copy in Drive.
+    onTranscribed(id);
+  }
+
+  // The highlights as the reader lists them. One whose line is gone (the
+  // meeting was transcribed again and nothing fits) is still listed, with the
+  // text it had.
+  function highlightList(meeting, lines) {
+    return v2view.highlightsOf(meeting).map((h) => {
+      const seg = v2view.highlightLine(meeting.segments, h);
+      const line = seg ? lines.find((l) => l.seq === seg.id) : null;
+      return { seq: line ? line.seq : null, track: h.track, start: line ? line.start : h.start, end: line ? line.end : h.end, kind: h.kind, note: h.note || '', text: line ? line.text : h.text || '', speaker: line ? line.speaker : '', cut: line ? line.cut : false };
+    });
+  }
+
   // Trimming. The owner's cuts are stored as times on `meeting.cuts` and
   // nothing else is touched: not the audio, not the segments, not the
   // captions. An empty list removes every cut.
@@ -1140,6 +1179,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       captionLines: !v2view.hasTranscript(meeting) ? [] : v2view.alignCaptions(meeting, config.myName || '')
         .map((c) => ({ seq: c.seq, start: c.start, end: c.end, self: c.self, line: c.line, text: c.text, speaker: format.speakerName(meeting, c.speaker, config.myName || ''), cut: v2view.isCut(v2view.cutsOf(meeting), c.start, c.end) })),
       review: reviewCounts(meeting),
+      highlights: highlightList(meeting, lines),
       people: [...library.people.values()].map((p) => ({ id: p.id, name: p.name, color: p.color })),
       drive: meeting.drive || null,
     };
@@ -1607,6 +1647,12 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         reviewSegment(id, Number(parts[3]), String(b.choice || ''), b.text);
         const line = meetingView(store.get(id)).lines.find((l) => l.seq === Number(parts[3]));
         return send(res, 200, { ok: true, line, review: reviewCounts(store.get(id)) });
+      }
+      if (parts[2] === 'segments' && parts[4] === 'highlight' && method === 'POST') {
+        const b = await body();
+        setHighlight(id, Number(parts[3]), String(b.kind || ''), b.note);
+        const view = meetingView(store.get(id));
+        return send(res, 200, { ok: true, line: view.lines.find((l) => l.seq === Number(parts[3])), highlights: view.highlights });
       }
       if (parts[2] === 'segments' && parts[4] === 'move' && method === 'POST') {
         const b = await body();

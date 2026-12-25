@@ -554,6 +554,18 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   overwritten by it, and a re-transcription must keep the checks (moved to
   the new line or to `meeting.reviewArchive`). They are the training data
   planned for v3.
+- **Highlights.** The owner's marks on lines are `meeting.highlights`
+  (`track`, `start`, `end`, `kind`, `note`, `text`, `at`), written only by
+  `setHighlight()` in `server/v2.js`. A highlight holds the track and times
+  of its line, never the line's number, so transcribing again keeps it
+  (`highlightLine()` in `server/v2view.js` finds the line). It changes no
+  segment and no caption entry. The Markdown copy lists the highlights of
+  lines that are not trimmed away (`highlightLines` from `asCaptionShape()`).
+- **Listening aids change nothing.** Speed, "Skip silence", hearing one
+  speaker alone and skipping a speaker only move the playhead in the reader
+  (`skipTarget()` in `server/public/v2.js`). They store nothing on the
+  meeting and never make a cut. Voices on the system track cannot be
+  separated: do not describe "hear only" as separating people who overlap.
 - **Captions in the reader** come from `alignCaptions()` in
   `server/v2view.js`, which only reads `entries`. Take caption times from
   `captionSpans()`: the `end` Meet reports can be far too late.

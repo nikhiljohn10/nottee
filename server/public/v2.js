@@ -20,7 +20,32 @@ let ctx;
 let status = null;          // answer of /api/v2/status
 let levels = null;          // latest recorder status pushed by the hub
 const jobs = new Map();     // meeting id -> { progress, step, state }
-const reader = { id: '', view: null, peaks: null, audio: {}, playing: false, span: 0, left: 0, sel: null, cuts: [], savedCuts: '[]', undo: [], redo: [], drafts: new Map(), drag: null, hideCut: false, hear: 'both', current: -1, editing: null, raf: 0, showOriginal: false, canvas: null, keyHandler: null, show: 'both', hasAudio: false };
+// Playback speeds, slowest first. J and L step through them.
+const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+// The kinds of highlight a line can get, and the colour of each.
+const HIGHLIGHTS = [['star', 'Highlight'], ['decision', 'Decision'], ['action', 'Action item'], ['question', 'Question']];
+const HL_COLOR = { star: '#c98a00', decision: '#1b7a4a', action: '#d13b3b', question: '#7a4bd1' };
+const hlLabel = (kind) => (HIGHLIGHTS.find(([value]) => value === kind) || HIGHLIGHTS[0])[1];
+// The speed chosen last is used again; it is a preference, not meeting data.
+const storedRate = () => {
+  try {
+    const rate = Number(window.localStorage.getItem('nottee.rate'));
+    return RATES.includes(rate) ? rate : 1;
+  } catch {
+    return 1;
+  }
+};
+const reader = {
+  id: '', view: null, peaks: null, audio: {}, playing: false, span: 0, left: 0, sel: null, cuts: [], savedCuts: '[]', undo: [], redo: [], drafts: new Map(), drag: null, hideCut: false, hear: 'both', current: -1, editing: null, raf: 0, showOriginal: false, canvas: null, keyHandler: null, show: 'both', hasAudio: false,
+  // Playback: the speed, and whether silences are skipped.
+  rate: storedRate(), skipSilence: false, quiet: null,
+  // Editing: whether edges snap, the edge the nudge keys move, and a selection made of several parts.
+  snap: true, snapAt: null, edge: null, multi: null, anchorLine: null,
+  // Speakers: who speaks when, whether their lanes are shown, who is heard alone and who is skipped.
+  speakers: [], lanes: true, solo: null, skipped: new Set(),
+  // Checking the lines one after the other.
+  reviewing: false,
+};
 const setup = { devices: null, meters: false, test: null, testing: false, log: [], logFor: '', reached: 0 };
 const people = { samples: new Map(), open: '' };
 
@@ -269,6 +294,15 @@ export function leaveReader() {
   reader.undo = [];
   reader.redo = [];
   reader.sel = null;
+  reader.multi = null;
+  reader.edge = null;
+  reader.snapAt = null;
+  reader.anchorLine = null;
+  reader.solo = null;
+  reader.skipped = new Set();
+  reader.speakers = [];
+  reader.quiet = null;
+  reader.reviewing = false;
   reader.drag = null;
   reader.loop = null;
   reader.heard = null;
@@ -365,6 +399,10 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
   reader.savedCuts = storedCuts;
   reader.id = id;
   reader.view = view;
+  reader.speakers = speakersOf(view);
+  // Someone heard alone or skipped may be gone after the speakers changed.
+  if (reader.solo && !reader.speakers.some((s) => s.key === reader.solo)) reader.solo = null;
+  for (const key of [...reader.skipped]) if (!reader.speakers.some((s) => s.key === key)) reader.skipped.delete(key);
   ctx.state.currentId = id;
 
   const hasAudio = Boolean(view.audio && (view.audio.mic || view.audio.system));
@@ -407,6 +445,9 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
   reader.current = -1;
   reader.aim = undefined;
   markCutLines();
+  markPicked();
+  fillHighlights();
+  updateReviewBar();
   updateTrimBar();
   drawWave();
   if (!reader.keyHandler) {
@@ -513,6 +554,8 @@ function buildReader(view) {
 
   if (hasAudio) page.append(...wavePanel(view, seconds));
   if (view.clusters.length || lines.some((l) => l.track === 'mic')) page.append(speakerPanel(view));
+  // The highlighted lines; filled by fillHighlights(), and hidden while there are none.
+  if (view.whisper) page.append(el('section', { class: 'hlpanel', id: 'hl-panel', 'aria-label': 'Highlights', hidden: true }));
 
   if (lines.length) {
     const showOriginal = reader.showOriginal && view.original.length;
@@ -535,7 +578,9 @@ function buildReader(view) {
         choice('captions', 'Meet captions only', `The ${ctx.plural(captionLines.length, 'caption line')} Meet showed, placed on the recording`)));
     }
     if (view.whisper && !showOriginal && show !== 'captions') {
-      script.append(el('p', { class: 'review-sum', id: 'review-sum', text: reviewSummary(view.review) }));
+      script.append(el('div', { class: 'review-head' },
+        el('p', { class: 'review-sum', id: 'review-sum', text: reviewSummary(view.review) }),
+        hasAudio && view.review && view.review.total > 0 && el('button', { class: 'btn small', id: 'review-start', type: 'button', title: 'Plays the next line that is not checked yet, in a loop, and moves on when you have judged it', text: 'Check line by line', onclick: () => (reader.reviewing ? stopReview() : startReview()) })));
     }
     if (showOriginal) {
       for (const line of view.original) {
@@ -603,8 +648,137 @@ async function reviewLine(seq, choice, text) {
     redrawLine(seq);
     const sum = document.getElementById('review-sum');
     if (sum) sum.textContent = reviewSummary(view.review);
+    updateReviewBar();
     afterTyping();
+    // Checking line by line: a verdict moves on to the next line.
+    if (reader.reviewing && choice !== 'none') reviewNext(seq);
   } catch (err) { ctx.toast(err.message); }
+}
+
+/* ----- checking line by line ----- */
+
+// The owner checks the lines by ear to make training data. This mode takes
+// the walking out of it: the next line that has no verdict plays in a loop,
+// W, M or E judges it, and the line after it starts. X leaves a line for
+// later, Esc ends the mode. Lines that are trimmed away are passed over.
+function nextUnchecked(afterSeq) {
+  const lines = (reader.view && reader.view.lines) || [];
+  if (!lines.length) return null;
+  let from = afterSeq == null ? lines.findIndex((l) => l.end > currentTime()) : lines.findIndex((l) => l.seq === afterSeq) + 1;
+  if (from < 0) from = 0;
+  for (let step = 0; step < lines.length; step += 1) {
+    const line = lines[(from + step) % lines.length];
+    if (line.review === null && !lineIsCut(line.start, line.end)) return line;
+  }
+  return null;
+}
+
+function reviewNext(afterSeq) {
+  const line = nextUnchecked(afterSeq);
+  if (!line) {
+    reader.reviewing = false;
+    stopPlayback();
+    updateReviewBar();
+    ctx.toast('Every line of this meeting is checked.');
+    return;
+  }
+  reader.loop = null;
+  playLoop(`l${line.seq}`, line.start, line.end);
+  jumpToLine(line.seq);
+  updateReviewBar();
+}
+
+function startReview() {
+  if (!reader.view || !master()) return;
+  reader.reviewing = true;
+  reviewNext(null);
+}
+
+function stopReview() {
+  reader.reviewing = false;
+  stopPlayback();
+  updateReviewBar();
+}
+
+function updateReviewBar() {
+  const start = document.getElementById('review-start');
+  if (start) start.textContent = reader.reviewing ? 'Stop checking' : 'Check line by line';
+  const bar = document.getElementById('review-bar');
+  if (!bar) return;
+  bar.hidden = !reader.reviewing;
+  if (!reader.reviewing || !reader.view) { bar.replaceChildren(); return; }
+  const counts = reader.view.review || { checked: 0, total: 0 };
+  bar.replaceChildren(
+    el('strong', { text: 'Checking line by line. ' }),
+    el('span', { text: `${counts.checked} of ${counts.total} lines checked. The line plays in a loop: W if Whisper is closer, M if Meet is closer, E to type it, X to leave it for later. ` }),
+    el('button', { class: 'btn small', type: 'button', text: 'Stop (Esc)', onclick: stopReview }));
+}
+
+/* ----- highlights ----- */
+
+// Mark a line as a highlight, a decision, an action item or a question, with
+// a note; "none" takes the mark away. Only that line and the list are redrawn,
+// so the audio keeps playing.
+async function markLine(seq, kind, note = '') {
+  const view = reader.view;
+  if (!view) return;
+  try {
+    const answer = await ctx.api(`/api/v2/meetings/${view.id}/segments/${seq}/highlight`, { method: 'POST', body: { kind, note } });
+    if (reader.view !== view) return;
+    const index = view.lines.findIndex((l) => l.seq === seq);
+    if (index >= 0 && answer.line) view.lines[index] = answer.line;
+    view.highlights = answer.highlights || [];
+    if (reader.editing && reader.editing.kind === 'note' && reader.editing.seq === seq) reader.editing = null;
+    redrawLine(seq);
+    fillHighlights();
+    drawWave();
+  } catch (err) { ctx.toast(err.message); }
+}
+
+function noteLine(seq) {
+  const open = reader.editing && reader.editing.kind === 'note' && reader.editing.seq === seq;
+  reader.editing = open ? null : { kind: 'note', seq };
+  redrawLine(seq);
+}
+
+// Under a highlighted line: what kind it is, and its note.
+function highlightRow(line) {
+  const noting = reader.editing && reader.editing.kind === 'note' && reader.editing.seq === line.seq;
+  const kind = el('select', { class: 'btn small', 'aria-label': 'Kind of highlight' },
+    HIGHLIGHTS.map(([value, label]) => el('option', { value, text: label, selected: value === line.highlight.kind })));
+  kind.addEventListener('change', () => markLine(line.seq, kind.value, line.highlight.note));
+  const row = el('div', { class: 'hl-row', style: { '--hl': HL_COLOR[line.highlight.kind] } }, kind);
+  if (noting) {
+    const input = el('input', { class: 'hl-note-in', type: 'text', maxlength: '500', value: line.highlight.note, placeholder: 'Note', 'aria-label': 'Note for this highlight', 'data-typing': `note:${line.seq}`, autocomplete: 'off' });
+    input.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); noteLine(line.seq); } });
+    row.append(el('form', { class: 'inline-form', onsubmit: (event) => { event.preventDefault(); markLine(line.seq, line.highlight.kind, input.value); } },
+      input,
+      el('button', { class: 'btn small primary', type: 'submit', text: 'Save note' }),
+      el('button', { class: 'btn small', type: 'button', text: 'Cancel', onclick: () => noteLine(line.seq) })));
+  } else {
+    if (line.highlight.note) row.append(el('span', { class: 'hl-note', text: line.highlight.note }));
+    row.append(el('button', { class: 'linkish small', type: 'button', text: line.highlight.note ? 'change note' : 'add a note', onclick: () => noteLine(line.seq) }));
+  }
+  return row;
+}
+
+// The list of highlights above the transcript. A time plays from there.
+function fillHighlights() {
+  const box = document.getElementById('hl-panel');
+  const view = reader.view;
+  if (!box || !view) return;
+  const list = view.highlights || [];
+  box.hidden = !list.length;
+  if (!list.length) { box.replaceChildren(); return; }
+  box.replaceChildren(
+    el('h2', { text: `Highlights (${list.length})` }),
+    el('ul', { class: 'hl-list' }, list.map((mark) => el('li', { class: mark.cut ? 'cut' : '', style: { '--hl': HL_COLOR[mark.kind] } },
+      master()
+        ? el('button', { class: 'tstamp', type: 'button', title: 'Play from here', text: stamp(mark.start), onclick: () => { seek(mark.start, true); if (mark.seq != null) jumpToLine(mark.seq, true); } })
+        : el('time', { text: stamp(mark.start) }),
+      el('span', { class: 'tag hl-tag', text: hlLabel(mark.kind) }),
+      el('span', { class: 'hl-text' }, mark.speaker && el('strong', { text: `${mark.speaker}: ` }), mark.text, mark.cut && el('span', { class: 'tag', text: 'trimmed' })),
+      mark.note && el('span', { class: 'hl-note', text: mark.note })))));
 }
 
 function redrawLine(seq) {
@@ -619,7 +793,8 @@ function redrawLine(seq) {
   node.replaceWith(fresh);
   fresh.classList.toggle('cut', lineIsCut(line.start, line.end));
   markLoop();
-  const box = fresh.querySelector('textarea');
+  markPicked();
+  const box = fresh.querySelector('textarea, .hl-note-in');
   if (box) box.focus();
 }
 
@@ -672,12 +847,15 @@ function lineRow(view, line, hasAudio) {
     el('span', { text: line.speaker }),
     line.labelSource === 'auto' && el('span', { class: 'tag', title: 'Recognised by voice. Confirm or correct it in the speaker list above.', text: `voice match ${percent(line.confidence)}` }),
     line.track === 'system' && el('button', { class: 'linkish small', type: 'button', title: 'This line belongs to someone else', text: 'not them', onclick: () => { reader.editing = editing ? null : { kind: 'move', seq: line.seq }; renderReader(view.id, null, true); } }),
+    // Shown only on a line that is trimmed away.
+    hasAudio && el('button', { class: 'linkish small restore-line', type: 'button', title: 'Take this line out of the cuts. Nothing is saved until you press Save trim.', text: 'bring back', onclick: () => restoreSpan(line.start, line.end) }),
   );
   const body = el('div', {}, who, el('p', {}, ctx.highlight(line.text, ctx.state.query)));
   // What the other source said: Meet's caption, and Whisper's own text when
   // the line now reads differently.
   if (line.review && line.whisperText && line.whisperText !== line.text) body.append(el('p', { class: 'alt' }, el('span', { class: 'alt-src', text: 'Whisper ' }), line.whisperText));
   if (both && line.caption && line.caption !== line.text) body.append(el('p', { class: 'alt' }, el('span', { class: 'alt-src', text: 'Meet ' }), line.caption));
+  if (line.highlight) body.append(highlightRow(line));
   if (typing) body.append(textForm(view, line));
   else { const controls = reviewControls(view, line); if (controls) body.append(controls); }
   if (editing) {
@@ -695,17 +873,23 @@ function lineRow(view, line, hasAudio) {
     });
     body.append(el('div', { class: 'inline-form' }, select, el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { reader.editing = null; renderReader(view.id, null, true); } })));
   }
-  return el('div', { class: 'line', id: `l${line.seq}`, 'data-start': String(line.start), 'data-end': String(line.end), style: { '--c': colorOf(view, line) } },
-    hasAudio ? lineSide(`l${line.seq}`, line.start, line.end) : el('time', { text: stamp(line.start) }),
+  return el('div', { class: `line${line.highlight ? ' marked' : ''}`, id: `l${line.seq}`, 'data-start': String(line.start), 'data-end': String(line.end), style: { '--c': colorOf(view, line), '--hl': line.highlight ? HL_COLOR[line.highlight.kind] : 'transparent' } },
+    hasAudio ? lineSide(`l${line.seq}`, line.start, line.end, line) : el('time', { text: stamp(line.start) }),
     body);
 }
 
 // The left side of a line: its time (plays on from there) and a button that
-// plays just this line, over and over, until it is pressed again.
-function lineSide(key, start, end) {
+// plays just this line, over and over, until it is pressed again. A line of
+// the transcript also gets a button that selects it on the waveform and one
+// that highlights it.
+function lineSide(key, start, end, line) {
+  const marked = Boolean(line && line.highlight);
   return el('div', { class: 'line-side' },
     el('button', { class: 'tstamp', type: 'button', title: 'Play on from here', text: stamp(start), onclick: () => seek(start, true) }),
-    el('button', { class: 'line-play', type: 'button', 'data-loop': key, 'aria-pressed': 'false', title: 'Play only this line, in a loop', 'aria-label': `Play only the line at ${stamp(start)}, in a loop`, text: '▶', onclick: () => playLoop(key, start, end) }));
+    el('div', { class: 'line-tools' },
+      el('button', { class: 'line-play', type: 'button', 'data-loop': key, 'aria-pressed': 'false', title: 'Play only this line, in a loop', 'aria-label': `Play only the line at ${stamp(start)}, in a loop`, text: '▶', onclick: () => playLoop(key, start, end) }),
+      line && el('button', { class: 'line-play line-pick', type: 'button', title: 'Select this line on the waveform. Shift-click selects every line up to here, Ctrl-click adds or removes this line. Delete then trims what is selected.', 'aria-label': `Select the line at ${stamp(start)} on the waveform`, text: '▭', onclick: (event) => pickLine(line.seq, event) }),
+      line && el('button', { class: `line-play line-star${marked ? ' on' : ''}`, type: 'button', 'aria-pressed': String(marked), title: marked ? 'Remove the highlight (H)' : 'Highlight this line (H)', 'aria-label': `${marked ? 'Remove the highlight from' : 'Highlight'} the line at ${stamp(start)}`, text: marked ? '★' : '☆', onclick: () => markLine(line.seq, marked ? 'none' : 'star') })));
 }
 
 function transcribeForm(view) {
@@ -792,6 +976,7 @@ function changeCuts(next) {
 
 function afterCutsChanged() {
   markCutLines();
+  markPicked();
   tick(true); // redraws the waveform, the time and the trim bar
 }
 
@@ -819,38 +1004,150 @@ function markCutLines() {
   }
 }
 
-function cutSelection() {
-  const sel = reader.sel;
-  if (!sel || sel.b - sel.a < 0.05) { ctx.toast('Drag over the waveform to select what to cut.'); return; }
+/* ----- what is selected ----- */
+
+// The selection is one stretch (`reader.sel`, made by dragging) or several
+// (`reader.multi`: lines picked in the transcript, or everything one person
+// said). Cut, Keep only and Restore work on all of it.
+const validSel = () => (reader.sel && reader.sel.b - reader.sel.a >= 0.05 ? reader.sel : null);
+
+function picked() {
+  if (reader.multi && reader.multi.spans.length) return reader.multi.spans;
+  const sel = validSel();
+  return sel ? [sel] : [];
+}
+
+function clearSelection() {
   reader.sel = null;
+  reader.multi = null;
   reader.playUntil = 0;
-  changeCuts([...reader.cuts, { start: sel.a, end: sel.b }]);
+}
+
+// In time order, touching stretches joined.
+function joinSpans(spans) {
+  const out = [];
+  for (const span of [...spans].sort((x, y) => x.a - y.a)) {
+    const last = out[out.length - 1];
+    if (last && span.a <= last.b + 0.01) last.b = Math.max(last.b, span.b);
+    else out.push({ a: span.a, b: span.b });
+  }
+  return out;
+}
+
+// Mark the lines of the transcript that lie in the selection (the same rule
+// as for cuts: more than half of the line), so that it is plain what Delete
+// would trim.
+function markPicked() {
+  for (const node of document.querySelectorAll('.line.picked')) node.classList.remove('picked');
+  const spans = picked();
+  const view = reader.view;
+  if (!spans.length || !view) return;
+  for (const line of view.lines) {
+    let inside = 0;
+    for (const span of spans) inside += Math.max(0, Math.min(span.b, line.end) - Math.max(span.a, line.start));
+    if (inside <= (line.end - line.start) / 2) continue;
+    const node = document.getElementById(`l${line.seq}`);
+    if (node) node.classList.add('picked');
+  }
+}
+
+// After the selection changed by anything but a drag on the waveform.
+function selectionChanged() {
+  markPicked();
+  updateTrimBar();
+  drawWave();
+}
+
+// Bring a moment into the part of the waveform that is shown.
+function reveal(seconds) {
+  const span = windowSpan();
+  if (span >= totalSeconds() || (seconds >= reader.left && seconds <= reader.left + span)) return;
+  setWindow(seconds - span * 0.2, span);
+}
+
+// A line picked in the transcript. A plain click selects that line, a click
+// with Shift every line from the one picked before up to this one, a click
+// with Ctrl adds the line to what is selected or takes it out again.
+function pickLine(seq, event) {
+  const view = reader.view;
+  const lines = (view && view.lines) || [];
+  const line = lines.find((l) => l.seq === seq);
+  if (!line || !totalSeconds()) return;
+  const own = { a: line.start, b: Math.max(line.end, line.start + 0.05) };
+  if (event && event.shiftKey && reader.anchorLine != null && lines.some((l) => l.seq === reader.anchorLine)) {
+    const from = lines.findIndex((l) => l.seq === reader.anchorLine);
+    const to = lines.indexOf(line);
+    const range = lines.slice(Math.min(from, to), Math.max(from, to) + 1);
+    reader.multi = null;
+    reader.sel = { a: Math.min(...range.map((l) => l.start)), b: Math.max(...range.map((l) => l.end)) };
+  } else if (event && (event.ctrlKey || event.metaKey)) {
+    const before = picked();
+    const has = before.some((s) => Math.abs(s.a - own.a) < 0.01 && Math.abs(s.b - own.b) < 0.01);
+    const spans = has ? before.filter((s) => !(Math.abs(s.a - own.a) < 0.01 && Math.abs(s.b - own.b) < 0.01)) : [...before, own];
+    reader.sel = null;
+    reader.multi = spans.length ? { spans: spans.map((s) => ({ a: s.a, b: s.b })).sort((x, y) => x.a - y.a), what: 'picked in the transcript' } : null;
+    reader.anchorLine = seq;
+  } else {
+    reader.multi = null;
+    reader.sel = own;
+    reader.anchorLine = seq;
+  }
+  reader.playUntil = 0;
+  reader.edge = reader.sel ? { kind: 'sel', side: 'b' } : null;
+  // The playhead goes to the start of one stretch, so that Space plays it.
+  if (reader.sel && !reader.playing) seek(reader.sel.a, false);
+  if (reader.sel) reveal(reader.sel.a);
+  selectionChanged();
+}
+
+function cutSelection() {
+  const spans = picked();
+  if (!spans.length) { ctx.toast('Drag over the waveform, or press the ▭ next to a line, to select what to cut.'); return; }
+  clearSelection();
+  changeCuts([...reader.cuts, ...spans.map((s) => ({ start: s.a, end: s.b }))]);
 }
 
 function keepOnlySelection() {
-  const sel = reader.sel;
-  if (!sel || sel.b - sel.a < 0.05) { ctx.toast('Drag over the part of the meeting you want to keep.'); return; }
-  reader.sel = null;
-  reader.playUntil = 0;
-  changeCuts([...reader.cuts, { start: 0, end: sel.a }, { start: sel.b, end: totalSeconds() }]);
+  const spans = joinSpans(picked());
+  if (!spans.length) { ctx.toast('Drag over the part of the meeting you want to keep.'); return; }
+  clearSelection();
+  const next = [...reader.cuts];
+  let at = 0;
+  for (const span of spans) {
+    if (span.a > at) next.push({ start: at, end: span.a });
+    at = Math.max(at, span.b);
+  }
+  if (at < totalSeconds()) next.push({ start: at, end: totalSeconds() });
+  changeCuts(next);
 }
 
-// Bring back whatever is cut inside the selection, or the cut under the playhead.
-function restoreCut() {
-  let from;
-  let to;
-  if (reader.sel && reader.sel.b - reader.sel.a >= 0.05) { from = reader.sel.a; to = reader.sel.b; } else {
-    const cut = cutAt(currentTime());
-    if (!cut) { ctx.toast('Click a cut (the hatched part) to choose what to bring back.'); return; }
-    from = cut.start; to = cut.end;
-  }
+// The cuts without one stretch of time.
+function cutsWithout(cuts, from, to) {
   const next = [];
-  for (const c of reader.cuts) {
+  for (const c of cuts) {
     if (c.end <= from || c.start >= to) { next.push(c); continue; }
     if (c.start < from) next.push({ start: c.start, end: from });
     if (c.end > to) next.push({ start: to, end: c.end });
   }
+  return next;
+}
+
+// Bring back whatever is cut inside the selection, or the cut under the playhead.
+function restoreCut() {
+  let spans = picked();
+  if (!spans.length) {
+    const cut = cutAt(currentTime());
+    if (!cut) { ctx.toast('Click a cut (the hatched part) to choose what to bring back.'); return; }
+    spans = [{ a: cut.start, b: cut.end }];
+  }
+  let next = reader.cuts;
+  for (const span of spans) next = cutsWithout(next, span.a, span.b);
   changeCuts(next);
+}
+
+// Bring back one line that is trimmed away.
+function restoreSpan(from, to) {
+  changeCuts(cutsWithout(reader.cuts, from, to));
 }
 
 function undoTrim() {
@@ -898,15 +1195,16 @@ async function saveTrim() {
   }
 }
 
-// Mark every stretch where both tracks stay quiet for at least `seconds`.
-// Half a second of quiet is left on each side so that words are not clipped.
-function cutSilences(seconds) {
+// Every stretch where both tracks stay quiet for at least `seconds`. `keep`
+// seconds of the quiet are left on each side so that words are not clipped.
+// Null when the recording has no waveform to search.
+function quietSpans(seconds, keep) {
   const peaks = reader.peaks;
   const total = totalSeconds();
-  if (!peaks || !total) { ctx.toast('This recording has no waveform to search.'); return; }
+  if (!peaks || !total) return null;
   const perSecond = peaks.perSecond || 25;
   const tracks = ['mic', 'system'].map((t) => peaks[t]).filter((d) => d && d.length);
-  if (!tracks.length) return;
+  if (!tracks.length) return null;
   // "Quiet" is relative to how loud each track gets: 4% of its loud level.
   const limits = tracks.map((data) => {
     const sorted = Array.from(data).sort((a, b) => a - b);
@@ -921,10 +1219,24 @@ function cutSilences(seconds) {
     if (!quiet && from >= 0) {
       const start = from / perSecond;
       const end = Math.min(total, i / perSecond);
-      if (end - start >= seconds) found.push({ start: start === 0 ? 0 : start + 0.5, end: end >= total - 0.05 ? total : end - 0.5 });
+      if (end - start >= seconds) found.push({ start: start === 0 ? 0 : start + keep, end: end >= total - 0.05 ? total : end - keep });
       from = -1;
     }
   }
+  return found;
+}
+
+// The silences that "Skip silence" passes over while playing: 2 seconds or
+// longer. Worked out once for a recording.
+function quietForSkip() {
+  if (!reader.quiet || reader.quiet.peaks !== reader.peaks) reader.quiet = { peaks: reader.peaks, spans: quietSpans(2, 0.4) || [] };
+  return reader.quiet.spans;
+}
+
+// Mark every stretch where both tracks stay quiet for at least `seconds`.
+function cutSilences(seconds) {
+  const found = quietSpans(seconds, 0.5);
+  if (!found) { ctx.toast('This recording has no waveform to search.'); return; }
   if (!found.length) { ctx.toast(`No silence of ${duration(seconds)} or longer was found.`); return; }
   const before = cutLength(reader.cuts);
   changeCuts([...reader.cuts, ...found]);
@@ -958,8 +1270,9 @@ function zoomBy(factor, around) {
 }
 
 function zoomToSelection() {
-  const sel = reader.sel;
-  if (!sel || sel.b - sel.a < 0.05) return;
+  const spans = picked();
+  if (!spans.length) return;
+  const sel = { a: Math.min(...spans.map((s) => s.a)), b: Math.max(...spans.map((s) => s.b)) };
   const pad = (sel.b - sel.a) * 0.1;
   setWindow(sel.a - pad, sel.b - sel.a + pad * 2);
 }
@@ -1011,6 +1324,15 @@ function wavePanel(view, seconds) {
     el('option', { value: 'mic', text: 'Hear only you', selected: reader.hear === 'mic', disabled: !view.audio.mic }),
     el('option', { value: 'system', text: 'Hear only the others', selected: reader.hear === 'system', disabled: !view.audio.system }));
   hear.addEventListener('change', () => { reader.hear = hear.value; applyHear(); });
+  const speed = el('select', { class: 'btn', id: 'speed', 'aria-label': 'Playback speed', title: 'Playback speed. J slower, L faster, K pause.' },
+    RATES.map((rate) => el('option', { value: String(rate), text: `${rate}×${rate === 1 ? ' speed' : ''}`, selected: rate === reader.rate })));
+  speed.addEventListener('change', () => setRate(Number(speed.value)));
+  // A button that stays pressed: `flip` changes the setting and answers its new state.
+  const toggle = (id, text, title, on, flip) => {
+    const node = el('button', { class: `btn small${on ? ' on' : ''}`, id, type: 'button', 'aria-pressed': String(on), title, text });
+    node.addEventListener('click', () => { const now = flip(); node.classList.toggle('on', now); node.setAttribute('aria-pressed', String(now)); });
+    return node;
+  };
 
   // Three parts: the tools, then the waveform with the play controls, which
   // stays at the top of the page while the transcript scrolls under it, then
@@ -1021,21 +1343,245 @@ function wavePanel(view, seconds) {
       el('div', { class: 'wave-box' },
         el('span', { class: 'wave-lane', style: { top: `${RULER + 2}px` }, text: view.selfName }),
         el('span', { class: 'wave-lane', style: { top: `${RULER + LANES / 2 + 2}px` }, text: 'Others' }),
+        el('div', { id: 'lane-names' }, laneNames()),
         canvas),
       overview,
-      el('div', { class: 'wave-controls' }, play, el('span', { class: 'wave-time', id: 'wave-time', text: `${stamp(0)} / ${stamp(seconds)}` }), hear,
+      el('div', { class: 'sp-chips', id: 'sp-chips', role: 'group', 'aria-label': 'Speakers: hear one alone, skip one, or select what one said' }, speakerChips()),
+      el('div', { class: 'review-bar', id: 'review-bar', role: 'status', hidden: true }),
+      el('div', { class: 'wave-controls' }, play, el('span', { class: 'wave-time', id: 'wave-time', text: `${stamp(0)} / ${stamp(seconds)}` }), hear, speed,
+        toggle('skip-silence', 'Skip silence', 'While playing, pass over every stretch where nobody speaks for 2 seconds or longer. Nothing is trimmed.', reader.skipSilence, () => { reader.skipSilence = !reader.skipSilence; return reader.skipSilence; }),
+        toggle('snap', 'Snap', 'An edge you drag is drawn to where lines begin and end, to the edges of cuts and to the playhead (S). Hold Alt to drag freely.', reader.snap, () => { reader.snap = !reader.snap; return reader.snap; }),
+        reader.speakers.length > 1 && toggle('lanes', 'Speaker lanes', 'Show when each person speaks, under the waveform', reader.lanes, () => { reader.lanes = !reader.lanes; redrawLanes(); return reader.lanes; }),
         el('p', { class: 'trim-status' },
           el('span', { id: 'trim-sel' }),
           el('span', { id: 'trim-sum' }),
           el('button', { class: 'linkish small', id: 'trim-hide', type: 'button', hidden: true, onclick: () => { reader.hideCut = !reader.hideCut; markCutLines(); } })))),
     el('div', { class: 'wave-notes' },
       el('div', { class: 'wave-now', id: 'wave-now', 'aria-live': 'off' }),
-      el('p', { class: 'hint', text: 'Space plays and pauses, arrows move 5 s (with Shift 1 s), up and down jump between lines. The ▶ next to a line plays only that line, in a loop. Drag on the waveform to select, I and O set the start and end of the selection at the playhead, Delete cuts it, Esc clears it. N names the speaker. W, M and E check the line with the bar at its left edge: the line being played, or, for the first moment of a new line, the one just heard.' })),
+      keyHelp()),
   ];
 }
 
+// The keys and mouse moves of the reader, folded away until asked for.
+function keyHelp() {
+  const rows = [
+    ['Play', [
+      ['Space', 'play and pause'],
+      ['J / L', 'slower / faster, from 0.5× to 2×'],
+      ['K', 'pause; pressed again, back to normal speed'],
+      ['← / →', 'move 5 seconds; with Shift 1 second'],
+      ['↑ / ↓', 'the line before / after'],
+      ['▶ next to a line', 'play only that line, in a loop'],
+      ['Double-click', 'play from that point of the waveform'],
+    ]],
+    ['Select and trim', [
+      ['Drag', 'select a stretch of the waveform'],
+      ['I / O', 'start / end of the selection at the playhead'],
+      [', / .', 'move the edge touched last by 0.1 second; with Shift 1 second'],
+      ['▭ next to a line', 'select that line; Shift-click a range, Ctrl-click several'],
+      ['Delete', 'trim what is selected'],
+      ['S', 'snapping on and off; hold Alt while dragging to drag freely'],
+      ['Ctrl+Z / Ctrl+Y', 'undo / redo a trim change'],
+      ['Ctrl+S', 'save the trim'],
+      ['Esc', 'clear the selection'],
+    ]],
+    ['Zoom', [
+      ['+ / −', 'zoom in / out'],
+      ['Ctrl + wheel', 'zoom around the pointer'],
+      ['Shift + wheel', 'scroll along the recording'],
+    ]],
+    ['Lines', [
+      ['H', 'highlight the line with the bar at its left edge, or take the highlight away'],
+      ['N', 'name the speaker of the line being played'],
+      ['W / M / E', 'check that line: Whisper closer, Meet closer, type it yourself'],
+      ['X', 'while checking line by line: leave this line for later'],
+    ]],
+  ];
+  return el('details', { class: 'keys' },
+    el('summary', { text: 'Keyboard and mouse' }),
+    el('div', { class: 'keys-grid' }, rows.map(([title, keys]) => el('div', {},
+      el('h3', { text: title }),
+      el('dl', {}, keys.flatMap(([key, what]) => [el('dt', { text: key }), el('dd', { text: what })]))))),
+    el('p', { class: 'hint', text: 'The line with the bar at its left edge is the one being played, or, for the first moment of a new line, the one just heard.' }));
+}
+
+/* ----- speakers: lanes, hearing one alone, skipping one ----- */
+
+// Everyone who speaks in this meeting: the owner, then the others in the
+// order they first speak, each with the stretches where they speak. Two speaker groups that carry the same
+// person's name are one speaker here.
+function speakersOf(view) {
+  const found = new Map();
+  for (const line of [...(view.lines || [])].sort((x, y) => x.start - y.start)) {
+    const key = line.speakerKey || (line.track === 'mic' ? 'self' : `c:${line.cluster}`);
+    let who = found.get(key);
+    if (!who) {
+      who = { key, name: line.speaker, color: colorOf(view, line), track: line.track, seconds: 0, spans: [] };
+      found.set(key, who);
+    }
+    who.seconds += line.end - line.start;
+    const last = who.spans[who.spans.length - 1];
+    if (last && line.start <= last.b + 0.3) last.b = Math.max(last.b, line.end);
+    else who.spans.push({ a: line.start, b: line.end });
+  }
+  // The owner first, like the two tracks above the lanes.
+  return [...found.values()].sort((x, y) => (y.key === 'self') - (x.key === 'self'));
+}
+
+// The lanes under the waveform: one thin row per speaker, when there is more
+// than one speaker and the lanes are switched on.
+function laneRows() {
+  return reader.lanes && reader.speakers.length > 1 ? reader.speakers : [];
+}
+const laneHeight = () => (laneRows().length > 8 ? 9 : 14);
+const lanesHeight = () => (laneRows().length ? laneRows().length * laneHeight() + 5 : 0);
+const laneTop = (index) => RULER + LANES + 4 + index * laneHeight();
+const dimmed = (who) => (reader.solo ? reader.solo !== who.key : reader.skipped.has(who.key));
+
+// The names at the left of the lanes. Left out when the rows are too thin to read.
+function laneNames() {
+  if (laneHeight() < 12) return [];
+  return laneRows().map((who, index) => el('span', { class: 'lane-name', style: { top: `${laneTop(index)}px`, 'line-height': `${laneHeight()}px`, '--c': who.color }, text: who.name }));
+}
+
+// One chip per speaker: the name is a button that plays this person alone,
+// "skip" passes over what they say, "select" selects everything they said.
+function speakerChips() {
+  if (reader.speakers.length < 2) return [];
+  return reader.speakers.map((who) => {
+    const alone = reader.solo === who.key;
+    const skip = reader.skipped.has(who.key);
+    return el('span', { class: `chip${alone ? ' alone' : ''}${skip ? ' skipped' : ''}`, style: { '--c': who.color } },
+      el('button', { class: 'chip-name', type: 'button', 'aria-pressed': String(alone), title: alone ? 'Hear everyone again' : `Hear only ${who.name}: playback jumps over everything else`, onclick: () => soloSpeaker(who.key) },
+        el('span', { class: 'swatch' }), el('span', { text: who.name }), el('span', { class: 'chip-time', text: duration(who.seconds) })),
+      el('button', { class: 'chip-act', type: 'button', 'aria-pressed': String(skip), title: skip ? `Play what ${who.name} says again` : `Skip what ${who.name} says while playing`, text: skip ? 'skipped' : 'skip', onclick: () => skipSpeaker(who.key) }),
+      el('button', { class: 'chip-act', type: 'button', title: `Select everything ${who.name} said, to trim it or to keep only it. People who talk at the same time are selected with it.`, text: 'select', onclick: () => selectSpeaker(who.key) }));
+  });
+}
+
+function redrawLanes() {
+  const chips = document.getElementById('sp-chips');
+  if (chips) chips.replaceChildren(...speakerChips());
+  const names = document.getElementById('lane-names');
+  if (names) names.replaceChildren(...laneNames());
+  applyHear();
+  drawWave();
+}
+
+function soloSpeaker(key) {
+  reader.solo = reader.solo === key ? null : key;
+  reader.skipped.clear();
+  redrawLanes();
+}
+
+function skipSpeaker(key) {
+  if (reader.skipped.has(key)) reader.skipped.delete(key);
+  else reader.skipped.add(key);
+  reader.solo = null;
+  redrawLanes();
+}
+
+function selectSpeaker(key) {
+  const who = reader.speakers.find((s) => s.key === key);
+  if (!who) return;
+  reader.sel = null;
+  reader.playUntil = 0;
+  reader.edge = null;
+  reader.multi = { spans: who.spans.map((s) => ({ a: s.a, b: s.b })), what: `everything ${who.name} said` };
+  selectionChanged();
+}
+
+// Where playback jumps to from `now`, or null to play on. It jumps to the
+// next line of the person heard alone, over the lines of a skipped person
+// while nobody else speaks, and over a silence when "Skip silence" is on.
+function skipTarget(now) {
+  const total = totalSeconds();
+  const speakers = reader.speakers;
+  if (reader.solo) {
+    const who = speakers.find((s) => s.key === reader.solo);
+    if (who) {
+      if (who.spans.some((s) => now >= s.a - 0.2 && now < s.b + 0.25)) return null;
+      const next = who.spans.find((s) => s.a - 0.2 > now);
+      return next ? Math.max(0, next.a - 0.15) : total;
+    }
+  }
+  if (reader.skipped.size) {
+    const inside = (who) => who.spans.find((s) => now >= s.a && now < s.b - 0.05);
+    const skippedNow = speakers.filter((s) => reader.skipped.has(s.key)).map(inside).filter(Boolean);
+    const others = speakers.filter((s) => !reader.skipped.has(s.key));
+    if (skippedNow.length && !others.some(inside)) {
+      let to = Math.max(...skippedNow.map((s) => s.b));
+      for (const who of others) for (const s of who.spans) if (s.a > now && s.a < to) to = s.a;
+      if (to > now + 0.25) return to;
+    }
+  }
+  if (reader.skipSilence) {
+    const quiet = quietForSkip().find((s) => now >= s.start && now < s.end - 0.3);
+    if (quiet) return quiet.end;
+  }
+  return null;
+}
+
+/* ----- snapping and nudging ----- */
+
+// The time an edge that is being dragged lands on: a place nearby that edges
+// are drawn to (where a line begins or ends, an edge of a cut or of the
+// selection, the playhead, either end of the recording), or `t` itself.
+// `skip` lists times that do not count: the edge's own old place.
+function snapTime(t, skip = []) {
+  reader.snapAt = null;
+  if (!reader.snap || !reader.canvas) return t;
+  const reach = (7 / Math.max(1, reader.canvas.getBoundingClientRect().width)) * windowSpan();
+  let best = null;
+  const offer = (at) => {
+    if (skip.some((s) => Math.abs(s - at) < 0.005)) return;
+    if (Math.abs(at - t) <= reach && (best == null || Math.abs(at - t) < Math.abs(best - t))) best = at;
+  };
+  offer(0);
+  offer(totalSeconds());
+  if (!reader.playing) offer(currentTime());
+  for (const line of (reader.view && reader.view.lines) || []) { offer(line.start); offer(line.end); }
+  for (const cut of reader.cuts) { offer(cut.start); offer(cut.end); }
+  const sel = validSel();
+  if (sel) { offer(sel.a); offer(sel.b); }
+  if (best == null) return t;
+  reader.snapAt = best;
+  return best;
+}
+
+// Move the edge that was touched last by a small step: an edge of the
+// selection, or an edge of a cut (which can be undone like any trim change).
+function nudge(seconds) {
+  const edge = reader.edge;
+  const total = totalSeconds();
+  if (!edge || !total) { ctx.toast('Drag an edge of the selection or of a cut first; then , and . move it.'); return; }
+  if (edge.kind === 'cut') {
+    const index = reader.cuts.findIndex((c) => Math.abs(c[edge.side] - edge.at) < 0.006);
+    if (index < 0) { reader.edge = null; return; }
+    const cut = reader.cuts[index];
+    const before = reader.cuts[index - 1];
+    const after = reader.cuts[index + 1];
+    const at = edge.side === 'start'
+      ? round2(clamp(cut.start + seconds, before ? before.end + 0.05 : 0, cut.end - 0.1))
+      : round2(clamp(cut.end + seconds, cut.start + 0.1, after ? after.start - 0.05 : total));
+    const next = copyCuts(reader.cuts);
+    next[index][edge.side] = at;
+    reader.edge = { kind: 'cut', side: edge.side, at };
+    changeCuts(next);
+    return;
+  }
+  const sel = validSel();
+  if (!sel) { reader.edge = null; return; }
+  reader.multi = null;
+  reader.playUntil = 0;
+  if (edge.side === 'a') reader.sel = { a: round2(clamp(sel.a + seconds, 0, sel.b - 0.1)), b: sel.b };
+  else reader.sel = { a: sel.a, b: round2(clamp(sel.b + seconds, sel.a + 0.1, total)) };
+  selectionChanged();
+}
+
 function updateTrimBar() {
-  const sel = reader.sel && reader.sel.b - reader.sel.a >= 0.05 ? reader.sel : null;
+  const spans = picked();
+  const sel = spans.length ? spans : null;
   const dirty = trimDirty();
   const total = totalSeconds();
   const set = (id, disabled) => { const node = document.getElementById(id); if (node) node.disabled = disabled; };
@@ -1045,13 +1591,18 @@ function updateTrimBar() {
   set('zoom-sel', !sel);
   set('trim-cut', !sel);
   set('trim-keep', !sel);
-  set('trim-restore', !(sel ? reader.cuts.some((c) => c.end > sel.a && c.start < sel.b) : cutAt(currentTime())));
+  set('trim-restore', !(sel ? reader.cuts.some((c) => spans.some((s) => c.end > s.a && c.start < s.b)) : cutAt(currentTime())));
   set('trim-undo', !reader.undo.length);
   set('trim-redo', !reader.redo.length);
   set('trim-save', !dirty || Boolean(reader.savingTrim));
   set('trim-discard', !dirty);
   const selText = document.getElementById('trim-sel');
-  if (selText) selText.textContent = sel ? `Selection ${fine(sel.a)} to ${fine(sel.b)} (${lengthOf(sel.b - sel.a)}). ` : '';
+  if (selText) {
+    const length = spans.reduce((sum, s) => sum + (s.b - s.a), 0);
+    selText.textContent = !sel ? ''
+      : reader.multi ? `Selected: ${ctx.plural(spans.length, 'part')}, ${lengthOf(length)} (${reader.multi.what}). Delete trims them. `
+        : `Selection ${fine(spans[0].a)} to ${fine(spans[0].b)} (${lengthOf(length)}). `;
+  }
   const sum = document.getElementById('trim-sum');
   if (sum) {
     const gone = cutLength(reader.cuts);
@@ -1084,14 +1635,26 @@ function edgeAt(clientX) {
   return null;
 }
 
+// The line said at time `t` by the speaker whose lane is at this height of
+// the screen, or null when the pointer is not on a line in a lane.
+function lineInLane(t, clientY) {
+  const rows = laneRows();
+  if (!rows.length || !reader.canvas) return null;
+  const y = clientY - reader.canvas.getBoundingClientRect().top;
+  const index = Math.floor((y - laneTop(0)) / laneHeight());
+  const who = index >= 0 ? rows[index] : null;
+  if (!who) return null;
+  return reader.view.lines.find((l) => (l.speakerKey || (l.track === 'mic' ? 'self' : `c:${l.cluster}`)) === who.key && t >= l.start && t <= l.end) || null;
+}
+
 function wavePointer(canvas) {
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || !totalSeconds()) return;
     const t = timeAtX(event.clientX);
     const grabbed = edgeAt(event.clientX);
     reader.drag = grabbed
-      ? { ...grabbed, x: event.clientX, moved: true, before: copyCuts(reader.cuts) }
-      : { kind: 'new', x: event.clientX, anchor: t, moved: false };
+      ? { ...grabbed, x: event.clientX, y: event.clientY, moved: true, before: copyCuts(reader.cuts), own: grabbed.kind === 'cut' ? [reader.cuts[grabbed.index].start, reader.cuts[grabbed.index].end] : [reader.sel.a, reader.sel.b] }
+      : { kind: 'new', x: event.clientX, y: event.clientY, anchor: t, moved: false, own: [] };
     canvas.setPointerCapture(event.pointerId);
     event.preventDefault();
     canvas.focus({ preventScroll: true });
@@ -1109,9 +1672,15 @@ function wavePointer(canvas) {
       if (event.clientX < box.left) reader.left = clamp(reader.left - span * 0.03, 0, totalSeconds() - span);
       if (event.clientX > box.right) reader.left = clamp(reader.left + span * 0.03, 0, totalSeconds() - span);
     }
-    const t = timeAtX(event.clientX);
     if (drag.kind === 'new' && !drag.moved && Math.abs(event.clientX - drag.x) < 4) return;
+    // The start of a new selection snaps too, once it is clear that this is a drag.
+    if (drag.kind === 'new' && !drag.moved && !event.altKey) drag.anchor = snapTime(drag.anchor);
     drag.moved = true;
+    // The edge lands on a line's start or end, a cut's edge or the playhead
+    // when one is near; Alt drags freely.
+    const raw = timeAtX(event.clientX);
+    const t = event.altKey ? raw : snapTime(raw, drag.kind === 'cut' ? drag.own : [drag.anchor, ...drag.own]);
+    if (event.altKey) reader.snapAt = null;
     if (drag.kind === 'cut') {
       const cut = reader.cuts[drag.index];
       const before = reader.cuts[drag.index - 1];
@@ -1122,6 +1691,7 @@ function wavePointer(canvas) {
       markCutLines();
     } else {
       reader.sel = { a: Math.min(drag.anchor, t), b: Math.max(drag.anchor, t) };
+      reader.multi = null;
       reader.playUntil = 0;
     }
     updateTrimBar();
@@ -1131,8 +1701,12 @@ function wavePointer(canvas) {
     const drag = reader.drag;
     if (!drag) return;
     reader.drag = null;
+    reader.snapAt = null;
     try { canvas.releasePointerCapture(event.pointerId); } catch { /* already released */ }
     if (drag.kind === 'cut') {
+      // The edge that was dragged is the one the nudge keys move next.
+      const cut = reader.cuts[drag.index];
+      reader.edge = cut ? { kind: 'cut', side: drag.edge, at: cut[drag.edge] } : null;
       if (drag.changed) {
         reader.undo.push(drag.before);
         reader.redo = [];
@@ -1141,18 +1715,27 @@ function wavePointer(canvas) {
       afterCutsChanged();
     } else if (drag.kind === 'new' && !drag.moved) {
       // A plain click moves the playhead. On a cut it also selects the cut,
-      // so that Restore is one click away.
+      // so that Restore is one click away. In a speaker's lane it selects
+      // the line said there.
       const t = timeAtX(event.clientX);
-      const cut = cutAt(t);
-      reader.sel = cut ? { a: cut.start, b: cut.end } : null;
+      const said = lineInLane(t, event.clientY);
+      const cut = said ? null : cutAt(t);
+      reader.multi = null;
+      reader.sel = said ? { a: said.start, b: Math.max(said.end, said.start + 0.05) } : cut ? { a: cut.start, b: cut.end } : null;
+      reader.edge = reader.sel ? { kind: 'sel', side: 'b' } : null;
+      if (said) reader.anchorLine = said.seq;
       reader.playUntil = 0;
-      seek(t, false);
+      seek(said ? said.start : t, false);
+      markPicked();
       updateTrimBar();
     } else {
       // A new or changed selection: the playhead goes to its start, so that
       // Space plays the selection.
       if (reader.sel && reader.sel.b - reader.sel.a < 0.05) reader.sel = null;
+      // The side that was dragged is the one the nudge keys move next.
+      reader.edge = reader.sel ? { kind: 'sel', side: Math.abs(reader.sel.a - drag.anchor) < 0.001 ? 'b' : 'a' } : null;
       if (reader.sel && !reader.playing) seek(reader.sel.a, false);
+      markPicked();
       updateTrimBar();
       drawWave();
     }
@@ -1208,8 +1791,33 @@ const masterTrack = () => (reader.audio.system ? 'system' : 'mic');
 const master = () => reader.audio[masterTrack()];
 const currentTime = () => (master() ? master().currentTime : 0);
 
+// Which track sounds: the one chosen, or, while one person is heard alone,
+// the track that person is on.
 function applyHear() {
-  for (const [track, audio] of Object.entries(reader.audio)) audio.muted = reader.hear !== 'both' && reader.hear !== track;
+  const alone = reader.solo && reader.speakers.find((s) => s.key === reader.solo);
+  const hear = alone ? alone.track : reader.hear;
+  for (const [track, audio] of Object.entries(reader.audio)) audio.muted = hear !== 'both' && hear !== track;
+}
+
+function applyRate() {
+  for (const audio of Object.values(reader.audio)) {
+    audio.defaultPlaybackRate = reader.rate;
+    audio.playbackRate = reader.rate;
+  }
+}
+
+function setRate(rate) {
+  reader.rate = RATES.includes(rate) ? rate : 1;
+  try { window.localStorage.setItem('nottee.rate', String(reader.rate)); } catch { /* storage is off: the speed lasts until the page is closed */ }
+  applyRate();
+  const select = document.getElementById('speed');
+  if (select) select.value = String(reader.rate);
+}
+
+// J and L: one step slower or faster.
+function stepRate(by) {
+  const index = RATES.indexOf(reader.rate);
+  setRate(RATES[clamp((index < 0 ? RATES.indexOf(1) : index) + by, 0, RATES.length - 1)]);
 }
 
 // Playback skips the cuts. The exception is a cut you start playing inside
@@ -1237,7 +1845,7 @@ function playLoop(key, start, end) {
 
 // Show which line is looping, and whether it is playing.
 function markLoop() {
-  for (const button of document.querySelectorAll('.line-play')) {
+  for (const button of document.querySelectorAll('.line-play[data-loop]')) {
     const on = Boolean(reader.loop && button.getAttribute('data-loop') === reader.loop.key);
     button.classList.toggle('on', on);
     button.setAttribute('aria-pressed', String(on));
@@ -1262,12 +1870,13 @@ function seek(seconds, play, keepLoop = false) {
 function startPlayback() {
   if (!master()) return;
   applyHear();
+  applyRate();
   reader.playing = true;
   const at = currentTime();
   noteAudition(at);
   // With a selection, Space plays the selection and stops at its end.
   const sel = reader.sel;
-  reader.playUntil = !reader.loop && sel && sel.b - sel.a >= 0.05 && at >= sel.a - 0.05 && at < sel.b - 0.1 ? sel.b : 0;
+  reader.playUntil = !reader.loop && !reader.multi && sel && sel.b - sel.a >= 0.05 && at >= sel.a - 0.05 && at < sel.b - 0.1 ? sel.b : 0;
   for (const audio of Object.values(reader.audio)) {
     if (Math.abs(audio.currentTime - at) > 0.05) audio.currentTime = at;
     audio.play().catch(() => {});
@@ -1316,6 +1925,16 @@ function tick(force) {
         else {
           for (const audio of Object.values(reader.audio)) audio.currentTime = cut.end;
           now = cut.end;
+        }
+      }
+      // A person heard alone, a person skipped, a silence passed over. Not
+      // inside a cut that is being listened to.
+      const to = reader.playing && !cut ? skipTarget(now) : null;
+      if (to != null) {
+        if (to >= totalSeconds() - 0.1 || (reader.playUntil && to >= reader.playUntil)) stopPlayback();
+        else {
+          for (const audio of Object.values(reader.audio)) audio.currentTime = to;
+          now = to;
         }
       }
     }
@@ -1445,7 +2064,9 @@ function drawWave(playhead = currentTime()) {
   const total = totalSeconds();
   const holder = canvas.parentElement;
   const cssWidth = Math.max(200, Math.floor(holder.clientWidth));
-  const cssHeight = RULER + LANES;
+  const rows = laneRows();
+  const tall = LANES + lanesHeight(); // the two tracks and the speakers' lanes
+  const cssHeight = RULER + tall;
   const g = sizeCanvas(canvas, cssWidth, cssHeight);
   const style = getComputedStyle(document.documentElement);
   const colour = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
@@ -1516,6 +2137,40 @@ function drawWave(playhead = currentTime()) {
     }
   });
 
+  // The speakers' lanes: one thin row each, a block wherever that person
+  // speaks. Someone who is not heard right now is drawn faint.
+  if (rows.length) {
+    const high = laneHeight();
+    g.fillStyle = muted;
+    g.fillRect(0, RULER + LANES - 0.5, cssWidth, 1);
+    rows.forEach((who, index) => {
+      const y = laneTop(index);
+      g.globalAlpha = dimmed(who) ? 0.22 : 1;
+      g.fillStyle = who.color;
+      for (const part of who.spans) {
+        if (part.b < left || part.a > left + span) continue;
+        const x0 = Math.max(0, xOf(part.a));
+        const x1 = Math.min(cssWidth, xOf(part.b));
+        g.fillRect(x0, y + 2, Math.max(1.5, x1 - x0), high - 4);
+      }
+    });
+    g.globalAlpha = 1;
+  }
+
+  // Highlights: a small flag on the ruler, in the colour of its kind.
+  for (const mark of view.highlights || []) {
+    if (mark.start < left || mark.start > left + span) continue;
+    const x = Math.round(xOf(mark.start));
+    g.fillStyle = HL_COLOR[mark.kind] || HL_COLOR.star;
+    g.fillRect(x, RULER - 9, 1.5, 9);
+    g.beginPath();
+    g.moveTo(x, RULER - 9);
+    g.lineTo(x + 7, RULER - 6);
+    g.lineTo(x, RULER - 3);
+    g.closePath();
+    g.fill();
+  }
+
   // Cuts: faded and hatched, with an edge you can drag.
   for (const cut of reader.cuts) {
     if (cut.end < left || cut.start > left + span) continue;
@@ -1523,23 +2178,28 @@ function drawWave(playhead = currentTime()) {
     const x1 = Math.min(cssWidth + 2, xOf(cut.end));
     g.globalAlpha = 0.72;
     g.fillStyle = surface;
-    g.fillRect(x0, RULER, x1 - x0, LANES);
+    g.fillRect(x0, RULER, x1 - x0, tall);
     g.globalAlpha = 1;
     g.save();
     g.beginPath();
-    g.rect(x0, RULER, x1 - x0, LANES);
+    g.rect(x0, RULER, x1 - x0, tall);
     g.clip();
     g.globalAlpha = 0.3;
     g.strokeStyle = live;
     g.lineWidth = 1;
     g.beginPath();
-    for (let k = x0 - LANES; k < x1; k += 9) { g.moveTo(k, RULER + LANES); g.lineTo(k + LANES, RULER); }
+    for (let k = x0 - tall; k < x1; k += 9) { g.moveTo(k, RULER + tall); g.lineTo(k + tall, RULER); }
     g.stroke();
     g.restore();
     g.fillStyle = live;
     g.fillRect(x0, RULER - 4, x1 - x0, 4);
-    g.fillRect(Math.round(x0), RULER, 1.5, LANES);
-    g.fillRect(Math.round(x1) - 1.5, RULER, 1.5, LANES);
+    g.fillRect(Math.round(x0), RULER, 1.5, tall);
+    g.fillRect(Math.round(x1) - 1.5, RULER, 1.5, tall);
+    // The edge the nudge keys move: a small handle on the ruler.
+    if (reader.edge && reader.edge.kind === 'cut' && Math.abs(cut[reader.edge.side] - reader.edge.at) < 0.006) {
+      const hx = Math.round(reader.edge.side === 'start' ? x0 : x1);
+      g.fillRect(hx - 4, RULER - 11, 8, 8);
+    }
     if (x1 - x0 > 86) {
       const label = `cut ${lengthOf(cut.end - cut.start)}`;
       g.font = '600 11px "Segoe UI", system-ui, sans-serif';
@@ -1552,18 +2212,31 @@ function drawWave(playhead = currentTime()) {
     }
   }
 
-  // The selection.
-  const sel = reader.sel;
-  if (sel && sel.b > left && sel.a < left + span) {
+  // The selection: one stretch with two edges, or several parts.
+  for (const sel of picked()) {
+    if (sel.b <= left || sel.a >= left + span) continue;
     const x0 = Math.max(0, xOf(sel.a));
     const x1 = Math.min(cssWidth, xOf(sel.b));
     g.globalAlpha = 0.2;
     g.fillStyle = action;
     g.fillRect(x0, 0, Math.max(1, x1 - x0), cssHeight);
     g.globalAlpha = 1;
+    if (reader.multi) continue;
     g.fillStyle = action;
     g.fillRect(Math.round(xOf(sel.a)), 0, 1.5, cssHeight);
     g.fillRect(Math.round(xOf(sel.b)) - 1.5, 0, 1.5, cssHeight);
+    // The edge the nudge keys move: a small handle at the top.
+    if (reader.edge && reader.edge.kind === 'sel') {
+      const hx = Math.round(xOf(reader.edge.side === 'a' ? sel.a : sel.b));
+      g.fillRect(hx - 4, 0, 8, 8);
+    }
+  }
+
+  // Where the edge being dragged has snapped to.
+  if (reader.drag && reader.snapAt != null) {
+    const x = Math.round(xOf(reader.snapAt));
+    g.fillStyle = action;
+    for (let y = 0; y < cssHeight; y += 6) g.fillRect(x - 0.5, y, 1.5, 3);
   }
 
   // The line that is playing in a loop.
@@ -1573,7 +2246,7 @@ function drawWave(playhead = currentTime()) {
     g.fillStyle = ink;
     g.fillRect(x0, RULER - 3, Math.max(2, x1 - x0), 3);
     g.globalAlpha = 0.1;
-    g.fillRect(x0, RULER, Math.max(2, x1 - x0), LANES);
+    g.fillRect(x0, RULER, Math.max(2, x1 - x0), tall);
     g.globalAlpha = 1;
   }
 
@@ -1628,12 +2301,15 @@ function drawOverview(playhead, colours) {
   g.globalAlpha = 0.45;
   g.fillStyle = colours.live;
   for (const cut of reader.cuts) g.fillRect(xOf(cut.start), 0, Math.max(1, xOf(cut.end) - xOf(cut.start)), OVERVIEW);
-  if (reader.sel) {
-    g.globalAlpha = 0.3;
-    g.fillStyle = colours.action;
-    g.fillRect(xOf(reader.sel.a), 0, Math.max(1, xOf(reader.sel.b) - xOf(reader.sel.a)), OVERVIEW);
-  }
+  g.globalAlpha = 0.3;
+  g.fillStyle = colours.action;
+  for (const part of picked()) g.fillRect(xOf(part.a), 0, Math.max(1, xOf(part.b) - xOf(part.a)), OVERVIEW);
   g.globalAlpha = 1;
+  // Highlights: a tick in the colour of its kind.
+  for (const mark of (reader.view && reader.view.highlights) || []) {
+    g.fillStyle = HL_COLOR[mark.kind] || HL_COLOR.star;
+    g.fillRect(Math.round(xOf(mark.start)) - 1, 0, 2.5, OVERVIEW);
+  }
   const span = windowSpan();
   if (span < total) {
     const x0 = xOf(reader.left);
@@ -1684,23 +2360,61 @@ function onKey(event) {
     else if (letter === 's') { event.preventDefault(); if (trimDirty()) saveTrim(); }
     return;
   }
-  if (hasAudio && (event.key === 'Delete' || event.key === 'Backspace') && reader.sel) {
+  if (hasAudio && (event.key === 'Delete' || event.key === 'Backspace') && picked().length) {
     event.preventDefault();
     cutSelection();
-  } else if (hasAudio && event.key === 'Escape' && reader.sel && !reader.editing) {
-    reader.sel = null;
-    reader.playUntil = 0;
-    updateTrimBar();
-    drawWave();
+  } else if (hasAudio && event.key === 'Escape' && (reader.sel || reader.multi) && !reader.editing) {
+    clearSelection();
+    reader.edge = null;
+    selectionChanged();
+  } else if (event.key === 'Escape' && reader.reviewing && !reader.editing) {
+    stopReview();
   } else if (hasAudio && (letter === 'i' || letter === 'o')) {
     // Mark the start (I) or the end (O) of the selection where the playhead is.
     event.preventDefault();
     const now = currentTime();
     const sel = reader.sel || { a: now, b: now };
     reader.sel = letter === 'i' ? { a: now, b: Math.max(now, sel.b) } : { a: Math.min(now, sel.a), b: now };
+    reader.multi = null;
+    reader.edge = { kind: 'sel', side: letter === 'i' ? 'a' : 'b' };
     reader.playUntil = 0;
-    updateTrimBar();
-    drawWave();
+    selectionChanged();
+  } else if (hasAudio && (event.code === 'Comma' || event.code === 'Period')) {
+    // Move the edge touched last: 0.1 second, with Shift 1 second.
+    event.preventDefault();
+    nudge((event.code === 'Period' ? 1 : -1) * (event.shiftKey ? 1 : 0.1));
+  } else if (hasAudio && letter === 'l') {
+    // L plays; pressed while playing, one step faster.
+    event.preventDefault();
+    if (reader.playing) stepRate(1);
+    else startPlayback();
+  } else if (hasAudio && letter === 'j') {
+    // J: one step slower, and playing.
+    event.preventDefault();
+    stepRate(-1);
+    if (!reader.playing) startPlayback();
+  } else if (hasAudio && letter === 'k') {
+    // K pauses; pressed while paused, back to normal speed.
+    event.preventDefault();
+    if (reader.playing) stopPlayback();
+    else setRate(1);
+  } else if (hasAudio && letter === 's') {
+    event.preventDefault();
+    const button = document.getElementById('snap');
+    if (button) button.click();
+    ctx.toast(reader.snap ? 'Snapping is on.' : 'Snapping is off.');
+  } else if (letter === 'h' && reader.view.whisper) {
+    // Highlight the line that is marked on the page, or take its highlight away.
+    const line = lines[checkTarget()];
+    if (!line) return;
+    event.preventDefault();
+    markLine(line.seq, line.highlight ? 'none' : 'star');
+  } else if (letter === 'x' && reader.reviewing) {
+    // Checking line by line: leave this line for later.
+    event.preventDefault();
+    const looped = reader.loop && reader.loop.key[0] === 'l' ? Number(reader.loop.key.slice(1)) : null;
+    const line = looped == null ? lines[checkTarget()] : lines.find((l) => l.seq === looped);
+    reviewNext(line ? line.seq : null);
   } else if (hasAudio && (event.key === '+' || event.key === '=' || event.key === '-')) {
     event.preventDefault();
     zoomBy(event.key === '-' ? 2 : 0.5);

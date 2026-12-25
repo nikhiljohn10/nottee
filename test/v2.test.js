@@ -493,6 +493,60 @@ v2test('a recording is trimmed by storing cuts: the audio and the lines stay, th
   assert.deepEqual(audioHashes(), hashes);
 });
 
+v2test('a line is highlighted with a kind and a note: the Markdown copy lists it, transcribing again keeps it, nothing else changes', async () => {
+  const id = first.id;
+  const md = () => fs.readFileSync(path.join(tmp, 'data', 'transcripts', stored(id).mdFile), 'utf8');
+  const mark = (seq, body) => call('POST', `/api/v2/meetings/${id}/segments/${seq}/highlight`, body);
+
+  const before = await view(id);
+  assert.deepEqual(before.highlights, []);
+  assert.ok(before.lines.every((l) => l.highlight === null));
+  const line = before.lines[0];
+  const segments = JSON.stringify(stored(id).segments);
+  const entries = JSON.stringify(stored(id).entries);
+
+  assert.equal((await mark(line.seq, { kind: 'nonsense' })).status, 400);
+  assert.equal((await mark(99999, { kind: 'star' })).status, 404);
+  assert.equal('highlights' in stored(id), false);
+
+  const made = await mark(line.seq, { kind: 'decision', note: '  Ship   it on Friday ' });
+  assert.equal(made.status, 200);
+  assert.deepEqual(made.json.line.highlight, { kind: 'decision', note: 'Ship it on Friday' });
+  assert.equal(made.json.highlights.length, 1);
+  assert.equal(made.json.highlights[0].seq, line.seq);
+  assert.equal(made.json.highlights[0].text, line.text);
+  // The lines and Meet's captions are as they were.
+  assert.equal(JSON.stringify(stored(id).segments), segments);
+  assert.equal(JSON.stringify(stored(id).entries), entries);
+  assert.match(md(), /## Highlights\n\n- \*\*Decision\*\* \(\d\d:\d\d:\d\d\) [^\n]*Note: Ship it on Friday\n\n## Transcript/);
+
+  // A second mark on the same line replaces the first.
+  const again = await mark(line.seq, { kind: 'action' });
+  assert.equal(again.json.highlights.length, 1);
+  assert.deepEqual(again.json.line.highlight, { kind: 'action', note: '' });
+  assert.equal(stored(id).highlights.length, 1);
+
+  // A highlighted line that is trimmed away leaves the Markdown copy.
+  await call('PUT', `/api/v2/meetings/${id}/cuts`, { cuts: [{ start: line.start, end: line.end }] });
+  assert.doesNotMatch(md(), /## Highlights/);
+  assert.equal((await view(id)).highlights[0].cut, true);
+  await call('PUT', `/api/v2/meetings/${id}/cuts`, { cuts: [] });
+  assert.match(md(), /- \*\*Action item\*\*/);
+
+  // Transcribing again keeps it on the line said at that moment.
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/transcribe`, {})).status, 200);
+  const redone = await waitFor(async () => { const v = await view(id); return v.v2.state === 'done' && !v.job ? v : null; }, 'the highlighted meeting to be transcribed again');
+  assert.equal(redone.highlights.length, 1);
+  assert.equal(redone.highlights[0].kind, 'action');
+  assert.equal(redone.lines.filter((l) => l.highlight).length, 1);
+
+  // "none" takes it away.
+  const gone = await mark(redone.highlights[0].seq, { kind: 'none' });
+  assert.deepEqual(gone.json.highlights, []);
+  assert.equal('highlights' in stored(id), false);
+  assert.doesNotMatch(md(), /## Highlights/);
+});
+
 v2test('deleting a meeting moves its audio to the trash folder too', async () => {
   const dir = path.join(tmp, 'data', 'audio', first.id);
   assert.ok(fs.existsSync(dir));

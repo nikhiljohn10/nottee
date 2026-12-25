@@ -209,7 +209,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.5.3.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.6.0.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -396,6 +396,31 @@ of capture, Whisper and the speaker models and writes
   search, the downloads, Drive and Claude. In the reader they stay visible,
   struck through, until you hide them.
 
+- **Trim from the transcript:** the ▭ next to a line selects that line on the
+  waveform. Shift-click selects every line up to there, Ctrl-click adds or
+  removes a line, and Delete trims what is selected. A trimmed line has a
+  **bring back** link.
+- **Snapping and nudging:** an edge you drag lands on the start or end of a
+  line, on the edge of a cut or on the playhead when one is near. S switches
+  that off and on, and holding Alt drags freely. The comma and full stop
+  keys move the edge you touched last by 0.1 second, with Shift by 1 second.
+- **Speed and silence:** a meeting plays at 0.5× to 2× (J slower, L faster,
+  K pause). **Skip silence** passes over every stretch where nobody speaks
+  for 2 seconds or longer while playing; it trims nothing.
+- **Speaker lanes:** under the two tracks, one thin lane per person shows
+  when they speak. Each person has a chip with their talking time. The name
+  plays that person alone, **skip** passes over what they say, and
+  **select** selects everything they said, to trim it or to keep only it.
+  nottee cannot separate voices that overlap: people who talk at the same
+  time are heard, and selected, together.
+- **Highlights:** the ☆ next to a line, or H while listening, marks the line
+  as a highlight, a decision, an action item or a question, with a note. The
+  highlights are listed above the transcript, flagged on the waveform, and
+  written at the top of the Markdown copy, so Drive and Claude get them too.
+  They are kept when the meeting is transcribed again.
+- **Check line by line:** the button above the transcript plays the next
+  line that is not checked yet, in a loop. W, M or E judges it and the next
+  line starts; X leaves a line for later and Esc stops.
 - **Hear one line again and again:** the round ▶ button next to every line
   plays only that line, in a loop, until you press it again, press Space, or
   move the playhead somewhere else. The time above it plays on from there.
@@ -414,7 +439,10 @@ line, W, M and E check the line being played (Whisper closer, Meet closer,
 edit). For trimming: I and O set the start and the end of the selection where
 the playhead is, Delete cuts the selection, Esc clears it, plus and minus
 zoom (or Ctrl with the mouse wheel; Shift with the wheel scrolls), Ctrl+Z and
-Ctrl+Y undo and redo, Ctrl+S saves the trim.
+Ctrl+Y undo and redo, Ctrl+S saves the trim, comma and full stop move the
+edge touched last, S switches snapping. J, K and L change the speed and
+pause, H highlights the line being played. The same list is in the reader
+under "Keyboard and mouse".
 
 ### Your audio and voiceprints
 

@@ -92,12 +92,29 @@
     <p>When a meeting also has Meet's captions, each transcript line shows the caption Meet displayed at that moment. Listen to a line and say which text is closer: <strong>Whisper closer</strong>, <strong>Meet closer</strong>, or <strong>edit</strong> to type it yourself. Your text is what the transcript, search and exports then show; both originals are kept.</p>
     <p>Settings has a list of <strong>names and words Whisper should know</strong>. The names in People and in Meet's captions are added on their own, so they are spelled your way.</p>
 
+    <p><strong>Check line by line</strong> takes the walking out of it: the next line that is not checked yet plays in a loop, you press <kbd>W</kbd>, <kbd>M</kbd> or <kbd>E</kbd>, and the next line starts. <kbd>X</kbd> leaves a line for later, <kbd>Esc</kbd> stops.</p>
+
+    <h2 id="listen">Listen faster, and to one person</h2>
+    <ul>
+      <li><strong>Speed:</strong> a meeting plays at 0.5× to 2×. <kbd>J</kbd> is slower, <kbd>L</kbd> faster, <kbd>K</kbd> pauses.</li>
+      <li><strong>Skip silence</strong> passes over every stretch where nobody speaks for 2 seconds or longer. It trims nothing.</li>
+      <li><strong>Speaker lanes:</strong> under the two tracks, one thin lane per person shows when they speak. Each person has a chip with their talking time. The name plays that person alone, <strong>skip</strong> passes over what they say, and <strong>select</strong> selects everything they said.</li>
+    </ul>
+    <div class="note">
+      <p><strong>Voices that overlap stay together.</strong> Everyone else in the call is one recorded track, so nottee cannot separate two people who talk at the same time. They are heard, and selected, together.</p>
+    </div>
+
+    <h2 id="highlights">Highlight what matters</h2>
+    <p>The ☆ next to a line, or <kbd>H</kbd> while listening, marks the line as a <strong>highlight</strong>, a <strong>decision</strong>, an <strong>action item</strong> or a <strong>question</strong>, with a note if you want one. The highlights are listed above the transcript and flagged on the waveform. They are written at the top of the Markdown copy, so Drive and Claude get them too, and they are kept when the meeting is transcribed again.</p>
+
     <h2 id="trim">Trim a meeting</h2>
     <p>The waveform works like the one in an audio editor.</p>
     <ul>
       <li>Drag over a part to select it. <strong>Cut selection</strong> takes it out; <strong>Keep only selection</strong> takes out everything else.</li>
       <li><strong>Cut silences</strong> marks every stretch where both tracks stay quiet.</li>
       <li>A cut shows hatched in red. Drag its edge to adjust it, or click it and press <strong>Restore</strong>.</li>
+      <li>The ▭ next to a line selects that line. Shift-click selects every line up to there, Ctrl-click adds or removes a line. A trimmed line has a <strong>bring back</strong> link.</li>
+      <li>An edge you drag lands on the start or end of a line, on the edge of a cut or on the playhead when one is near. Hold <kbd>Alt</kbd> to drag freely.</li>
       <li>Nothing is stored until you press <strong>Save trim</strong>, and Undo and Redo work on all of it.</li>
     </ul>
     <div class="note">
@@ -120,6 +137,12 @@
       <li><span>Zoom</span><span><kbd>+</kbd> <kbd>−</kbd></span></li>
       <li><span>Undo and redo</span><span><kbd>Ctrl</kbd>+<kbd>Z</kbd> <kbd>Ctrl</kbd>+<kbd>Y</kbd></span></li>
       <li><span>Save the trim</span><span><kbd>Ctrl</kbd>+<kbd>S</kbd></span></li>
+      <li><span>Move the edge touched last by 0.1 second</span><span><kbd>,</kbd> <kbd>.</kbd></span></li>
+      <li><span>Move it by 1 second</span><span><kbd>Shift</kbd> + <kbd>,</kbd> <kbd>.</kbd></span></li>
+      <li><span>Snapping on and off</span><kbd>S</kbd></li>
+      <li><span>Slower, pause, faster</span><span><kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd></span></li>
+      <li><span>Highlight the line</span><kbd>H</kbd></li>
+      <li><span>Leave a line for later (checking line by line)</span><kbd>X</kbd></li>
     </ul>
 
     <h2 id="find">Find, rename, export, delete</h2>

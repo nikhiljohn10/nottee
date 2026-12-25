@@ -58,7 +58,18 @@ function toMarkdown(meeting, { myName = '' } = {}) {
   if (meeting.url) lines.push(`- **Meeting:** ${meeting.url}`);
   if (who.length) lines.push(`- **Speakers:** ${who.join(', ')}`);
   if (meeting.status === 'live') lines.push('- **Status:** still in progress');
-  lines.push(`- **Source:** ${meeting.sourceLine || 'Google Meet live captions, captured by nottee'}`, '', '## Transcript', '');
+  lines.push(`- **Source:** ${meeting.sourceLine || 'Google Meet live captions, captured by nottee'}`, '');
+  // Lines the owner highlighted in the reader (recorded meetings only).
+  const marked = Array.isArray(meeting.highlightLines) ? meeting.highlightLines : [];
+  if (marked.length) {
+    const flat = (text) => String(text || '').replace(/\s+/g, ' ').trim();
+    lines.push('## Highlights', '');
+    for (const mark of marked) {
+      lines.push(`- **${mark.label || 'Highlight'}** (${clock(mark.at)}) ${flat(mark.speaker)}: ${flat(mark.text)}${flat(mark.note) ? ` Note: ${flat(mark.note)}` : ''}`);
+    }
+    lines.push('');
+  }
+  lines.push('## Transcript', '');
   for (const entry of meeting.entries || []) {
     const text = String(entry.text || '').trim();
     if (!text) continue;
