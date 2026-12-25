@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Files, Drive, Claude and backup · nottee guide</title>
+<meta name="description" content="Everything nottee keeps is a plain file in a folder you chose. Here is what is where, how to send transcripts to Google Drive or Claude, and how backup works.">
+<meta property="og:title" content="Files, Drive, Claude and backup · nottee guide">
+<meta property="og:description" content="Everything nottee keeps is a plain file in a folder you chose. Here is what is where, how to send transcripts to Google Drive or Claude, and how backup works.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://nikhiljohn10.github.io/nottee/assets/img/reader.png">
+<link rel="icon" href="../assets/img/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/fraunces-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="mark" href="../index.html" aria-label="nottee, home">nottee</a>
+    <nav aria-label="Site">
+      <a href="../guide/index.html" aria-current="true">Guide</a>
+      <a class="opt" href="../guide/privacy.html">Privacy</a>
+      <a class="opt" href="https://github.com/nikhiljohn10/nottee">Source</a>
+      <a class="btn" href="https://github.com/nikhiljohn10/nottee/releases/latest">Download</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap guide">
+  <nav class="side" aria-label="Guide">
+    <ol>
+      <li><a href="index.html">Get started</a></li>
+      <li><a href="recording.html">Set up recording</a></li>
+      <li><a href="meetings.html">Record and read a meeting</a></li>
+      <li><a href="files.html" aria-current="page">Files, Drive, Claude and backup</a></li>
+      <li><a href="privacy.html">Privacy and security</a></li>
+      <li><a href="limits.html">Limits and troubleshooting</a></li>
+    </ol>
+    <div class="more">
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CONTRIBUTING.md">Contributing</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/dependencies.json">What nottee downloads</a>
+    </div>
+  </nav>
+  <main id="main" class="doc">
+    <p class="kicker">Guide · 04 of 06</p>
+    <h1>Files, Drive, Claude and backup</h1>
+    <p class="lede">Everything nottee keeps is a plain file in a folder you chose. Here is what is where, how to send transcripts to Google Drive or Claude, and how backup works.</p>
+<h2 id="where">What is where</h2>
+    <div class="tablewrap"><table>
+      <thead><tr><th>Folder</th><th>What it holds</th></tr></thead>
+      <tbody>
+        <tr><td><code>data\transcripts</code></td><td>One Markdown file per meeting: <code>&lt;date&gt; &lt;time&gt; &lt;title&gt;.md</code>, with speaker names and times.</td></tr>
+        <tr><td><code>data\meetings</code></td><td>The full record of each meeting as JSON: captions, transcript, speakers, your corrections and cuts.</td></tr>
+        <tr><td><code>data\audio</code></td><td>The recordings, one folder per meeting, two tracks each.</td></tr>
+        <tr><td><code>data\people</code></td><td>The people nottee knows and their voiceprints.</td></tr>
+        <tr><td><code>data\models</code></td><td>The Whisper and speaker models.</td></tr>
+        <tr><td><code>data\trash</code></td><td>Deleted meetings, and what a restore replaced.</td></tr>
+        <tr><td><code>nottee.config.json</code></td><td>Your settings, next to the <code>data</code> folder.</td></tr>
+      </tbody>
+    </table></div>
+    <p>The installer asked where this folder is. Settings shows it and lets you move the data folder.</p>
+
+    <h2 id="audio">How long audio is kept</h2>
+    <p>Until you press <strong>Finished labelling</strong> on a meeting, its recording is kept lossless and nothing is removed. After that, Settings decides:</p>
+    <div class="tablewrap"><table>
+      <thead><tr><th>Choice</th><th>Disk use</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Keep all compressed</strong> (default)</td><td>about 15 MB per hour</td></tr>
+        <tr><td>Keep all lossless</td><td>about 115 MB per hour</td></tr>
+        <tr><td>Delete after 30 days</td><td>none after that</td></tr>
+        <tr><td>Delete after 7 days</td><td>none after that</td></tr>
+      </tbody>
+    </table></div>
+    <p>The transcript always stays.</p>
+
+    <h2 id="drive">Google Drive</h2>
+    <h3>The easy way: a synced folder</h3>
+    <p>In Settings, set <strong>Also copy finished transcripts to</strong> to a folder inside Google Drive for desktop, for example <code>G:\My Drive\nottee</code>. Drive syncs it like any other file. OneDrive and Dropbox work the same way.</p>
+    <h3>Through Google's API</h3>
+    <p>In Settings, under Google Drive, paste the client ID and secret of your own Google Cloud OAuth client (type "Desktop app", Drive API enabled) and press <strong>Connect</strong>. nottee then uploads each finished meeting as a Markdown file or a Google Doc. It asks only for the <code>drive.file</code> permission, so it can see nothing in your Drive except the files it created.</p>
+    <div class="note">
+      <p><strong>Only the Markdown transcript is ever uploaded.</strong> Recordings and voiceprints are not. The upload has been tested against a local stand-in for Google, not against the real Drive yet.</p>
+    </div>
+
+    <h2 id="claude">Claude</h2>
+    <p>nottee ships a small MCP server with three tools: <code>list_meetings</code>, <code>search_transcripts</code> and <code>get_transcript</code>. In the Claude desktop app open Settings, Developer, Edit Config and add the block that nottee's Settings page shows with your real path filled in:</p>
+<pre><code>{
+  "mcpServers": {
+    "nottee": { "command": "node", "args": ["C:\\path\\to\\nottee\\mcp\\server.js"] }
+  }
+}</code></pre>
+    <p>Restart Claude, then ask things like "what did we decide about the budget in yesterday's meeting?". The server reads the files directly, so nottee does not have to be running. What Claude reads is sent to Anthropic like anything else in that conversation.</p>
+
+    <h2 id="backup">Backup and restore</h2>
+    <p>Settings has a section <strong>Backup and restore</strong>. Enter a folder, best on another drive. Nothing is backed up or restored by itself: it happens only when you press a button.</p>
+    <ul>
+      <li><strong>Check and back up</strong> copies your settings and the whole data folder into <code>nottee-backup</code> there: meetings, transcripts, recordings and the people with their voiceprints. Later backups copy only what changed.</li>
+      <li><strong>Check and restore</strong> copies the backup back and takes over its settings. Meetings that are only on this computer stay.</li>
+      <li><strong>Nothing is erased.</strong> A backup moves files that left the data folder into its <code>removed</code> folder. A restore moves what it replaces into the trash folder first.</li>
+    </ul>
+    <h3>Three checks run first</h3>
+    <ol>
+      <li><strong>Settings and version:</strong> the format of the settings and of the backup, and which nottee version made it.</li>
+      <li><strong>Dependencies:</strong> Node.js, and for a restore whether the recording engine and its models are on this computer.</li>
+      <li><strong>Requirements:</strong> the folder can be written to and is outside the data folder, there is enough free space, and no meeting is being recorded or transcribed.</li>
+    </ol>
+    <p>The page shows the result and starts nothing while one of them stops it.</p>
+    <div class="note warn">
+      <p><strong>Keep the backup private.</strong> It holds your voiceprints and, if you connected it, the access to your Google Drive. The models and the trash folder are not in it.</p>
+    </div>
+    <p>A backup is plain copies in the layout of the data folder, with a list of every file and its checksum. It can be read, or copied back by hand, without nottee. A backup from an older nottee restores into a newer one.</p>
+    <div class="pager">
+      <a href="meetings.html"><small>Before</small><b>Record and read a meeting</b></a>
+      <a class="next" href="privacy.html"><small>Next</small><b>Privacy and security</b></a>
+    </div>
+  </main>
+</div>
+<footer>
+  <div class="wrap">
+    <p>nottee is free software under the <a href="https://github.com/nikhiljohn10/nottee/blob/main/LICENSE">MIT licence</a>. It is not made by, or connected with, Google.<br>Google Meet is a trademark of Google LLC.</p>
+    <nav aria-label="Footer">
+      <a href="../guide/index.html">Guide</a>
+      <a href="../guide/privacy.html#policy">Privacy policy</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/nikhiljohn10/nottee/issues">Report a problem</a>
+      <a href="https://github.com/nikhiljohn10/nottee">GitHub</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

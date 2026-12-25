@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Record and read a meeting · nottee guide</title>
+<meta name="description" content="What happens during a call, and what you can do with a meeting afterwards: name the speakers, check lines by ear, trim, search and export.">
+<meta property="og:title" content="Record and read a meeting · nottee guide">
+<meta property="og:description" content="What happens during a call, and what you can do with a meeting afterwards: name the speakers, check lines by ear, trim, search and export.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://nikhiljohn10.github.io/nottee/assets/img/reader.png">
+<link rel="icon" href="../assets/img/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/fraunces-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="mark" href="../index.html" aria-label="nottee, home">nottee</a>
+    <nav aria-label="Site">
+      <a href="../guide/index.html" aria-current="true">Guide</a>
+      <a class="opt" href="../guide/privacy.html">Privacy</a>
+      <a class="opt" href="https://github.com/nikhiljohn10/nottee">Source</a>
+      <a class="btn" href="https://github.com/nikhiljohn10/nottee/releases/latest">Download</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap guide">
+  <nav class="side" aria-label="Guide">
+    <ol>
+      <li><a href="index.html">Get started</a></li>
+      <li><a href="recording.html">Set up recording</a></li>
+      <li><a href="meetings.html" aria-current="page">Record and read a meeting</a></li>
+      <li><a href="files.html">Files, Drive, Claude and backup</a></li>
+      <li><a href="privacy.html">Privacy and security</a></li>
+      <li><a href="limits.html">Limits and troubleshooting</a></li>
+    </ol>
+    <div class="more">
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CONTRIBUTING.md">Contributing</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/dependencies.json">What nottee downloads</a>
+    </div>
+  </nav>
+  <main id="main" class="doc">
+    <p class="kicker">Guide · 03 of 06</p>
+    <h1>Record and read a meeting</h1>
+    <p class="lede">What happens during a call, and what you can do with a meeting afterwards: name the speakers, check lines by ear, trim, search and export.</p>
+<h2 id="during">During the call</h2>
+    <ul>
+      <li><strong>Google Meet:</strong> join as usual. Recording starts when you join and stops when you leave. nottee switches Meet's captions on and shows a short "nottee is capturing" note in the tab.</li>
+      <li><strong>In the nottee window:</strong> a red dot, a timer and two level meters at the top left show the recording. The captions appear while people talk.</li>
+      <li><strong>Any other call</strong> (Zoom, Teams, a phone call on the speaker): press <strong>Record now</strong>, give it a name, and press <strong>Stop recording</strong> at the end.</li>
+      <li><strong>If you reload the tab or rejoin within ten minutes</strong>, the same meeting continues.</li>
+      <li><strong>If nottee is not running</strong> during a meeting, the extension keeps the captions in the browser and hands them over the next time nottee is up. That meeting has no recording, and says why.</li>
+    </ul>
+
+    <h2 id="after">When the call ends</h2>
+    <p>The recording is transcribed on your graphics card. The progress is shown on the meeting. On the test PC a one-minute meeting took about 15 seconds and a simulated one-hour meeting 9 minutes.</p>
+    <figure class="shot">
+      <img src="../assets/img/reader.png" width="1920" height="1230" loading="lazy" alt="A recorded meeting in nottee: the waveform with your track on top and the others below, the play controls, and the list of speakers with the buttons Correct and Not them.">
+      <figcaption>A recorded meeting. You on the top lane, the others below, coloured by speaker.</figcaption>
+    </figure>
+    <ul>
+      <li><strong>If a transcription stops moving,</strong> the bar says "No progress for N minutes" after 2 minutes. <strong>Restart transcription</strong> starts again; <strong>Stop</strong> keeps the recording for later. Left alone, nottee ends a run that has not moved for 20 minutes and tries once more.</li>
+      <li><strong>The recording is kept in every case.</strong> Stopping, restarting or a crash of the transcription never touches the audio.</li>
+    </ul>
+
+    <h2 id="speakers">Name the speakers</h2>
+    <ol>
+      <li>Open the meeting. Under the waveform, the others are listed as "Speaker 1", "Speaker 2".</li>
+      <li>Press <strong>listen</strong> to hear a speaker, click the name and type who it is. The names Meet's captions showed are offered as hints.</li>
+      <li>In later meetings nottee proposes people by voice. Press <strong>Correct</strong> or <strong>Not them</strong>. Each answer makes the next result better.</li>
+      <li>Press <strong>Finished labelling</strong> when the names are right.</li>
+    </ol>
+    <figure class="shot">
+      <img src="../assets/img/people.png" width="1920" height="1230" loading="lazy" alt="The People page: each person nottee recognises, with the number of voice samples and the buttons Listen to samples, Same person as, and Delete person and voice data.">
+      <figcaption>The People page: everyone nottee recognises by voice, and the button that erases a person completely.</figcaption>
+    </figure>
+    <p><strong>People</strong> lists everyone nottee knows. There you rename a person, join two entries that are the same person, listen to the samples, and delete a person with all their voice data.</p>
+
+    <h2 id="check">Check a line by ear</h2>
+    <p>When a meeting also has Meet's captions, each transcript line shows the caption Meet displayed at that moment. Listen to a line and say which text is closer: <strong>Whisper closer</strong>, <strong>Meet closer</strong>, or <strong>edit</strong> to type it yourself. Your text is what the transcript, search and exports then show; both originals are kept.</p>
+    <p>Settings has a list of <strong>names and words Whisper should know</strong>. The names in People and in Meet's captions are added on their own, so they are spelled your way.</p>
+
+    <h2 id="trim">Trim a meeting</h2>
+    <p>The waveform works like the one in an audio editor.</p>
+    <ul>
+      <li>Drag over a part to select it. <strong>Cut selection</strong> takes it out; <strong>Keep only selection</strong> takes out everything else.</li>
+      <li><strong>Cut silences</strong> marks every stretch where both tracks stay quiet.</li>
+      <li>A cut shows hatched in red. Drag its edge to adjust it, or click it and press <strong>Restore</strong>.</li>
+      <li>Nothing is stored until you press <strong>Save trim</strong>, and Undo and Redo work on all of it.</li>
+    </ul>
+    <div class="note">
+      <p><strong>Trimming never changes the recording.</strong> A cut is only a pair of times kept with the meeting. Playback skips it, and the lines inside it leave the transcript, search, downloads, Drive and Claude. In the reader they stay visible, struck through, until you hide them.</p>
+    </div>
+
+    <h2 id="keys">Keyboard</h2>
+    <ul class="keys">
+      <li><span>Play and pause</span><kbd>Space</kbd></li>
+      <li><span>Move 5 seconds</span><span><kbd>←</kbd> <kbd>→</kbd></span></li>
+      <li><span>Move 1 second</span><span><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></span></li>
+      <li><span>Previous and next line</span><span><kbd>↑</kbd> <kbd>↓</kbd></span></li>
+      <li><span>Name the speaker of this line</span><kbd>N</kbd></li>
+      <li><span>Whisper closer</span><kbd>W</kbd></li>
+      <li><span>Meet closer</span><kbd>M</kbd></li>
+      <li><span>Edit the line</span><kbd>E</kbd></li>
+      <li><span>Start and end of the selection</span><span><kbd>I</kbd> <kbd>O</kbd></span></li>
+      <li><span>Cut the selection</span><kbd>Delete</kbd></li>
+      <li><span>Clear the selection</span><kbd>Esc</kbd></li>
+      <li><span>Zoom</span><span><kbd>+</kbd> <kbd>−</kbd></span></li>
+      <li><span>Undo and redo</span><span><kbd>Ctrl</kbd>+<kbd>Z</kbd> <kbd>Ctrl</kbd>+<kbd>Y</kbd></span></li>
+      <li><span>Save the trim</span><span><kbd>Ctrl</kbd>+<kbd>S</kbd></span></li>
+    </ul>
+
+    <h2 id="find">Find, rename, export, delete</h2>
+    <ul>
+      <li><strong>Search</strong> looks through everything that was said, in every meeting.</li>
+      <li>Click a meeting's <strong>title</strong> to rename it.</li>
+      <li><strong>Copy transcript</strong>, or <strong>Download</strong> as Markdown, text, SRT or JSON.</li>
+      <li><strong>Delete</strong> moves the meeting and its audio to the <code>trash</code> folder inside your data folder. Nothing is erased.</li>
+      <li><strong>Transcribe again</strong> runs Whisper once more, for example after changing the language setting. The lines you checked are kept.</li>
+    </ul>
+    <div class="pager">
+      <a href="recording.html"><small>Before</small><b>Set up recording</b></a>
+      <a class="next" href="files.html"><small>Next</small><b>Files, Drive, Claude and backup</b></a>
+    </div>
+  </main>
+</div>
+<footer>
+  <div class="wrap">
+    <p>nottee is free software under the <a href="https://github.com/nikhiljohn10/nottee/blob/main/LICENSE">MIT licence</a>. It is not made by, or connected with, Google.<br>Google Meet is a trademark of Google LLC.</p>
+    <nav aria-label="Footer">
+      <a href="../guide/index.html">Guide</a>
+      <a href="../guide/privacy.html#policy">Privacy policy</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/nikhiljohn10/nottee/issues">Report a problem</a>
+      <a href="https://github.com/nikhiljohn10/nottee">GitHub</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

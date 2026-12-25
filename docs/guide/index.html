@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Get started · nottee guide</title>
+<meta name="description" content="Install nottee, load the browser extension and pair it. A few minutes, plus the time the downloads take.">
+<meta property="og:title" content="Get started · nottee guide">
+<meta property="og:description" content="Install nottee, load the browser extension and pair it. A few minutes, plus the time the downloads take.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://nikhiljohn10.github.io/nottee/assets/img/reader.png">
+<link rel="icon" href="../assets/img/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/fraunces-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="mark" href="../index.html" aria-label="nottee, home">nottee</a>
+    <nav aria-label="Site">
+      <a href="../guide/index.html" aria-current="true">Guide</a>
+      <a class="opt" href="../guide/privacy.html">Privacy</a>
+      <a class="opt" href="https://github.com/nikhiljohn10/nottee">Source</a>
+      <a class="btn" href="https://github.com/nikhiljohn10/nottee/releases/latest">Download</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap guide">
+  <nav class="side" aria-label="Guide">
+    <ol>
+      <li><a href="index.html" aria-current="page">Get started</a></li>
+      <li><a href="recording.html">Set up recording</a></li>
+      <li><a href="meetings.html">Record and read a meeting</a></li>
+      <li><a href="files.html">Files, Drive, Claude and backup</a></li>
+      <li><a href="privacy.html">Privacy and security</a></li>
+      <li><a href="limits.html">Limits and troubleshooting</a></li>
+    </ol>
+    <div class="more">
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CONTRIBUTING.md">Contributing</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/dependencies.json">What nottee downloads</a>
+    </div>
+  </nav>
+  <main id="main" class="doc">
+    <p class="kicker">Guide · 01 of 06</p>
+    <h1>Get started</h1>
+    <p class="lede">Install nottee, load the browser extension and pair it. A few minutes, plus the time the downloads take.</p>
+<h2 id="need">What you need</h2>
+    <ul>
+      <li><strong>Windows 10 or 11</strong>, 64-bit.</li>
+      <li><strong>Node.js 20 or newer.</strong> The installer installs or updates it for you if you tick it.</li>
+      <li><strong>A browser:</strong> Chrome, Edge, Brave or Firefox.</li>
+      <li>For recording and transcripts: <strong>Python 3.11</strong> (the installer can install it) and, for speed, an <strong>NVIDIA graphics card</strong> with a current driver. See <a href="recording.html">Set up recording</a>.</li>
+    </ul>
+
+    <h2 id="install">1. Install nottee</h2>
+    <ol>
+      <li>Download <code>nottee-setup-&lt;version&gt;.exe</code> from the <a href="https://github.com/nikhiljohn10/nottee/releases/latest">Releases page</a> and start it.</li>
+      <li><strong>Who to install for.</strong> "Install for me only" is the default and needs no administrator rights. "Install for all users" asks Windows for them.</li>
+      <li><strong>Where your meetings are kept.</strong> Choose a folder with room: transcripts, recordings, voiceprints and the models go there, never into the program folder.</li>
+      <li><strong>Programs nottee needs.</strong> The page shows what is on your PC and in which version: Node.js, Python 3.11, the WebView2 runtime, the Visual C++ libraries and the NVIDIA driver. Tick what you want installed or updated. Each is downloaded from its maker's own site and checked before it runs. Only Node.js is required.</li>
+    </ol>
+    <p>When it has finished, nottee is in the Start menu. It opens its window and puts an icon in the tray, next to the clock.</p>
+
+    <div class="note warn" id="warning">
+      <p><strong>Windows will warn you.</strong> The installer is not code-signed, so a downloaded copy gets the blue "Windows protected your PC" box. Choose <em>More info</em>, then <em>Run anyway</em>. To check that the file is the one built from the public source, compare its SHA-256 with <code>SHA256SUMS.txt</code> on the Releases page, or run <code>gh attestation verify nottee-setup-&lt;version&gt;.exe --repo nikhiljohn10/nottee</code>.</p>
+    </div>
+
+    <h3>Without the installer</h3>
+    <p>nottee also runs straight from its source folder. You need Node.js 20 or newer; there is nothing to <code>npm install</code>.</p>
+<pre><code>git clone https://github.com/nikhiljohn10/nottee.git
+cd nottee
+npm start</code></pre>
+    <p>That opens the window in your browser at <code>http://127.0.0.1:4317</code>. Keep the terminal open during meetings. <code>start-nottee.cmd</code> does the same with a double-click.</p>
+
+    <h2 id="extension">2. Load the browser extension</h2>
+    <p>The extension tells nottee when a Google Meet starts and ends, and hands over the captions Meet shows. It is not in the browser stores yet, so a browser will not install it by itself: the last clicks are yours. The <strong>Setup</strong> page in nottee lists the browsers it found, with a button that opens each one's extensions page and one that copies the folder to pick.</p>
+
+    <h3>Chrome, Edge and Brave</h3>
+    <ol>
+      <li>Open <code>chrome://extensions</code> (Edge: <code>edge://extensions</code>, Brave: <code>brave://extensions</code>).</li>
+      <li>Switch on <strong>Developer mode</strong>.</li>
+      <li>Press <strong>Load unpacked</strong> and pick the folder <code>extension\chromium</code> inside the nottee program folder. The Setup page shows the full path.</li>
+      <li>Pin nottee to the toolbar.</li>
+    </ol>
+
+    <h3>Firefox</h3>
+    <ol>
+      <li>Open <code>about:debugging#/runtime/this-firefox</code>.</li>
+      <li>Press <strong>Load Temporary Add-on</strong> and pick <code>extension\firefox\manifest.json</code>.</li>
+      <li>Click the nottee toolbar button once. If it shows "Allow nottee to read Meet captions", click that.</li>
+    </ol>
+    <div class="note">
+      <p><strong>Firefox forgets temporary add-ons when it restarts.</strong> To keep it, sign it yourself at addons.mozilla.org as an add-on distributed "On your own" (free, stays private) and install the signed file you get back. The Firefox copy has never been run in Firefox by the author: see <a href="limits.html">Limits</a>.</p>
+    </div>
+
+    <h2 id="pair">3. Pair the browser</h2>
+    <p>nottee takes meetings only from an extension it was paired with, and the extension hands meetings only to your nottee. Once per browser:</p>
+    <ol>
+      <li>In nottee, open <strong>Setup</strong> and press <strong>Pair a browser</strong>. A code appears. It works once, for ten minutes.</li>
+      <li>Click the nottee button in the browser's toolbar and paste the code under <strong>Pairing code</strong>.</li>
+    </ol>
+    <p>Until a browser is paired, its meetings stay in the browser and are not recorded. nottee's side bar, the tray icon, the extension's popup, its toolbar badge and a note in the Meet tab all say so, and the waiting meetings arrive once you pair.</p>
+
+    <h2 id="tray">The window and the tray icon</h2>
+    <ul>
+      <li><strong>Closing the window does not stop nottee.</strong> It hides to the tray. Click the tray icon to bring it back.</li>
+      <li><strong>The dot on the icon shows the state:</strong> red while recording, blue while transcribing, amber when something needs a look, grey while nottee starts or is not running. No dot means ready.</li>
+      <li><strong>Right-click the icon</strong> for: Open nottee, Stop the recording, Start at login, Open the log folder, Quit.</li>
+      <li><strong>Start at login</strong> is off until you tick it.</li>
+      <li><strong>Quit</strong> ends nottee. A running recording is closed properly first.</li>
+    </ul>
+
+    <h2 id="update">Updating and removing</h2>
+    <ul>
+      <li><strong>Update:</strong> quit nottee and run a newer installer. It finds the installed copy and keeps its folder, your meetings and the recording engine.</li>
+      <li><strong>Remove:</strong> Windows Settings, Apps. The program folder, the engine and the start-at-login entry go. Your meetings folder is left exactly as it is.</li>
+    </ul>
+    <div class="pager">
+      
+      <a class="next" href="recording.html"><small>Next</small><b>Set up recording</b></a>
+    </div>
+  </main>
+</div>
+<footer>
+  <div class="wrap">
+    <p>nottee is free software under the <a href="https://github.com/nikhiljohn10/nottee/blob/main/LICENSE">MIT licence</a>. It is not made by, or connected with, Google.<br>Google Meet is a trademark of Google LLC.</p>
+    <nav aria-label="Footer">
+      <a href="../guide/index.html">Guide</a>
+      <a href="../guide/privacy.html#policy">Privacy policy</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/nikhiljohn10/nottee/issues">Report a problem</a>
+      <a href="https://github.com/nikhiljohn10/nottee">GitHub</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

@@ -176,7 +176,9 @@ const mainGroup = (map) => [...map.entries()].sort((a, b) => b[1] - a[1])[0];
   } finally {
     await hub.close();
   }
-  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  // NOTTEE_KEEP_TMP=1 keeps the two made-up meetings, for looking at them in the GUI.
+  if (process.env.NOTTEE_KEEP_TMP) console.log(`\nKept: ${tmp}`);
+  else fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   console.log(failures.length ? `\n${failures.length} check(s) FAILED:\n  ${failures.join('\n  ')}` : '\nAll checks passed.');
   process.exit(failures.length ? 1 : 0);
 })().catch((err) => {

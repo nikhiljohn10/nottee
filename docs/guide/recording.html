@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up recording · nottee guide</title>
+<meta name="description" content="The recording engine is the part that records, transcribes and recognises voices. It is installed once, from inside nottee.">
+<meta property="og:title" content="Set up recording · nottee guide">
+<meta property="og:description" content="The recording engine is the part that records, transcribes and recognises voices. It is installed once, from inside nottee.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://nikhiljohn10.github.io/nottee/assets/img/reader.png">
+<link rel="icon" href="../assets/img/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/fraunces-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="mark" href="../index.html" aria-label="nottee, home">nottee</a>
+    <nav aria-label="Site">
+      <a href="../guide/index.html" aria-current="true">Guide</a>
+      <a class="opt" href="../guide/privacy.html">Privacy</a>
+      <a class="opt" href="https://github.com/nikhiljohn10/nottee">Source</a>
+      <a class="btn" href="https://github.com/nikhiljohn10/nottee/releases/latest">Download</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap guide">
+  <nav class="side" aria-label="Guide">
+    <ol>
+      <li><a href="index.html">Get started</a></li>
+      <li><a href="recording.html" aria-current="page">Set up recording</a></li>
+      <li><a href="meetings.html">Record and read a meeting</a></li>
+      <li><a href="files.html">Files, Drive, Claude and backup</a></li>
+      <li><a href="privacy.html">Privacy and security</a></li>
+      <li><a href="limits.html">Limits and troubleshooting</a></li>
+    </ol>
+    <div class="more">
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CONTRIBUTING.md">Contributing</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/dependencies.json">What nottee downloads</a>
+    </div>
+  </nav>
+  <main id="main" class="doc">
+    <p class="kicker">Guide · 02 of 06</p>
+    <h1>Set up recording</h1>
+    <p class="lede">The recording engine is the part that records, transcribes and recognises voices. It is installed once, from inside nottee.</p>
+<h2 id="need">What it needs</h2>
+    <ul>
+      <li><strong>Python 3.11</strong>, 64-bit. The installer's page "Programs nottee needs" can install it.</li>
+      <li><strong>An NVIDIA graphics card</strong> with a current driver. Without one it still works, but Whisper then runs on the processor and is much slower.</li>
+      <li><strong>Disk space:</strong> about 3 GB for the Python packages and 1.6 GB for the models.</li>
+    </ul>
+
+    <h2 id="setup">Install the engine</h2>
+    <ol>
+      <li>In nottee, open <strong>Setup</strong> and press <strong>Install the recording engine</strong>.</li>
+      <li>nottee shows what will be downloaded and how big it is, and asks. It downloads nothing before you say yes: about 1.5 GB of pinned Python packages, 1.53 GB for the Whisper model and 33 MB for the speaker models.</li>
+      <li>The page shows the setup's output with a progress bar, the megabytes, the speed and the time left.</li>
+    </ol>
+    <ul>
+      <li><strong>You can pause it</strong> and continue later. The download carries on where it was, also after nottee was closed or the connection dropped.</li>
+      <li><strong>If the package server is slow</strong> on your network, tick "Download the packages from a mirror" before you start or continue. Every file is still checked against the checksum the official site publishes.</li>
+      <li><strong>If a model cannot be downloaded</strong>, the setup stops and says so. The packages stay installed, so nottee can already record; press <strong>Continue</strong> to try the models again.</li>
+      <li>Nothing is recorded while the setup runs.</li>
+    </ul>
+    <p>When it has finished, the engine starts by itself and the Setup page shows whether it found the graphics card and the models. The same button, then named <strong>Repair or update the recording engine</strong>, runs the setup again and keeps what is there.</p>
+
+    <h2 id="devices">Choose and test your devices</h2>
+    <ol>
+      <li>On the Setup page, pick your microphone and your output device, or leave the Windows defaults.</li>
+      <li>Press <strong>Show live levels</strong> and talk. Both meters should move: yours when you speak, the other when the computer plays something.</li>
+      <li>Make a <strong>Test recording</strong> and listen to both tracks.</li>
+    </ol>
+    <div class="note">
+      <p><strong>What is recorded.</strong> Two separate tracks: your microphone, and everything the computer plays. That includes notification sounds and music. Recording only the browser's sound is not built.</p>
+    </div>
+
+    <h2 id="follow">Headsets and changed devices</h2>
+    <ul>
+      <li>If you plug in a headset during a call and Windows makes it the default, nottee moves the recording of the computer's sound to it and notes that on the meeting.</li>
+      <li>A microphone that disappears is shown as a warning. When another one appears, nottee picks it up.</li>
+      <li>A device you chose by name on the Setup page is kept, whatever Windows changes.</li>
+      <li>A track that is missing, silent or lost is shown in red at once. nottee never passes over it.</li>
+    </ul>
+
+    <h2 id="preflight">Check a PC in detail</h2>
+    <p>For a closer look before you rely on it, <code>engine\preflight.cmd</code> in the program folder runs a one-time test of capture, Whisper and the speaker models and writes a report. <code>engine\preflight.cmd --help</code> lists its options.</p>
+
+    <h2 id="remove">Remove the engine</h2>
+    <p>Quit nottee, then delete <code>engine\.venv</code> in the program folder and the <code>models</code> folder inside your data folder. In an install for all users the environment is in <code>%LOCALAPPDATA%\nottee\engine</code>. nottee then keeps only Meet's captions for new meetings and marks each one as not recorded. Your recordings and voiceprints are not touched.</p>
+    <div class="pager">
+      <a href="index.html"><small>Before</small><b>Get started</b></a>
+      <a class="next" href="meetings.html"><small>Next</small><b>Record and read a meeting</b></a>
+    </div>
+  </main>
+</div>
+<footer>
+  <div class="wrap">
+    <p>nottee is free software under the <a href="https://github.com/nikhiljohn10/nottee/blob/main/LICENSE">MIT licence</a>. It is not made by, or connected with, Google.<br>Google Meet is a trademark of Google LLC.</p>
+    <nav aria-label="Footer">
+      <a href="../guide/index.html">Guide</a>
+      <a href="../guide/privacy.html#policy">Privacy policy</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/nikhiljohn10/nottee/issues">Report a problem</a>
+      <a href="https://github.com/nikhiljohn10/nottee">GitHub</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

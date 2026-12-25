@@ -36,6 +36,7 @@ GPU: run `engine\setup.cmd`. The Windows app needs the .NET 10 SDK
 | Python in `engine/` or `test/v2/` | `ruff check .` and `ruff format .` (settings in `ruff.toml`) |
 | `extension/src/` | `npm run build:ext`, then `npm run test:e2e` |
 | the engine's recording, transcription, echo or speaker code | `npm run test:v2-real` |
+| the website in `docs/` | `npm test` (it checks every link and anchor), and look at the page on a phone-sized window |
 | C# in `app/` | `dotnet format app\nottee.csproj --verify-no-changes` and `app\build.cmd` |
 
 Tests never touch real meetings: they run on temporary folders through the

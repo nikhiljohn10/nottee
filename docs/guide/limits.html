@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Limits and troubleshooting · nottee guide</title>
+<meta name="description" content="What has been tried and what has not, what nottee cannot do, and what to do when something goes wrong.">
+<meta property="og:title" content="Limits and troubleshooting · nottee guide">
+<meta property="og:description" content="What has been tried and what has not, what nottee cannot do, and what to do when something goes wrong.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://nikhiljohn10.github.io/nottee/assets/img/reader.png">
+<link rel="icon" href="../assets/img/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/fraunces-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="mark" href="../index.html" aria-label="nottee, home">nottee</a>
+    <nav aria-label="Site">
+      <a href="../guide/index.html" aria-current="true">Guide</a>
+      <a class="opt" href="../guide/privacy.html">Privacy</a>
+      <a class="opt" href="https://github.com/nikhiljohn10/nottee">Source</a>
+      <a class="btn" href="https://github.com/nikhiljohn10/nottee/releases/latest">Download</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap guide">
+  <nav class="side" aria-label="Guide">
+    <ol>
+      <li><a href="index.html">Get started</a></li>
+      <li><a href="recording.html">Set up recording</a></li>
+      <li><a href="meetings.html">Record and read a meeting</a></li>
+      <li><a href="files.html">Files, Drive, Claude and backup</a></li>
+      <li><a href="privacy.html">Privacy and security</a></li>
+      <li><a href="limits.html" aria-current="page">Limits and troubleshooting</a></li>
+    </ol>
+    <div class="more">
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CONTRIBUTING.md">Contributing</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/dependencies.json">What nottee downloads</a>
+    </div>
+  </nav>
+  <main id="main" class="doc">
+    <p class="kicker">Guide · 06 of 06</p>
+    <h1>Limits and troubleshooting</h1>
+    <p class="lede">What has been tried and what has not, what nottee cannot do, and what to do when something goes wrong.</p>
+<h2 id="tested">What has been tested</h2>
+    <p>On the PC nottee was built on (Windows 10, NVIDIA GTX 1080 Ti, 64 GB of memory):</p>
+    <ul>
+      <li>Whisper medium runs on the graphics card.</li>
+      <li>The whole chain from recording to a labelled transcript, on <strong>simulated meetings</strong> made from Windows' built-in voices: every sentence on the right track, loudspeaker echo removed, two voices told apart and recognised in a second meeting.</li>
+      <li>One real meeting of 88 minutes with loudspeakers, measured afterwards on a copy of its recording. It led to a fix in the echo removal; with the fix the echo on that copy goes down by about 22 dB.</li>
+      <li>The extension in Chromium, end to end, against a simulated Meet page.</li>
+      <li>The installer: a test copy installed, updated and removed in a temporary folder.</li>
+    </ul>
+
+    <h2 id="untested">What has not been tested</h2>
+    <p>Treat each of these as unknown until you have tried it.</p>
+    <ul>
+      <li>A real Google Meet call recorded from start to end with this version.</li>
+      <li>Firefox. Same code, never run there.</li>
+      <li>A real upload to Google Drive.</li>
+      <li>A headset really plugged in, or a microphone really unplugged, during a call.</li>
+      <li>Meetings in languages other than English. One real 30-second sample of Malayalam was translated to fluent English; that is encouraging, not a measurement.</li>
+      <li>Recognising real people across real meetings, and meetings of several hours.</li>
+      <li>An install for all users, and any PC other than the one nottee was built on.</li>
+    </ul>
+
+    <h2 id="limits">What nottee does not do</h2>
+    <ul>
+      <li><strong>Windows only.</strong> There is no macOS or Linux version.</li>
+      <li><strong>Everything the computer plays is recorded,</strong> including notification sounds and music.</li>
+      <li><strong>Several people on one remote microphone,</strong> and people talking over each other: expect mistakes in who said what, and correct them by hand.</li>
+      <li><strong>Your tab has to stay open.</strong> A Meet call is covered for the time you are in it in that browser tab.</li>
+      <li><strong>Meet's page can change.</strong> The extension depends on how Google builds it. If the captions stop arriving after a Meet update, the recording still works; <a href="https://github.com/nikhiljohn10/nottee/issues">report it</a>.</li>
+      <li><strong>The transcript comes after the call,</strong> not during it. During the call you see Meet's own captions.</li>
+      <li><strong>No training on your voices.</strong> The lines you check by ear are kept for that; the training itself is planned, not built.</li>
+    </ul>
+
+    <h2 id="trouble">Troubleshooting</h2>
+    <div class="tablewrap"><table>
+      <thead><tr><th>What you see</th><th>What to do</th></tr></thead>
+      <tbody>
+        <tr><td>"No browser is paired with nottee"</td><td>Open Setup, press <strong>Pair a browser</strong>, and paste the code into the extension's popup. <a href="index.html#pair">Pairing.</a></td></tr>
+        <tr><td>The popup says nottee is not running</td><td>Start nottee. Waiting meetings are delivered by themselves.</td></tr>
+        <tr><td>"Open this page through nottee"</td><td>You opened nottee's address by hand. Use the nottee window, or the tray icon's <strong>Open nottee</strong>.</td></tr>
+        <tr><td>A meeting says "not recorded"</td><td>The line below it says why: the engine is not installed, a setup was running, or no sound source could be opened. The captions are kept.</td></tr>
+        <tr><td>A red warning about the microphone or the computer's sound</td><td>That source was missing, silent or lost. Check the devices on the Setup page with <strong>Show live levels</strong>.</td></tr>
+        <tr><td>Yellow note "captions are off" in the Meet tab</td><td>Press <kbd>C</kbd> in Meet. nottee could not switch captions on by itself. The recording is not affected.</td></tr>
+        <tr><td>The transcript shows "No progress for N minutes"</td><td>Press <strong>Restart transcription</strong>. The recording is kept.</td></tr>
+        <tr><td>"The transcription process ended unexpectedly"</td><td>nottee tries once more by itself. If that fails, the message says where it stopped; <code>transcribe.log</code> in the meeting's audio folder has the details. Update the NVIDIA driver and run <strong>Repair or update the recording engine</strong>.</td></tr>
+        <tr><td>The engine setup stopped</td><td>The page says why. Check the connection and the free disk space and press <strong>Continue</strong>: it carries on where it was.</td></tr>
+        <tr><td>A speaker shows as "You"</td><td>Set your name in Settings.</td></tr>
+        <tr><td>The same person appears as two speakers</td><td>Give both the same name, or join them under <strong>People</strong> with "Same person as".</td></tr>
+        <tr><td>Nothing happens in Firefox</td><td>Open the popup and grant access, then reload the Meet tab.</td></tr>
+        <tr><td>Port 4317 is taken</td><td>Set <code>"port"</code> in <code>nottee.config.json</code> and the same address in the extension's popup.</td></tr>
+      </tbody>
+    </table></div>
+
+    <h2 id="logs">Logs, and asking for help</h2>
+    <p>Right-click the tray icon and choose <strong>Open the log folder</strong>. When you <a href="https://github.com/nikhiljohn10/nottee/issues">report a problem</a>, say what you did, what happened, the nottee version (the Setup page shows it) and the Windows version. Never attach a real recording, a transcript or <code>nottee.config.json</code>: the settings file can hold the access to your Google Drive.</p>
+    <div class="pager">
+      <a href="privacy.html"><small>Before</small><b>Privacy and security</b></a>
+      
+    </div>
+  </main>
+</div>
+<footer>
+  <div class="wrap">
+    <p>nottee is free software under the <a href="https://github.com/nikhiljohn10/nottee/blob/main/LICENSE">MIT licence</a>. It is not made by, or connected with, Google.<br>Google Meet is a trademark of Google LLC.</p>
+    <nav aria-label="Footer">
+      <a href="../guide/index.html">Guide</a>
+      <a href="../guide/privacy.html#policy">Privacy policy</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/nikhiljohn10/nottee/issues">Report a problem</a>
+      <a href="https://github.com/nikhiljohn10/nottee">GitHub</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

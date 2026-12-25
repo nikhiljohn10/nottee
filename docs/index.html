@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>nottee · your Google Meet calls, written down on your own computer</title>
+<meta name="description" content="nottee records your Google Meet calls on your own Windows PC, transcribes them with Whisper and learns who is speaking. No bot joins the call and nothing leaves your machine.">
+<meta property="og:title" content="nottee · your Google Meet calls, written down on your own computer">
+<meta property="og:description" content="nottee records your Google Meet calls on your own Windows PC, transcribes them with Whisper and learns who is speaking. No bot joins the call and nothing leaves your machine.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://nikhiljohn10.github.io/nottee/assets/img/reader.png">
+<link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/fraunces-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="mark" href="index.html" aria-label="nottee, home">nottee</a>
+    <nav aria-label="Site">
+      <a href="guide/index.html">Guide</a>
+      <a class="opt" href="guide/privacy.html">Privacy</a>
+      <a class="opt" href="https://github.com/nikhiljohn10/nottee">Source</a>
+      <a class="btn" href="https://github.com/nikhiljohn10/nottee/releases/latest">Download</a>
+    </nav>
+  </div>
+</header>
+<main id="main">
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <p class="rec"><i></i> Recording stays on this computer</p>
+      <h1>Your meetings, <span class="hl">written down.</span> On your own computer.</h1>
+      <p class="lede">nottee records your Google Meet calls on your Windows PC, writes the transcript with Whisper and learns who is speaking. <strong>No bot joins the call. Nothing is sent anywhere.</strong></p>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/nikhiljohn10/nottee/releases/latest">Download for Windows</a>
+        <a class="btn" href="guide/index.html">Read the guide</a>
+      </div>
+      <p class="fine">Free and open source. Windows 10 or 11. An NVIDIA graphics card makes transcription fast.</p>
+    </div>
+    <figure class="shot">
+      <img src="assets/img/reader.png" width="1920" height="1230" alt="The nottee window: a meeting with a two-lane waveform, your microphone on top and the other speakers below in two colours, and the speakers named under it.">
+      <figcaption>A simulated meeting in nottee. The voices are Windows' built-in ones; the transcript and the names are what nottee made of them.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<div class="tape" aria-hidden="true"><div><span>00:00 joined</span><span>00:02 recording <b>●</b></span><span>00:14 captions live</span><span>44:10 left the call</span><span>44:12 transcribing</span><span>48:57 transcript ready</span><span>speakers named</span><span>saved as Markdown</span><span>nothing uploaded</span><span>00:00 joined</span><span>00:02 recording <b>●</b></span><span>00:14 captions live</span><span>44:10 left the call</span><span>44:12 transcribing</span><span>48:57 transcript ready</span><span>speakers named</span><span>saved as Markdown</span><span>nothing uploaded</span></div></div>
+
+<section>
+  <div class="wrap">
+    <p class="kicker">How it works</p>
+    <h2>Join the call as you always do. <em>That is all.</em></h2>
+    <ol class="steps">
+      <li><h3>You join</h3><p>A small browser extension notices that a Google Meet started. nottee begins to record: your microphone on one track, everything the computer plays on another.</p></li>
+      <li><h3>You talk</h3><p>Meet's live captions show up in the nottee window while people speak. A red dot, a timer and two level meters show that it is recording. It never records silently.</p></li>
+      <li><h3>You leave</h3><p>Whisper writes the transcript on your graphics card. nottee splits the others into speakers, recognises the people it has met before, and saves a Markdown file.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section>
+  <div class="wrap duo">
+    <div class="script">
+      <svg class="wave" viewBox="0 0 440 92" role="img" aria-label="A two-lane waveform: your microphone on top, the other people below, coloured by speaker"><line x1="0" y1="46" x2="440" y2="46" stroke="var(--line)"/><text x="8" y="12" font-size="7" fill="var(--muted)" font-family="var(--mono)">you</text><text x="8" y="56" font-size="7" fill="var(--muted)" font-family="var(--mono)">others</text><rect x="150" y="25.0" width="1.8" height="2.0" rx="0.9" fill="var(--me)"/><rect x="153" y="17.6" width="1.8" height="16.8" rx="0.9" fill="var(--me)"/><rect x="156" y="21.1" width="1.8" height="9.8" rx="0.9" fill="var(--me)"/><rect x="159" y="21.3" width="1.8" height="9.5" rx="0.9" fill="var(--me)"/><rect x="162" y="14.5" width="1.8" height="23.0" rx="0.9" fill="var(--me)"/><rect x="165" y="17.1" width="1.8" height="17.9" rx="0.9" fill="var(--me)"/><rect x="168" y="19.7" width="1.8" height="12.6" rx="0.9" fill="var(--me)"/><rect x="171" y="14.2" width="1.8" height="23.6" rx="0.9" fill="var(--me)"/><rect x="174" y="14.2" width="1.8" height="23.6" rx="0.9" fill="var(--me)"/><rect x="177" y="16.9" width="1.8" height="18.1" rx="0.9" fill="var(--me)"/><rect x="180" y="15.1" width="1.8" height="21.8" rx="0.9" fill="var(--me)"/><rect x="183" y="15.7" width="1.8" height="20.5" rx="0.9" fill="var(--me)"/><rect x="186" y="13.4" width="1.8" height="25.2" rx="0.9" fill="var(--me)"/><rect x="189" y="20.9" width="1.8" height="10.3" rx="0.9" fill="var(--me)"/><rect x="192" y="19.1" width="1.8" height="13.7" rx="0.9" fill="var(--me)"/><rect x="195" y="14.8" width="1.8" height="22.4" rx="0.9" fill="var(--me)"/><rect x="198" y="15.7" width="1.8" height="20.7" rx="0.9" fill="var(--me)"/><rect x="201" y="24.2" width="1.8" height="3.7" rx="0.9" fill="var(--me)"/><rect x="204" y="21.3" width="1.8" height="9.4" rx="0.9" fill="var(--me)"/><rect x="14" y="63.2" width="1.8" height="5.7" rx="0.9" fill="var(--a)"/><rect x="17" y="57.6" width="1.8" height="16.8" rx="0.9" fill="var(--a)"/><rect x="20" y="55.4" width="1.8" height="21.2" rx="0.9" fill="var(--a)"/><rect x="23" y="62.4" width="1.8" height="7.2" rx="0.9" fill="var(--a)"/><rect x="26" y="57.3" width="1.8" height="17.3" rx="0.9" fill="var(--a)"/><rect x="29" y="52.0" width="1.8" height="28.0" rx="0.9" fill="var(--a)"/><rect x="32" y="55.0" width="1.8" height="21.9" rx="0.9" fill="var(--a)"/><rect x="35" y="55.6" width="1.8" height="20.7" rx="0.9" fill="var(--a)"/><rect x="38" y="56.5" width="1.8" height="19.0" rx="0.9" fill="var(--a)"/><rect x="41" y="52.1" width="1.8" height="27.7" rx="0.9" fill="var(--a)"/><rect x="44" y="52.2" width="1.8" height="27.6" rx="0.9" fill="var(--a)"/><rect x="47" y="59.2" width="1.8" height="13.7" rx="0.9" fill="var(--a)"/><rect x="50" y="59.6" width="1.8" height="12.7" rx="0.9" fill="var(--a)"/><rect x="53" y="53.1" width="1.8" height="25.8" rx="0.9" fill="var(--a)"/><rect x="56" y="59.7" width="1.8" height="12.6" rx="0.9" fill="var(--a)"/><rect x="59" y="62.0" width="1.8" height="8.0" rx="0.9" fill="var(--a)"/><rect x="62" y="60.1" width="1.8" height="11.7" rx="0.9" fill="var(--a)"/><rect x="65" y="60.2" width="1.8" height="11.6" rx="0.9" fill="var(--a)"/><rect x="68" y="63.0" width="1.8" height="6.0" rx="0.9" fill="var(--a)"/><rect x="92" y="61.0" width="1.8" height="9.9" rx="0.9" fill="var(--b)"/><rect x="95" y="60.5" width="1.8" height="11.1" rx="0.9" fill="var(--b)"/><rect x="98" y="56.2" width="1.8" height="19.5" rx="0.9" fill="var(--b)"/><rect x="101" y="52.6" width="1.8" height="26.8" rx="0.9" fill="var(--b)"/><rect x="104" y="63.2" width="1.8" height="5.5" rx="0.9" fill="var(--b)"/><rect x="107" y="60.4" width="1.8" height="11.1" rx="0.9" fill="var(--b)"/><rect x="110" y="56.7" width="1.8" height="18.6" rx="0.9" fill="var(--b)"/><rect x="113" y="57.4" width="1.8" height="17.2" rx="0.9" fill="var(--b)"/><rect x="116" y="58.5" width="1.8" height="15.0" rx="0.9" fill="var(--b)"/><rect x="119" y="61.5" width="1.8" height="9.0" rx="0.9" fill="var(--b)"/><rect x="122" y="52.2" width="1.8" height="27.6" rx="0.9" fill="var(--b)"/><rect x="125" y="63.3" width="1.8" height="5.4" rx="0.9" fill="var(--b)"/><rect x="128" y="59.2" width="1.8" height="13.5" rx="0.9" fill="var(--b)"/><rect x="131" y="60.0" width="1.8" height="12.1" rx="0.9" fill="var(--b)"/><rect x="134" y="58.7" width="1.8" height="14.5" rx="0.9" fill="var(--b)"/><rect x="137" y="59.9" width="1.8" height="12.1" rx="0.9" fill="var(--b)"/><rect x="222" y="63.0" width="1.8" height="6.1" rx="0.9" fill="var(--a)"/><rect x="225" y="63.5" width="1.8" height="5.0" rx="0.9" fill="var(--a)"/><rect x="228" y="59.8" width="1.8" height="12.4" rx="0.9" fill="var(--a)"/><rect x="231" y="60.3" width="1.8" height="11.4" rx="0.9" fill="var(--a)"/><rect x="234" y="59.3" width="1.8" height="13.5" rx="0.9" fill="var(--a)"/><rect x="237" y="58.5" width="1.8" height="15.0" rx="0.9" fill="var(--a)"/><rect x="240" y="59.7" width="1.8" height="12.6" rx="0.9" fill="var(--a)"/><rect x="243" y="57.1" width="1.8" height="17.8" rx="0.9" fill="var(--a)"/><rect x="246" y="56.0" width="1.8" height="20.0" rx="0.9" fill="var(--a)"/><rect x="249" y="61.0" width="1.8" height="10.1" rx="0.9" fill="var(--a)"/><rect x="252" y="52.2" width="1.8" height="27.6" rx="0.9" fill="var(--a)"/><rect x="255" y="58.0" width="1.8" height="15.9" rx="0.9" fill="var(--a)"/><rect x="258" y="52.8" width="1.8" height="26.4" rx="0.9" fill="var(--a)"/><rect x="261" y="55.7" width="1.8" height="20.5" rx="0.9" fill="var(--a)"/><rect x="264" y="55.8" width="1.8" height="20.5" rx="0.9" fill="var(--a)"/><rect x="267" y="57.3" width="1.8" height="17.4" rx="0.9" fill="var(--a)"/><rect x="270" y="57.4" width="1.8" height="17.1" rx="0.9" fill="var(--a)"/><rect x="273" y="55.0" width="1.8" height="21.9" rx="0.9" fill="var(--a)"/><rect x="276" y="51.8" width="1.8" height="28.4" rx="0.9" fill="var(--a)"/><rect x="279" y="60.5" width="1.8" height="11.0" rx="0.9" fill="var(--a)"/><rect x="282" y="60.2" width="1.8" height="11.6" rx="0.9" fill="var(--a)"/><rect x="300" y="64.2" width="1.8" height="3.7" rx="0.9" fill="var(--b)"/><rect x="303" y="60.2" width="1.8" height="11.6" rx="0.9" fill="var(--b)"/><rect x="306" y="60.4" width="1.8" height="11.1" rx="0.9" fill="var(--b)"/><rect x="309" y="59.7" width="1.8" height="12.6" rx="0.9" fill="var(--b)"/><rect x="312" y="58.9" width="1.8" height="14.2" rx="0.9" fill="var(--b)"/><rect x="315" y="53.7" width="1.8" height="24.7" rx="0.9" fill="var(--b)"/><rect x="318" y="52.6" width="1.8" height="26.8" rx="0.9" fill="var(--b)"/><rect x="321" y="62.6" width="1.8" height="6.9" rx="0.9" fill="var(--b)"/><rect x="324" y="53.4" width="1.8" height="25.3" rx="0.9" fill="var(--b)"/><rect x="327" y="63.0" width="1.8" height="6.0" rx="0.9" fill="var(--b)"/><rect x="330" y="58.7" width="1.8" height="14.6" rx="0.9" fill="var(--b)"/><rect x="333" y="62.0" width="1.8" height="8.0" rx="0.9" fill="var(--b)"/><rect x="336" y="63.0" width="1.8" height="6.0" rx="0.9" fill="var(--b)"/><rect x="339" y="51.0" width="1.8" height="29.9" rx="0.9" fill="var(--b)"/><rect x="342" y="61.1" width="1.8" height="9.7" rx="0.9" fill="var(--b)"/><rect x="345" y="56.5" width="1.8" height="19.1" rx="0.9" fill="var(--b)"/><rect x="348" y="63.4" width="1.8" height="5.3" rx="0.9" fill="var(--b)"/><rect x="351" y="62.6" width="1.8" height="6.9" rx="0.9" fill="var(--b)"/><rect x="372" y="62.6" width="1.8" height="6.8" rx="0.9" fill="var(--a)"/><rect x="375" y="63.7" width="1.8" height="4.5" rx="0.9" fill="var(--a)"/><rect x="378" y="54.1" width="1.8" height="23.8" rx="0.9" fill="var(--a)"/><rect x="381" y="52.5" width="1.8" height="27.0" rx="0.9" fill="var(--a)"/><rect x="384" y="52.4" width="1.8" height="27.2" rx="0.9" fill="var(--a)"/><rect x="387" y="52.5" width="1.8" height="27.0" rx="0.9" fill="var(--a)"/><rect x="390" y="52.2" width="1.8" height="27.6" rx="0.9" fill="var(--a)"/><rect x="393" y="54.1" width="1.8" height="23.8" rx="0.9" fill="var(--a)"/><rect x="396" y="60.4" width="1.8" height="11.2" rx="0.9" fill="var(--a)"/><rect x="399" y="63.9" width="1.8" height="4.3" rx="0.9" fill="var(--a)"/><rect x="402" y="60.8" width="1.8" height="10.5" rx="0.9" fill="var(--a)"/><rect x="405" y="63.0" width="1.8" height="6.0" rx="0.9" fill="var(--a)"/><rect x="408" y="64.0" width="1.8" height="4.0" rx="0.9" fill="var(--a)"/><rect x="411" y="56.0" width="1.8" height="20.0" rx="0.9" fill="var(--a)"/><rect x="414" y="61.0" width="1.8" height="10.0" rx="0.9" fill="var(--a)"/><rect x="417" y="54.4" width="1.8" height="23.3" rx="0.9" fill="var(--a)"/><rect x="420" y="57.6" width="1.8" height="16.7" rx="0.9" fill="var(--a)"/><rect x="423" y="57.6" width="1.8" height="16.8" rx="0.9" fill="var(--a)"/><rect x="426" y="63.4" width="1.8" height="5.3" rx="0.9" fill="var(--a)"/></svg>
+      <p><time>0:02</time><b class="sa">Daniel Reed <small>voice match 89%</small></b><span>Today we discuss the insurance renewal and the new office lease.</span></p>
+      <p><time>0:08</time><b class="sb">Asha Menon <small>voice match 91%</small></b><span>I compared three insurance offers and the second one is the cheapest.</span></p>
+      <p><time>0:14</time><b class="me">Sam Rivera</b><span>Good. Let us also check the delivery schedule for the Dubai exhibition.</span></p>
+      <p><time>0:21</time><b class="sa">Daniel Reed <small>voice match 89%</small></b><span>The landlord wants an answer by Friday, so please read the document tonight.</span></p>
+      <div class="cap">From a simulated meeting. Daniel and Asha were named once, in an earlier meeting, and recognised here by voice.</div>
+    </div>
+    <div>
+      <p class="kicker">The transcript</p>
+      <h2>Who said what, <em>and when.</em></h2>
+      <ul class="points">
+        <li><strong>Names, learned once</strong><span>Click a speaker and type a name. In later meetings nottee proposes that person by voice, and you confirm or reject with one click.</span></li>
+        <li><strong>English, whatever was spoken</strong><span>By default the transcript is written in English even when the meeting mixes languages. "As spoken" and a fixed language are in Settings.</span></li>
+        <li><strong>Loudspeakers are fine</strong><span>If your microphone also hears the others, nottee takes them out of your track, so nobody's words appear twice.</span></li>
+        <li><strong>Hear any line again</strong><span>Every line has a play button that loops just that line. Trim silences and small talk without touching the recording.</span></li>
+        <li><strong>Plain files</strong><span>Each meeting is a Markdown file in a folder you choose. Copy it, search it, or download it as text, SRT or JSON.</span></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="dark">
+  <div class="wrap">
+    <p class="kicker">Where your meetings are</p>
+    <h2>On your disk. <em>Not on ours.</em> We do not have one.</h2>
+    <p class="sub">There is no nottee server, no account and no analytics. The whole program runs on your PC and answers only to you.</p>
+    <div class="local">
+      <div class="card wide">
+        <span class="tag">The whole system</span>
+        <h3>Three parts, one computer</h3>
+        <p>The extension reports to the nottee app at 127.0.0.1, an address that exists only inside your PC. The app records, transcribes and stores.</p>
+<pre class="flow">  your browser                        your computer
+┌───────────────────┐   127.0.0.1   ┌──────────────────────────┐
+│ Google Meet tab   │ ────────────▶ │ nottee                   │
+│  └ nottee         │               │  ├ recording engine      │
+│    extension      │               │  ├ transcripts (.md)     │──▶ Google Drive
+└───────────────────┘               │  └ voiceprints           │    only if you
+                                    └──────────────────────────┘    switch it on</pre>
+      </div>
+      <div class="card">
+        <span class="tag">Voices</span>
+        <h3>Voiceprints never leave</h3>
+        <p>What nottee learns about a voice is stored on your PC, is in no upload, and is erased when you delete the person.</p>
+      </div>
+      <div class="card">
+        <span class="tag">Access</span>
+        <h3>Paired and keyed</h3>
+        <p>Each browser is paired once with a code. Other websites cannot reach nottee, and a page nottee did not open itself is shown nothing.</p>
+      </div>
+      <div class="card">
+        <span class="tag">Downloads</span>
+        <h3>Everything is listed</h3>
+        <p>Every program, package and model nottee fetches is named in one public file, with its address and checksum.</p>
+      </div>
+      <div class="card">
+        <span class="tag">Optional</span>
+        <h3>Drive and Claude, if you want</h3>
+        <p>Send finished transcripts to your own Google Drive, or let Claude search them through the built-in MCP server. Both are off until you turn them on.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <p class="kicker">Straight talk</p>
+    <h2>What has been tested, <em>and what has not.</em></h2>
+    <p class="sub">nottee is young. It was built and measured on one PC. This is the state of version 1.5.2, without polish.</p>
+    <div class="honest">
+      <div>
+        <h3>Tested</h3>
+        <ul>
+          <li>Whisper medium on an NVIDIA GTX 1080 Ti: a simulated one-hour meeting was transcribed in 9 minutes.</li>
+          <li>The whole chain on simulated meetings: recording, transcript on the right track, echo removed, two voices told apart and recognised in a second meeting.</li>
+          <li>One real meeting of 88 minutes with loudspeakers, measured afterwards on a copy.</li>
+          <li>The extension, end to end in Chromium, against a simulated Meet page.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Not tested yet</h3>
+        <ul>
+          <li>A real Google Meet call recorded from start to end with this version.</li>
+          <li>Firefox.</li>
+          <li>Recognising real people across many real meetings, and people talking over each other.</li>
+          <li>Any PC other than the one it was built on.</li>
+        </ul>
+      </div>
+    </div>
+    <p class="fine"><a href="guide/limits.html">The full list, and what to do when something goes wrong.</a></p>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="wrap">
+    <p class="kicker">What you need</p>
+    <h2>A Windows PC you already own.</h2>
+    <div class="need">
+      <div><b>Windows 10 or 11</b><span>64-bit. The installer needs no administrator rights when you install for yourself.</span></div>
+      <div><b>An NVIDIA card</b><span>For fast transcription. Without one Whisper runs on the processor, much slower.</span></div>
+      <div><b>About 6 GB of disk</b><span>3 GB for the recording engine, 1.6 GB for the models, and room for your recordings.</span></div>
+      <div><b>Chrome, Edge, Brave or Firefox</b><span>The extension is loaded by hand for now: it is not in the browser stores yet.</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="cta">
+  <div class="wrap">
+    <h2>Keep the meeting. <span class="hl">Keep it yours.</span></h2>
+    <div class="actions">
+      <a class="btn primary" href="https://github.com/nikhiljohn10/nottee/releases/latest">Download for Windows</a>
+      <a class="btn" href="guide/index.html">Read the guide</a>
+      <a class="btn" href="https://github.com/nikhiljohn10/nottee">See the source</a>
+    </div>
+    <p class="fine">The installer is not code-signed, so Windows shows a warning the first time. <a href="guide/index.html#warning">Why, and how to check the file.</a></p>
+    <p class="fine">Recording other people needs their knowledge, and in many places their consent. Say that you are recording.</p>
+  </div>
+</section>
+</main>
+<footer>
+  <div class="wrap">
+    <p>nottee is free software under the <a href="https://github.com/nikhiljohn10/nottee/blob/main/LICENSE">MIT licence</a>. It is not made by, or connected with, Google.<br>Google Meet is a trademark of Google LLC.</p>
+    <nav aria-label="Footer">
+      <a href="guide/index.html">Guide</a>
+      <a href="guide/privacy.html#policy">Privacy policy</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/nikhiljohn10/nottee/issues">Report a problem</a>
+      <a href="https://github.com/nikhiljohn10/nottee">GitHub</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

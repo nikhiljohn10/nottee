@@ -11,3 +11,4 @@
 # loaded straight from a download of the repository.
 extension/chromium/** linguist-generated
 extension/firefox/** linguist-generated
+*.woff2 binary

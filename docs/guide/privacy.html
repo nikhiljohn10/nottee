@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy and security · nottee guide</title>
+<meta name="description" content="What nottee keeps, where it keeps it, who can reach it, and the privacy policy of the browser extension.">
+<meta property="og:title" content="Privacy and security · nottee guide">
+<meta property="og:description" content="What nottee keeps, where it keeps it, who can reach it, and the privacy policy of the browser extension.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://nikhiljohn10.github.io/nottee/assets/img/reader.png">
+<link rel="icon" href="../assets/img/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="../assets/fonts/fraunces-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="mark" href="../index.html" aria-label="nottee, home">nottee</a>
+    <nav aria-label="Site">
+      <a href="../guide/index.html" aria-current="true">Guide</a>
+      <a class="opt" href="../guide/privacy.html">Privacy</a>
+      <a class="opt" href="https://github.com/nikhiljohn10/nottee">Source</a>
+      <a class="btn" href="https://github.com/nikhiljohn10/nottee/releases/latest">Download</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap guide">
+  <nav class="side" aria-label="Guide">
+    <ol>
+      <li><a href="index.html">Get started</a></li>
+      <li><a href="recording.html">Set up recording</a></li>
+      <li><a href="meetings.html">Record and read a meeting</a></li>
+      <li><a href="files.html">Files, Drive, Claude and backup</a></li>
+      <li><a href="privacy.html" aria-current="page">Privacy and security</a></li>
+      <li><a href="limits.html">Limits and troubleshooting</a></li>
+    </ol>
+    <div class="more">
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CONTRIBUTING.md">Contributing</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/dependencies.json">What nottee downloads</a>
+    </div>
+  </nav>
+  <main id="main" class="doc">
+    <p class="kicker">Guide · 05 of 06</p>
+    <h1>Privacy and security</h1>
+    <p class="lede">What nottee keeps, where it keeps it, who can reach it, and the privacy policy of the browser extension.</p>
+<h2 id="local">What stays on your computer</h2>
+    <p>Everything. nottee has no server, no account, no analytics and no update check that reports back. The author cannot see your meetings.</p>
+    <ul>
+      <li><strong>Recordings</strong> are made and kept on your PC.</li>
+      <li><strong>Transcripts</strong> are written on your PC, by a model that runs on your own graphics card.</li>
+      <li><strong>Voiceprints</strong> are biometric data. They are stored in <code>data\people</code>, are in no upload, and <strong>People, Delete person and voice data</strong> removes a person completely.</li>
+    </ul>
+
+    <h2 id="leaves">What can leave, and only when you say so</h2>
+    <div class="tablewrap"><table>
+      <thead><tr><th>What</th><th>Goes where</th><th>When</th></tr></thead>
+      <tbody>
+        <tr><td>Markdown transcripts</td><td>Your own Google Drive</td><td>Only after you connect Drive in Settings.</td></tr>
+        <tr><td>Transcript text</td><td>Claude</td><td>Only if you add the MCP server and ask Claude about a meeting.</td></tr>
+        <tr><td>Everything, voiceprints included</td><td>A backup folder you choose</td><td>Only when you press the backup button.</td></tr>
+      </tbody>
+    </table></div>
+    <p>nottee itself connects to the internet for one thing: downloading the programs, packages and models it needs, when you start a setup. Every one of them is named in <a href="https://github.com/nikhiljohn10/nottee/blob/main/dependencies.json">dependencies.json</a> with its address and checksum.</p>
+
+    <h2 id="reach">Who can reach nottee</h2>
+    <ul>
+      <li><strong>Only this computer.</strong> nottee listens on 127.0.0.1, an address that does not exist outside your PC, and refuses requests that come from other websites.</li>
+      <li><strong>Only a page nottee opened.</strong> nottee keeps a key in your Windows profile and answers only to who holds it: its own window, and a browser it opened itself. Any other page says "Open this page through nottee".</li>
+      <li><strong>Only a paired extension.</strong> A meeting is taken only from a browser extension you paired with a code, and the extension hands captions only to a nottee that proved it holds the matching key.</li>
+    </ul>
+    <div class="note warn">
+      <p><strong>An install "for all users" is different by design.</strong> Its Windows users share one meetings folder. If the people who use the PC should not read each other's meetings, each of them installs "for me only".</p>
+    </div>
+    <p>The files themselves are ordinary files in your folder. Anyone who can read your Windows account's files, or a backup of them, can read your meetings. Disk encryption (BitLocker) is what protects them on a lost laptop.</p>
+
+    <h2 id="consent">Tell the people you meet</h2>
+    <p>Recording or transcribing a conversation without the others knowing is illegal in some places and unwelcome in most. nottee joins no call and shows the others nothing, so nobody learns of it unless you tell them. Say that you are recording.</p>
+
+    <h2 id="audit">Security audit</h2>
+    <p>The code was audited before it was first published. The <a href="https://github.com/nikhiljohn10/nottee/blob/main/docs/SECURITY-2026-12-24.md">audit</a> lists what was checked, what was fixed and what is still open. Two things are open and cannot be closed by code:</p>
+    <ul>
+      <li>The installer is not code-signed. <a href="index.html#warning">How to check the file yourself.</a></li>
+      <li>The log files in <code>%LOCALAPPDATA%\nottee</code> hold meeting titles.</li>
+    </ul>
+    <p>To report a weakness, use <strong>Report a vulnerability</strong> on the <a href="https://github.com/nikhiljohn10/nottee/security">Security tab</a> of the repository, not a public issue.</p>
+
+    <h2 id="policy">Privacy policy of the nottee browser extension</h2>
+    <p>nottee is a program that runs on your own computer. The nottee browser extension reads the live captions that Google Meet shows during your calls, together with the names Meet shows for the speakers, the meeting's title and its start and end time.</p>
+    <p>The extension sends this to one place only: the nottee app running on the same computer, at the address 127.0.0.1. It is stored there in a folder you choose. Until the app has received it, it is kept in the browser's storage for the extension.</p>
+    <p>Nothing is sent to the author of nottee or to anyone else. There are no accounts, no analytics, no advertising and no tracking. The author cannot see your meetings.</p>
+    <p>If you switch on the optional Google Drive upload in the nottee app, the app (not the extension) uploads transcripts to your own Google Drive, using access you grant and can withdraw in your Google account.</p>
+    <p>To delete your data, delete the meetings in the nottee window or remove the nottee folder; removing the extension deletes what it kept in the browser.</p>
+    <p>The people you meet with should know that the call is being transcribed. Telling them is your responsibility and, in many places, the law.</p>
+    <p>Questions about this policy: open an issue at <a href="https://github.com/nikhiljohn10/nottee/issues">github.com/nikhiljohn10/nottee/issues</a>.</p>
+    <div class="pager">
+      <a href="files.html"><small>Before</small><b>Files, Drive, Claude and backup</b></a>
+      <a class="next" href="limits.html"><small>Next</small><b>Limits and troubleshooting</b></a>
+    </div>
+  </main>
+</div>
+<footer>
+  <div class="wrap">
+    <p>nottee is free software under the <a href="https://github.com/nikhiljohn10/nottee/blob/main/LICENSE">MIT licence</a>. It is not made by, or connected with, Google.<br>Google Meet is a trademark of Google LLC.</p>
+    <nav aria-label="Footer">
+      <a href="../guide/index.html">Guide</a>
+      <a href="../guide/privacy.html#policy">Privacy policy</a>
+      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/nikhiljohn10/nottee/issues">Report a problem</a>
+      <a href="https://github.com/nikhiljohn10/nottee">GitHub</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>

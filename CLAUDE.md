@@ -103,6 +103,10 @@ data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
 data/people/        people.json and one .npz of voice embeddings per person
 data/models/        Whisper and speaker models
 data/               the owner's transcripts (gitignored)
+docs/index.html, docs/guide/*.html, docs/assets/   the website, served by GitHub Pages
+                    from /docs on main; docs/*.md are the project's notes, not the site
+extension/store/    the screenshot for the store listing (a simulated meeting)
+test/site.test.js   links, anchors and pictures of the website; one navigation
 app/                the Windows app (C#, WinUI 3): Program.cs (one app per port),
                     Paths.cs, Hub.cs (hub child process, status, restart),
                     App.xaml.cs (tray icon, menu, notifications, self-test),
@@ -247,6 +251,23 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   with `textContent`, never `innerHTML`.
 - No frameworks, no build step, no network fonts. The page must work offline.
 - The served pages carry a Content-Security-Policy with `default-src 'self'`.
+
+### Website (`docs/`)
+- Hand-written static pages: no build step, no script, no framework. The
+  header, the guide's side navigation and the footer are repeated in every
+  page; change them in all pages (`test/site.test.js` fails when the guide
+  pages differ).
+- It loads nothing from another site: no font service, no analytics, no
+  embedded video. A project that promises "nothing leaves your machine" must
+  not track its visitors. The test checks this.
+- It says what the README says. When a feature, a limit or the list of what
+  is tested changes, change the guide too; never claim more on the site
+  than "Not yet verified" below allows.
+- Screenshots and sample text show simulated meetings with made-up names
+  (made with `NOTTEE_KEEP_TMP=1 npm run test:v2-real`), never the owner's
+  meetings.
+- `docs/guide/privacy.html#policy` is the privacy policy the store listing
+  links to. Keep it word for word with the one in `docs/PUBLISHING.md`.
 
 ### MCP server
 - stdout carries only JSON-RPC, one message per line. Logs go to stderr.

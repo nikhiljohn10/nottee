@@ -198,11 +198,18 @@ that handles user data. It must be on a public web page. Draft:
 
 ## Still needed from the owner
 
-- A public web page for the privacy policy.
+- A public web page for the privacy policy. **Written:** the website in
+  `docs/` has it at `guide/privacy.html#policy`. Once GitHub Pages is
+  switched on for the repository (Settings, Pages, "Deploy from a branch",
+  branch `main`, folder `/docs`) its address is
+  `https://nikhiljohn10.github.io/nottee/guide/privacy.html#policy`.
 - A public place to download the installer (for the reviewer and for the
-  store description).
-- At least one screenshot of 1280x800 pixels, for example the nottee window
-  with a transcript of a test meeting. No real meeting content.
+  store description). **Prepared:** the release workflow puts the installer
+  on the repository's Releases page when a version tag is pushed.
+- At least one screenshot of 1280x800 pixels. **Made:**
+  `extension/store/screenshot-1280x800.png`, the nottee window with a
+  simulated meeting (Windows' built-in voices, made-up names). No real
+  meeting content.
 - The decision whether the listing is Unlisted (recommended) or Public.
 
 ## After the stores have accepted it

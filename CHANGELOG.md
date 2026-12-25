@@ -14,6 +14,8 @@ with what was measured and verified, are under "As built" in
   check of the pinned Python packages; Dependabot for the workflow actions.
 - A release workflow: a version tag builds the installer and the extension
   packages into a draft release with checksums and a build attestation.
+- A website with a guide in `docs/`, for GitHub Pages, and the screenshot
+  for the store listing.
 
 ## 1.5.2 - 2026-12-25
 

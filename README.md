@@ -7,6 +7,9 @@ with Whisper and recognises the speakers by voice. Each meeting is saved as a
 Markdown file with speaker names and timestamps. No bot joins the call, and
 nothing leaves your machine unless you choose to sync to Google Drive.
 
+Website and guide: <https://nikhiljohn10.github.io/nottee/> (the files are
+in [`docs/`](docs/); see [The website](#the-website)).
+
 A small browser extension tells nottee when a meeting starts and ends and
 hands over the live captions Meet shows. The captions are the live view during
 the call and are kept next to the transcript; the transcript itself is made
@@ -546,7 +549,8 @@ engine/      v2 (Python): nottee_engine/ (recorder, Whisper, echo removal, speak
              fetch_wheels.py (downloads the packages so a download can be continued)
 app/         the Windows app and its installer
 dependencies.json   everything nottee downloads: versions, addresses, checksums, the mirror
-docs/        RESEARCH.md: how Carly does it, the options, and why nottee is built this way
+docs/        index.html, guide/, assets/: the website (GitHub Pages serves this folder)
+             RESEARCH.md: how Carly does it, the options, and why nottee is built this way
              PLAN-v2.md: the plan for local recording, Whisper and speaker recognition,
              and what was built and verified, version by version
              REVIEW-2026-12-24.md: the code review, its fixes and the measurements
@@ -557,6 +561,21 @@ docs/        RESEARCH.md: how Carly does it, the options, and why nottee is buil
 
 Edit files in `extension/src`, run `npm run build:ext`, then reload the
 extension in the browser.
+
+### The website
+
+`docs/index.html` is the landing page and `docs/guide/` the guide for
+people who use nottee. They are plain HTML with one stylesheet
+(`docs/assets/site.css`), no build step and no script, and they load
+nothing from another site: the three fonts are in `docs/assets/fonts`.
+GitHub Pages serves the folder as it is (repository Settings, Pages,
+"Deploy from a branch", branch `main`, folder `/docs`). The Markdown files
+in `docs/` are the project's own notes and are not part of the site.
+
+To look at it locally, serve the folder with any static file server, for
+example `npx http-server docs`. `npm test` checks every link, anchor and
+picture (`test/site.test.js`). The screenshots show a simulated meeting,
+never a real one.
 
 ## Licence
 
