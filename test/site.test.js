@@ -31,7 +31,7 @@ test('every link and picture of the website leads somewhere', () => {
       const [where, anchor] = target.split('#');
       // The not-found page is served from any address, so it links from the site's root.
       const to = where === '' ? file
-        : where.startsWith('/nottee/') ? path.join(DOCS, where.slice('/nottee/'.length) || 'index.html')
+        : where.startsWith('/') ? path.join(DOCS, where.slice(1) || 'index.html')
           : path.resolve(path.dirname(file), where);
       assert.ok(fs.existsSync(to) && fs.statSync(to).isFile(), `${rel(file)}: "${target}" leads to no file`);
       if (anchor) assert.ok(ids(fs.readFileSync(to, 'utf8')).has(anchor), `${rel(file)}: "${target}" names a place that is not on that page`);
@@ -72,6 +72,18 @@ test('the website loads nothing from another site', () => {
   }
   assert.doesNotMatch(fs.readFileSync(path.join(DOCS, 'assets', 'site.css'), 'utf8'), /url\("?https?:|@import/);
   assert.ok(fs.existsSync(path.join(DOCS, '.nojekyll')), 'GitHub Pages serves the files as they are');
+});
+
+test('the website names its own address, nottee.nikz.in, everywhere', () => {
+  assert.equal(fs.readFileSync(path.join(DOCS, 'CNAME'), 'utf8').trim(), 'nottee.nikz.in');
+  for (const file of pages()) {
+    const html = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(html, /nikhiljohn10\.github\.io/, `${rel(file)} names the old address`);
+    for (const [, image] of html.matchAll(/<meta property="og:image" content="([^"]+)"/g)) {
+      assert.ok(image.startsWith('https://nottee.nikz.in/'), `${rel(file)}: ${image}`);
+      assert.ok(fs.existsSync(path.join(DOCS, new URL(image).pathname)), `${rel(file)}: ${image} leads to no file`);
+    }
+  }
 });
 
 test('the landing page names the current version', () => {

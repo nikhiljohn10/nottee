@@ -268,6 +268,10 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   meetings.
 - `docs/guide/privacy.html#policy` is the privacy policy the store listing
   links to. Keep it word for word with the one in `docs/PUBLISHING.md`.
+- Its address is `https://nottee.nikz.in/`, a subdomain of the owner's domain
+  (`docs/CNAME`, and a DNS record the owner keeps in Cloudflare). The test
+  checks that no page names another one. Change nothing in the
+  owner's Cloudflare account unless the owner asks for that change.
 
 ### MCP server
 - stdout carries only JSON-RPC, one message per line. Logs go to stderr.

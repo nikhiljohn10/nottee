@@ -1,5 +1,14 @@
-/* nottee website. Same paper, ink and highlighter as the app itself.
-   No build step, no network fonts: the three font files are in assets/fonts. */
+/* nottee website: a marker pen on a navy notebook.
+   Every colour comes from the icon: the navy square, the marker-yellow line,
+   the paper line and the paper line at 55%. No build step, no script, no
+   network fonts: the font files are in assets/fonts.
+
+   How it is built. The layers reset, tokens and base are written flat, so a
+   browser without CSS nesting still gets the fonts, the colours and a plain
+   readable page. Everything after them uses nesting. Inside a rule the
+   declarations always come before the nested rules. */
+
+@layer reset, tokens, base, parts, sections, guide, motion;
 
 @font-face {
   font-family: "Fraunces";
@@ -34,285 +43,1490 @@
   font-display: swap;
 }
 
-:root {
-  --paper: #f3f5f8;
-  --surface: #ffffff;
-  --ink: #1b2233;
-  --muted: #56617a;
-  --line: #d5dbe7;
-  --marker: #ffe14a;
-  --action: #2b4cd9;
-  --rec: #d13b3b;
-  --me: #1f8a4c;
-  --a: #2f4fd8;
-  --b: #c9387f;
-  --display: "Fraunces", "Sitka Text", Georgia, serif;
-  --text: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
-  --mono: "IBM Plex Mono", Consolas, monospace;
-  --wide: 72rem;
-  color-scheme: light dark;
+/* How far the marker has travelled over a highlighted phrase. Typed, so it
+   can be animated; 100% when nothing animates it. */
+@property --sweep {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 100%;
+}
+/* 1 once a section's heading has been scrolled into view, 0 before. It stays
+   1 where no scroll timeline sets it. */
+@property --seen {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+/* The seconds on the recorder in the first screen. */
+@property --tick {
+  syntax: "<integer>";
+  inherits: false;
+  initial-value: 14;
+}
+/* Two colours that are decided by the page's theme even inside a part that
+   fixes its own colour scheme. Typed, so they are computed where they are set. */
+@property --screen {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #1B2233;
+}
+@property --band {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: #1B2233;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #11141b;
-    --surface: #191e29;
-    --ink: #e9edf5;
-    --muted: #9aa5ba;
-    --line: #2b3344;
-    --action: #9db0ff;
-    --rec: #ff7b7b;
-    --me: #5fd08f;
-    --a: #93a6ff;
-    --b: #ff8fc2;
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+}
+
+/* ------------------------------------------------------------------ reset */
+@layer reset {
+  *, *::before, *::after { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; scroll-padding-top: 1.25rem; }
+  body, h1, h2, h3, p, ol, ul, figure, fieldset, pre { margin: 0; }
+  fieldset { border: 0; padding: 0; min-inline-size: 0; }
+  img, svg { display: block; max-inline-size: 100%; }
+  img { block-size: auto; }
+  button, input { font: inherit; color: inherit; }
+  @media (min-width: 80rem) {
+    html { scroll-padding-top: 5.5rem; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
   }
 }
 
-* { box-sizing: border-box; }
-html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
-body {
-  margin: 0;
-  background: var(--paper);
-  color: var(--ink);
-  font: 400 1.0625rem/1.65 var(--text);
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
+/* ----------------------------------------------------------------- tokens */
+@layer tokens {
+  :root {
+    /* The icon. */
+    --navy: #1B2233;
+    --marker: #FFE14A;
+    --paper: #F3F5F8;
+    --slate: #9296A0;
+    --slate: color-mix(in srgb, var(--paper) 55%, var(--navy));
+
+    /* Shades of the same three, written out for browsers without relative colours. */
+    --navy-deep: #131926;
+    --navy-rise: #262F45;
+    --navy-soft: #555C6B;
+    --paper-bright: #FBFCFD;
+    --marker-deep: #E2C22B;
+    /* The one colour that is not in the icon: the app's own recording dot. */
+    --rec: #E5484D;
+
+    --display: "Fraunces", "Sitka Text", Georgia, serif;
+    --text: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    --mono: "IBM Plex Mono", Consolas, monospace;
+
+    --step-0: clamp(1.0625rem, 1rem + 0.3vw, 1.1875rem);
+    --step-1: clamp(1.2rem, 1.05rem + 0.8vw, 1.5rem);
+    --small: 0.94rem;
+    --pad: clamp(1rem, 4.5vw, 4rem);
+    --pad-l: max(var(--pad), env(safe-area-inset-left, 0px));
+    --pad-r: max(var(--pad), env(safe-area-inset-right, 0px));
+    --sec: clamp(3.75rem, 8.5vw, 7.5rem);
+    --wide: 80rem;
+    --r: 1.5rem;
+    --t: 0.25s;
+
+    /* Dark first: this is what a browser without light-dark() shows. */
+    color-scheme: dark;
+    --page: var(--navy);
+    --page-alt: var(--navy-deep);
+    --raise: var(--navy-rise);
+    --ink: var(--paper);
+    --ink-2: #C7CAD1;
+    --ink-3: #A9ADB6;
+    --accent: var(--marker);
+    --focus: var(--marker);
+    --shade: rgb(8 11 18 / 0.55);
+    --line: rgb(243 245 248 / 0.14);
+    --line-2: rgb(243 245 248 / 0.32);
+    --line-3: rgb(243 245 248 / 0.55);
+    --mark-bg: var(--navy-rise);
+    --flip: light;
+  }
+
+  @supports (color: oklch(from red l c h)) {
+    :root {
+      --navy-deep: oklch(from var(--navy) calc(l - 0.045) c h);
+      --navy-rise: oklch(from var(--navy) calc(l + 0.055) c h);
+      --navy-soft: oklch(from var(--navy) calc(l + 0.2) c h);
+      --paper-bright: oklch(from var(--paper) calc(l + 0.022) calc(c * 0.5) h);
+      --marker-deep: oklch(from var(--marker) calc(l - 0.1) c h);
+    }
+  }
+
+  @supports (color: light-dark(#000, #fff)) {
+    :root {
+      color-scheme: light dark;
+      --page: light-dark(var(--paper), var(--navy));
+      --page-alt: light-dark(var(--paper-bright), var(--navy-deep));
+      --raise: light-dark(var(--paper-bright), var(--navy-rise));
+      --ink: light-dark(var(--navy), var(--paper));
+      --ink-2: light-dark(var(--navy-soft), color-mix(in oklch, var(--paper) 78%, var(--navy)));
+      --ink-3: light-dark(var(--navy-soft), color-mix(in oklch, var(--paper) 66%, var(--navy)));
+      --accent: light-dark(var(--navy), var(--marker));
+      --focus: light-dark(var(--navy), var(--marker));
+      --shade: light-dark(rgb(27 34 51 / 0.22), rgb(8 11 18 / 0.55));
+      --line: color-mix(in oklch, var(--ink) 14%, transparent);
+      --line-2: color-mix(in oklch, var(--ink) 32%, transparent);
+      --line-3: color-mix(in oklch, var(--ink) 55%, transparent);
+      --screen: light-dark(var(--navy), var(--navy-rise));
+      --band: light-dark(var(--navy), var(--navy-deep));
+      --mark-bg: light-dark(var(--marker), var(--navy-rise));
+      /* A leaf is a card in the opposite scheme of the page: navy on paper, paper on navy. */
+      --flip: dark;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --flip: light; }
+    }
+  }
+  /* The theme switch: three radio buttons in the header, read from here. */
+  @supports (color: light-dark(#000, #fff)) and selector(:has(a)) {
+    :root:has(#theme-light:checked) { color-scheme: light; --flip: dark; }
+    :root:has(#theme-dark:checked) { color-scheme: dark; --flip: light; }
+  }
 }
-/* Ruled paper, very faint, like the page of a notebook. */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  background: repeating-linear-gradient(to bottom, transparent 0 2.45rem, color-mix(in srgb, var(--line) 45%, transparent) 2.45rem calc(2.45rem + 1px));
-  mask-image: linear-gradient(to bottom, #000, transparent 70%);
-  pointer-events: none;
+
+/* ------------------------------------------------------------------- base */
+@layer base {
+  body {
+    background: var(--page);
+    color: var(--ink);
+    font: 400 var(--step-0)/1.6 var(--text);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  ::selection { background: var(--marker); color: var(--navy); }
+
+  h1, h2, h3 { font-family: var(--display); font-weight: 500; text-wrap: balance; }
+  h1 {
+    font-size: clamp(2.75rem, 0.9rem + 8.9vw, 7.25rem);
+    line-height: 0.98; letter-spacing: -0.03em; word-spacing: 0.04em; font-weight: 480;
+  }
+  h2 {
+    font-size: clamp(2.3rem, 1.1rem + 5.4vw, 5.25rem);
+    line-height: 1.04; letter-spacing: -0.028em; word-spacing: 0.04em; font-weight: 470;
+    max-inline-size: 17ch;
+  }
+  h3 { font-size: 1.4rem; line-height: 1.15; letter-spacing: -0.012em; }
+  h1 em, h2 em { font-style: italic; font-weight: 430; }
+  p, li { text-wrap: pretty; }
+  strong, b { font-weight: 600; }
+
+  a {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-color: var(--accent);
+    text-decoration-thickness: 0.11em;
+    text-underline-offset: 0.2em;
+    border-radius: 0.2em;
+    transition: background-color var(--t), color var(--t);
+  }
+  @media (hover: hover) {
+    a:hover { background: var(--marker); color: var(--navy); text-decoration-color: var(--navy); }
+  }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+
+  .vh {
+    position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
+  .skip {
+    position: fixed; inset-block-start: 0.5rem; inset-inline-start: 0.5rem; z-index: 100;
+    padding: 0.8rem 1.1rem; border-radius: 0.6rem;
+    background: var(--marker); color: var(--navy); font-weight: 600;
+    translate: 0 -200%;
+  }
+  .skip:focus { translate: 0 0; }
+
+  .wrap {
+    max-inline-size: var(--wide);
+    margin-inline: auto;
+    padding-inline: var(--pad-l) var(--pad-r);
+  }
+  .logo { inline-size: 1.9rem; block-size: 1.9rem; flex: none; }
+  .logo-sq { fill: var(--navy); stroke: var(--line-2); stroke-width: 1.5; }
+  .logo-1 { fill: var(--marker); }
+  .logo-2 { fill: var(--paper); }
+  .logo-3 { fill: var(--paper); opacity: 0.55; }
+
+  /* The highlighter: navy letters on a marker-yellow stroke, in both themes.
+     The letters are never transparent. While the stroke is being drawn
+     (--sweep below 100%) the letters go from the page's ink to navy with it. */
+  .hl {
+    background-color: var(--marker);
+    color: var(--navy);
+    padding: 0 0.14em 0.04em;
+    margin-inline: -0.06em;
+    border-radius: 0.1em 0.26em 0.12em 0.22em / 0.3em 0.14em 0.34em 0.12em;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+  @supports (color: color-mix(in oklch, red 50%, blue)) {
+    .hl {
+      background: linear-gradient(var(--marker), var(--marker)) no-repeat 0 0 / var(--sweep, 100%) 100%;
+      color: color-mix(in oklch, var(--navy) var(--sweep, 100%), var(--ink));
+    }
+  }
+  /* In a heading the phrase stays on one line and is a box of its own, lower
+     than a line, so the stroke does not touch the letters above it. */
+  @media (min-width: 22.5rem) {
+    h1 .hl, h2 .hl { display: inline-block; white-space: nowrap; line-height: 0.8; padding-block-end: 0.14em; }
+  }
+  /* On a very narrow screen the phrase may break; the stroke is then kept lower than the line. */
+  @media (max-width: 22.49rem) {
+    h2 .hl { background-size: var(--sweep, 100%) 74%; background-position: 0 60%; }
+  }
+  @media (forced-colors: active) {
+    .hl { background: none; color: inherit; }
+  }
+
+  /* A card in the opposite scheme of the page. */
+  .leaf {
+    color-scheme: var(--flip);
+    background: var(--page);
+    color: var(--ink);
+    border: 1px solid var(--line);
+  }
+  /* Hatching: the mark for what has not been tried. */
+  .hatch { background-image: repeating-linear-gradient(135deg, var(--line) 0 1.5px, transparent 1.5px 9px); }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-block-size: 3.25rem; padding: 0.7rem 1.45rem;
+    border: 2px solid var(--ink); border-radius: 0.85rem;
+    font: 600 1.05rem/1.15 var(--text);
+    text-decoration: none; text-align: center;
+    transition: translate var(--t), box-shadow var(--t), background-color var(--t), color var(--t);
+  }
+  .btn-mark {
+    --edge: var(--marker-deep);
+    background: var(--marker); color: var(--navy);
+    border-color: var(--marker);
+    box-shadow: 0 0.3rem 0 var(--edge);
+  }
+  @supports (color: light-dark(#000, #fff)) {
+    .btn-mark { --edge: light-dark(var(--navy), var(--marker-deep)); border-color: light-dark(var(--navy), var(--marker)); }
+  }
+  .btn-ink { --edge: color-mix(in oklch, var(--navy) 35%, transparent); background: var(--navy); color: var(--paper); border-color: var(--navy); box-shadow: 0 0.3rem 0 var(--edge); }
+  .btn-line { background: transparent; color: var(--ink); }
+  .btn-small { min-block-size: 2.75rem; padding: 0.4rem 0.95rem; font-size: 0.94rem; border-radius: 0.7rem; box-shadow: 0 0.2rem 0 var(--edge); }
+  .btn:active { translate: 0 0.3rem; box-shadow: 0 0 0 transparent; }
+  @media (hover: hover) {
+    .btn-mark:hover { background: var(--marker); color: var(--navy); translate: 0 0.12rem; box-shadow: 0 0.18rem 0 var(--edge); }
+    .btn-ink:hover { background: var(--navy); color: var(--marker); translate: 0 0.12rem; box-shadow: 0 0.18rem 0 var(--edge); }
+    .btn-line:hover { background: var(--ink); color: var(--page); }
+  }
+
+  .kicker {
+    display: flex; align-items: center; gap: 0.8rem;
+    font: 400 0.8rem/1.3 var(--mono); letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--ink-2);
+  }
+  .kicker .no { font: italic 500 1.7rem/1 var(--display); letter-spacing: 0; color: var(--accent); }
+  .kicker::after { content: ""; flex: 1; block-size: 1px; background: var(--line-2); }
+
+  .fine { font-size: var(--small); color: var(--ink-2); }
+  .big { font: 400 clamp(1.4rem, 1.1rem + 1.3vw, 2rem)/1.28 var(--display); letter-spacing: -0.01em; }
+  .sub { font-size: var(--step-1); line-height: 1.45; color: var(--ink-2); max-inline-size: 38rem; }
+  .tag {
+    display: inline-block; padding: 0.2rem 0.55rem; border-radius: 0.3rem;
+    background: var(--marker); color: var(--navy);
+    font: 400 0.72rem/1.4 var(--mono); letter-spacing: 0.1em; text-transform: uppercase;
+  }
+  .onward { margin-block-start: 2.5rem; font-weight: 600; }
+  .arrow::after { content: " \2192"; }
+  .narrow-only { display: none; }
+
+  /* A word that opens a note in the margin (the popover attribute). */
+  .term {
+    appearance: none; background: none; border: 0; padding: 0; margin: 0;
+    display: inline; font: inherit; color: inherit; cursor: help; text-align: start;
+    text-decoration-line: underline; text-decoration-style: dashed; text-decoration-color: var(--accent);
+    text-decoration-thickness: 0.1em; text-underline-offset: 0.22em;
+  }
+  .note-pop {
+    padding: 1.2rem 1.3rem; border: 2px solid var(--navy); border-radius: 1.1rem;
+    background: var(--marker); color: var(--navy); color-scheme: light;
+    font: 400 0.98rem/1.5 var(--text);
+  }
+  .note-pop p + p { margin-block-start: 0.6rem; }
+  .note-pop a { text-decoration-color: var(--navy); }
+  .note-h { font: 500 1.35rem/1.1 var(--display); }
+  .note-x {
+    appearance: none; margin-block-start: 0.9rem; min-block-size: 2.75rem; padding: 0.3rem 1rem;
+    border: 2px solid var(--navy); border-radius: 0.6rem; background: var(--navy); color: var(--paper);
+    font-weight: 600; cursor: pointer;
+  }
+  .note-pop:focus-visible, .note-x:focus-visible, .note-pop a:focus-visible { outline-color: var(--navy); }
+  /* Without popovers the note simply stands in the text, and its word is not a button. */
+  @supports not selector(:popover-open) {
+    .note-pop { margin-block: 1rem; max-inline-size: 30rem; }
+    .note-x { display: none; }
+    .term { text-decoration-line: none; cursor: auto; pointer-events: none; }
+  }
+  @supports selector(:popover-open) {
+    .note-pop {
+      inset: auto 0.75rem calc(0.75rem + env(safe-area-inset-bottom, 0px)) 0.75rem;
+      inline-size: auto; max-inline-size: 26rem; margin: 0 auto;
+      max-block-size: calc(100dvh - 6rem); overflow: auto;
+      box-shadow: 0 1.5rem 3rem -0.5rem var(--shade);
+      opacity: 0; translate: 0 1rem;
+      transition: opacity var(--t), translate var(--t), overlay var(--t) allow-discrete, display var(--t) allow-discrete;
+    }
+    .note-pop:popover-open { opacity: 1; translate: 0 0; }
+    @starting-style {
+      .note-pop:popover-open { opacity: 0; translate: 0 1rem; }
+    }
+    .note-pop::backdrop { background: color-mix(in oklch, var(--navy-deep) 35%, transparent); }
+  }
+  /* Where there is room and the browser can do it, the note sits next to its word. */
+  @supports selector(:popover-open) and (position-area: top) {
+    @media (min-width: 48rem) {
+      .note-pop {
+        inset: auto; margin: 0.6rem;
+        position-area: block-start span-inline-end;
+        position-try-fallbacks: flip-block, flip-inline;
+        inline-size: 24rem;
+      }
+    }
+  }
 }
-img { max-width: 100%; height: auto; display: block; }
-a { color: var(--action); text-underline-offset: 0.18em; }
-a:hover { text-decoration-thickness: 2px; }
-:focus-visible { outline: 3px solid var(--action); outline-offset: 3px; border-radius: 4px; }
-code, kbd, pre { font-family: var(--mono); font-size: 0.9em; }
-code { background: color-mix(in srgb, var(--line) 55%, transparent); padding: 0.1em 0.35em; border-radius: 4px; overflow-wrap: anywhere; }
-kbd { border: 1px solid var(--line); border-bottom-width: 2px; background: var(--surface); padding: 0.05em 0.4em; border-radius: 5px; white-space: nowrap; }
-pre { background: #161b28; color: #e9edf5; padding: 1rem 1.2rem; border-radius: 10px; overflow-x: auto; line-height: 1.5; }
-pre code { background: none; padding: 0; }
-.wrap { max-width: var(--wide); margin: 0 auto; padding: 0 1.5rem; }
-.skip { position: absolute; left: -999rem; }
-.skip:focus { left: 1rem; top: 1rem; z-index: 20; background: var(--marker); color: #1b2233; padding: 0.5rem 0.8rem; border-radius: 6px; }
 
-/* ---------- Header ---------- */
-.top {
-  position: sticky; top: 0; z-index: 10;
-  background: color-mix(in srgb, var(--paper) 88%, transparent);
-  backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--line);
+/* ------------------------------------- header, theme switch, dock, contents */
+@layer parts {
+  .progress { display: none; }
+
+  .top {
+    position: relative; z-index: 50;
+    padding-block-start: env(safe-area-inset-top, 0px);
+    &::before {
+      content: ""; position: absolute; inset: 0; z-index: -1;
+      background: var(--page);
+      border-block-end: 1px solid var(--line);
+    }
+    /* Only a wide screen keeps the header in view. On a phone the one fixed
+       bar is the dock at the bottom. */
+    @media (min-width: 80rem) {
+      position: sticky; inset-block-start: 0;
+    }
+  }
+  .top-in {
+    display: flex; align-items: center; gap: 0.4rem;
+    max-inline-size: var(--wide); margin-inline: auto;
+    padding: 0.4rem max(0.875rem, env(safe-area-inset-right, 0px)) 0.4rem max(0.875rem, env(safe-area-inset-left, 0px));
+    min-block-size: 3.75rem;
+    @media (min-width: 80rem) {
+      gap: 0.75rem; padding-inline: var(--pad-l) var(--pad-r);
+    }
+  }
+  .brand {
+    display: inline-flex; align-items: center; gap: 0.5rem;
+    min-block-size: 2.75rem; margin-inline-end: auto;
+    font: 600 1.4rem/1 var(--display); letter-spacing: -0.02em;
+    text-decoration: none; color: var(--ink);
+    view-transition-name: brand;
+    &:hover { background: none; color: var(--ink); }
+    @media (max-width: 23.49rem) {
+      min-inline-size: 2.75rem;
+      & span { display: none; }
+    }
+  }
+  .top-nav {
+    display: none; align-items: center; gap: 0.2rem;
+    & a {
+      display: inline-flex; align-items: center; min-block-size: 2.75rem; padding-inline: 0.7rem;
+      border-radius: 0.7rem; font-weight: 600; font-size: 0.96rem; text-decoration: none;
+    }
+    & a[aria-current] { box-shadow: inset 0 -0.2rem 0 var(--accent); }
+    @media (min-width: 48rem) {
+      display: flex;
+    }
+  }
+
+  /* The theme switch: Auto, Light, Dark. Plain radio buttons, read by :has() on the root. */
+  .theme {
+    position: relative; display: flex; flex: none;
+    padding: 2px; border: 1px solid var(--line-2); border-radius: 0.8rem;
+    & label {
+      position: relative; z-index: 1; display: grid; place-items: center;
+      min-inline-size: 2.75rem; block-size: 2.75rem; padding-inline: 0.3rem; border-radius: 0.62rem;
+      font: 600 0.8125rem/1 var(--text); color: var(--ink-2); cursor: pointer;
+      transition: color var(--t), background-color var(--t);
+    }
+    & input { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; opacity: 0; cursor: pointer; }
+    & label:has(:checked) { background: var(--ink); color: var(--page); }
+    & label:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+  }
+  /* With anchor positioning one thumb slides between the three choices. */
+  @supports (anchor-name: --a) and (inset: anchor(top)) {
+    .theme {
+      & label:has(:checked) { background: none; anchor-name: --theme-on; }
+      &::after {
+        content: ""; position: absolute; position-anchor: --theme-on;
+        inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+        border-radius: 0.62rem; background: var(--ink);
+        transition: inset var(--t) cubic-bezier(0.3, 0.9, 0.3, 1.2);
+      }
+    }
+  }
+  /* A switch that cannot work is not shown; the page then follows the device. */
+  @supports not ((color: light-dark(#000, #fff)) and selector(:has(a))) {
+    .theme { display: none; }
+  }
+
+  /* The page's own navigation. On a phone: one bar at the bottom that opens
+     the list of chapters and holds the download. On a wide screen: the
+     chapters stand in the header. */
+  .bars {
+    display: grid; gap: 3px; inline-size: 1.3rem; flex: none;
+    & i { display: block; block-size: 3px; border-radius: 2px; background: var(--paper); }
+    & i:nth-child(1) { block-size: 5px; background: var(--marker); }
+    & i:nth-child(2) { inline-size: 70%; }
+    & i:nth-child(3) { inline-size: 85%; opacity: 0.55; }
+  }
+  .now { display: none; }
+  .sheet {
+    & ol { list-style: none; padding: 0; margin: 0; }
+    & ol a { text-decoration: none; }
+    & i, & em { font-style: normal; }
+  }
+
+  @media (max-width: 79.99rem) {
+    .toc { position: absolute; }
+    .dock {
+      position: fixed; z-index: 40;
+      inset-inline: 0; inset-block-end: calc(0.6rem + env(safe-area-inset-bottom, 0px));
+      display: flex; justify-content: center;
+      padding-inline: max(0.6rem, env(safe-area-inset-left, 0px)) max(0.6rem, env(safe-area-inset-right, 0px));
+      pointer-events: none;
+    }
+    .dock-in {
+      pointer-events: auto;
+      display: flex; align-items: center; gap: 0.3rem;
+      inline-size: min(100%, 30rem); padding: 0.25rem; border-radius: 1.05rem;
+      color-scheme: dark; background: var(--navy-rise); color: var(--ink);
+      border: 1px solid var(--line-2);
+      box-shadow: 0 1rem 2.2rem -0.6rem var(--shade);
+    }
+    .dock-open {
+      flex: 1; min-inline-size: 0;
+      display: flex; align-items: center; gap: 0.65rem;
+      min-block-size: 2.75rem; padding-inline: 0.75rem; border-radius: 0.8rem;
+      font: 600 0.96rem/1 var(--text); text-decoration: none; color: inherit;
+      &:focus-visible { outline-offset: -3px; }
+    }
+    .now {
+      margin-inline-start: auto; min-inline-size: 0;
+      font: 400 0.76rem/1.2 var(--mono); letter-spacing: 0.04em; color: var(--ink-2);
+      white-space: nowrap; text-align: end;
+      & span { grid-area: 1 / 1; opacity: 0; overflow: hidden; text-overflow: ellipsis; }
+    }
+
+    /* The list of chapters opens when the address names it (:target) and closes when
+       a chapter is chosen. Written flat, so it also opens in a browser without nesting. */
+    .sheet { display: none; }
+    .sheet:target {
+      position: fixed; z-index: 45; inset: 0;
+      display: grid; align-items: end; justify-items: center;
+      padding: 0.6rem max(0.6rem, env(safe-area-inset-right, 0px)) calc(0.6rem + env(safe-area-inset-bottom, 0px)) max(0.6rem, env(safe-area-inset-left, 0px));
+    }
+    .sheet-back {
+      position: absolute; inset: 0; border-radius: 0;
+      background: color-mix(in oklch, var(--navy-deep) 50%, transparent);
+      &:hover { background: color-mix(in oklch, var(--navy-deep) 50%, transparent); }
+    }
+    .sheet-in {
+      position: relative;
+      inline-size: min(100%, 30rem); max-block-size: calc(100dvh - 1.2rem); overflow: auto;
+      padding: 1.1rem 0.9rem 0.9rem; border-radius: 1.3rem;
+      color-scheme: dark; background: var(--navy-rise); color: var(--ink);
+      border: 1px solid var(--line-2);
+      box-shadow: 0 1.5rem 3rem -0.6rem var(--shade);
+      transition: translate var(--t), opacity var(--t);
+      @starting-style { translate: 0 2rem; opacity: 0; }
+      & ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.1rem 0.4rem; }
+      & ol a {
+        display: flex; align-items: center; gap: 0.6rem;
+        min-block-size: 2.9rem; padding-inline: 0.6rem; border-radius: 0.7rem;
+        font: 600 1rem/1.2 var(--text);
+      }
+      & ol i { font: italic 400 1.15rem/1 var(--display); color: var(--num, var(--marker)); min-inline-size: 1.5rem; }
+    }
+    .sheet-h { padding-inline: 0.6rem; margin-block-end: 0.5rem; font: 500 1.7rem/1.1 var(--display); letter-spacing: -0.02em; }
+    .sheet-more {
+      display: flex; flex-wrap: wrap; gap: 0 1.2rem;
+      margin-block-start: 0.7rem; padding: 0.5rem 0.6rem 0; border-block-start: 1px solid var(--line);
+      font-size: 0.96rem;
+      & a { display: inline-flex; align-items: center; min-block-size: 2.75rem; }
+    }
+    .sheet-x {
+      display: flex; align-items: center; justify-content: center;
+      min-block-size: 2.9rem; margin-block-start: 0.4rem; border-radius: 0.8rem;
+      border: 1.5px solid var(--line-2); font-weight: 600; text-decoration: none;
+    }
+  }
+
+  @media (min-width: 80rem) {
+    .toc { margin-inline-end: auto; }
+    .dock, .sheet-back, .sheet-h, .sheet-more, .sheet-x, .sheet-only, .sheet i, .sheet a em { display: none; }
+    .sheet ol { display: flex; gap: 0.1rem; }
+    .sheet ol a {
+      display: inline-flex; align-items: center; min-block-size: 2.75rem; padding-inline: 0.7rem;
+      border-radius: 0.7rem; font: 600 0.94rem/1 var(--text);
+    }
+  }
 }
-.top .wrap { display: flex; align-items: center; gap: 1.5rem; min-height: 4rem; }
-.mark {
-  font: 700 1.35rem/1 var(--text);
-  letter-spacing: -0.02em;
-  color: #1b2233; text-decoration: none;
-  background: var(--marker);
-  padding: 0.38rem 0.6rem 0.42rem;
-  border-radius: 5px 9px 6px 8px;
-  transform: rotate(-1.2deg);
+
+/* --------------------------------------------------------------- sections */
+@layer sections {
+  main { overflow-x: clip; }
+
+  /* The first screen */
+  .hero {
+    position: relative; display: grid; align-content: center;
+    padding-block: clamp(1.25rem, 3.5vw, 3rem) clamp(3.5rem, 9vw, 7rem);
+    &::before {
+      /* The ruled page of a notebook, fading out. */
+      content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+      background: repeating-linear-gradient(to bottom, transparent 0 calc(3.25rem - 1px), var(--line) calc(3.25rem - 1px) 3.25rem);
+      -webkit-mask-image: linear-gradient(105deg, transparent 30%, #000 75%, transparent 100%);
+      mask-image: linear-gradient(105deg, transparent 30%, #000 75%, transparent 100%);
+      opacity: 0.8;
+    }
+    & h1 { margin-block-end: clamp(1.4rem, 3vw, 2.2rem); }
+    & h1 .l { display: block; }
+    /* A little air above the marked line, so the "g" above it keeps its tail. */
+    & h1 .l-mark { margin-block-start: 0.07em; }
+    & .fine { max-inline-size: 30rem; }
+    @supports (font-size: 1cqi) {
+      & h1 { font-size: clamp(2.75rem, 14.8cqi, 7.25rem); }
+    }
+    @media (min-width: 62rem) {
+      /* The first screen is the cover: as high as the window, but not on a very tall one. */
+      min-block-size: min(100svh - 3.75rem, 58rem); padding-block: 1.5rem 3.5rem;
+      & .rec { margin-block-end: 1.25rem; }
+      & h1 { margin-block-end: 1.5rem; }
+      & .actions { margin-block: 1.5rem 1rem; }
+    }
+  }
+  .hero-grid {
+    display: grid; gap: clamp(2.75rem, 6vw, 4rem);
+    @media (min-width: 62rem) {
+      grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr); align-items: center;
+    }
+    @media (min-width: 80rem) {
+      grid-template-columns: minmax(0, 1.28fr) minmax(0, 0.72fr);
+    }
+  }
+  .hero-copy { container: hero / inline-size; min-inline-size: 0; }
+  .rec {
+    display: inline-flex; align-items: center; gap: 0.55rem; flex-wrap: wrap;
+    margin-block-end: clamp(1.1rem, 3vw, 2rem); padding: 0.4rem 0.75rem 0.4rem 0.6rem;
+    border: 1px solid var(--line-2); border-radius: 0.6rem;
+    font: 400 0.76rem/1.3 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-2);
+    & i { inline-size: 0.62rem; block-size: 0.62rem; border-radius: 50%; background: var(--rec); }
+    & b { font-weight: 400; color: var(--ink); }
+  }
+  .hl-hero {
+    position: relative; padding-inline: 0.12em 0.18em; margin-inline-start: -0.12em;
+    /* The stroke starts off the page, like a marker that was already moving. */
+    &::before {
+      content: ""; position: absolute; inset-block: 0; inset-inline-end: calc(100% - 0.2em); inline-size: 100vw;
+      background: var(--marker); z-index: -1;
+    }
+  }
+  .lede {
+    font-size: var(--step-1); line-height: 1.45; max-inline-size: 35rem; color: var(--ink-2);
+    & strong { color: var(--ink); }
+  }
+  .actions {
+    display: flex; flex-wrap: wrap; gap: 0.9rem 0.8rem; margin-block: 1.9rem 1.3rem;
+    @media (max-width: 30rem) {
+      & .btn { flex: 1 1 auto; }
+    }
+  }
+
+  /* The icon, opened: a navy tile whose three lines are a transcript. The
+     first line is marked, the second is plain, the third is at 55%. */
+  .hero-card {
+    position: relative; align-self: center;
+    padding: clamp(1.1rem, 3.5vw, 1.75rem); border-radius: var(--r);
+    box-shadow: 0.6rem 0.6rem 0 var(--marker), 0.6rem 0.6rem 0 2px var(--navy), 0 2.5rem 4rem -1.5rem var(--shade);
+    margin-inline-end: 0.6rem;
+    rotate: -1.2deg;
+    @media (min-width: 80rem) {
+      rotate: 2deg; translate: 0 1.5rem;
+    }
+  }
+  .rec-bar {
+    display: flex; align-items: center; gap: 0.55rem;
+    padding-block-end: 0.85rem; margin-block-end: 0.85rem; border-block-end: 1px solid var(--line);
+    font: 400 0.74rem/1 var(--mono); letter-spacing: 0.08em; color: var(--ink);
+  }
+  .rec-dot { inline-size: 0.6rem; block-size: 0.6rem; border-radius: 50%; background: var(--rec); }
+  .rec-t {
+    margin-inline-end: auto; color: var(--ink-3);
+    &::after { counter-reset: s var(--tick, 14); content: "0:" counter(s, decimal-leading-zero); }
+  }
+  .meter {
+    position: relative; inline-size: clamp(2.6rem, 16%, 4.5rem); block-size: 0.5rem;
+    border-radius: 1rem; background: var(--line); overflow: hidden;
+    & i { position: absolute; inset: 0; border-radius: inherit; transform-origin: 0 50%; }
+  }
+  .meter-mic i { background: var(--marker); box-shadow: inset 0 0 0 1px var(--line-2); scale: 0.72 1; }
+  .meter-pc i { background: var(--ink); scale: 0.46 1; }
+  .card-top { font: 500 1.2rem/1.2 var(--display); letter-spacing: -0.01em; }
+  .card-foot { margin-block-start: 0.4rem; font: 400 0.74rem/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); }
+  .tl {
+    list-style: none; padding: 0; margin-block-start: 0.3rem;
+    & li { padding-block: 0.85rem; border-block-start: 1px solid var(--line); }
+    & li:first-child { border: 0; }
+    & li:nth-child(3) .said span { color: var(--ink-3); }
+  }
+  .who {
+    font: 400 0.74rem/1.4 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); margin-block-end: 0.3rem;
+    & time { color: var(--ink); margin-inline-end: 0.5rem; }
+  }
+  .said {
+    position: relative; font: 400 clamp(1.18rem, 1rem + 0.9vw, 1.5rem)/1.32 var(--display); letter-spacing: -0.005em;
+    /* The three lines of the icon. They are only seen for a moment, when the card loads. */
+    &::before {
+      content: ""; position: absolute; inset-inline-start: 0; border-radius: 0.3rem;
+      opacity: 0; transform-origin: 0 50%; pointer-events: none;
+    }
+  }
+  .tl li:nth-child(1) .said::before { inset-block: 0; inline-size: 100%; background: var(--marker); }
+  .tl li:nth-child(2) .said::before { inset-block: 32%; inline-size: 70%; background: var(--ink); }
+  .tl li:nth-child(3) .said::before { inset-block: 32%; inline-size: 85%; background: var(--ink-3); }
+
+  /* The tape between the first screen and the page: one meeting, as nottee sees it. */
+  .tape {
+    position: relative; z-index: 1; overflow: clip;
+    background: var(--marker); color: var(--navy);
+    border-block: 2px solid var(--navy);
+    rotate: -1.3deg; scale: 1.03;
+    & div {
+      display: flex; gap: 2.2rem; inline-size: max-content; padding: 0.75rem 1rem;
+      font: 400 0.86rem/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap;
+    }
+    & span {
+      display: inline-flex; align-items: center; gap: 0.45rem;
+      &::before { content: ""; inline-size: 0.9rem; block-size: 2px; background: currentColor; margin-inline-end: 1rem; opacity: 0.45; }
+    }
+    & b { inline-size: 0.55rem; block-size: 0.55rem; border-radius: 50%; background: var(--rec); }
+  }
+
+  /* Sections in general */
+  .sec { position: relative; padding-block: var(--sec); }
+  .sec-alt { background: var(--page-alt); }
+  .sec-tight { padding-block-start: 0; }
+  .sec > .wrap > .sub { margin-block-end: clamp(2rem, 5vw, 3.5rem); }
+  .sec-head {
+    display: grid; gap: 1.1rem; margin-block-end: clamp(2rem, 5vw, 4rem);
+    @media (min-width: 62rem) {
+      /* A notebook's margin: the chapter number stands in it, the text starts after it. */
+      grid-template-columns: minmax(0, 2.4fr) minmax(0, 9.6fr); gap: 2rem; align-items: start;
+      & .kicker {
+        flex-direction: column; align-items: flex-start; gap: 0.7rem; padding-block-start: 0.6rem;
+        &::after { display: none; }
+      }
+      & .kicker .no { font-size: 5rem; line-height: 0.8; font-weight: 300; }
+    }
+  }
+  @media (min-width: 62rem) {
+    .sec > .wrap > .sub, .steps, .route, .stats, .ledger, .sec > .wrap > .onward, .need {
+      margin-inline-start: calc((100% - 2rem) * 0.2 + 2rem);
+    }
+  }
+
+  /* A cover of the notebook: navy in both themes. Chapters 02, 04 and 05 lie on one. */
+  .band {
+    color-scheme: dark; --flip: light; --screen: var(--navy-rise);
+    background: var(--band); color: var(--ink);
+    border-radius: clamp(1.5rem, 5vw, 3.5rem);
+    margin-inline: clamp(0rem, 1.2vw, 1rem);
+  }
+  /* A page in marker yellow where the page is paper; raised navy where the page is navy. */
+  .sec-mark { background: var(--mark-bg); }
+
+  /* 01 How it works */
+  .steps {
+    list-style: none; padding: 0; display: grid; counter-reset: step;
+    & li {
+      counter-increment: step;
+      display: grid; grid-template-columns: 4.9rem minmax(0, 1fr); column-gap: 1.1rem; row-gap: 0.35rem;
+      padding-block: 1.8rem; border-block-start: 1px solid var(--line-2);
+      &::before {
+        content: counter(step); grid-row: 1 / span 3; align-self: start;
+        display: grid; place-items: center; inline-size: 4.6rem; block-size: 5.6rem;
+        border-radius: 0.9rem 1.5rem 1rem 1.3rem; background: var(--marker); color: var(--navy);
+        font: italic 300 4.9rem/1 var(--display); letter-spacing: -0.04em; rotate: -4deg;
+        box-shadow: 0.3rem 0.35rem 0 var(--line-2);
+      }
+      &:nth-child(2)::before { rotate: 3deg; }
+    }
+    & .t { font: 400 0.76rem/1.4 var(--mono); letter-spacing: 0.1em; color: var(--ink-3); }
+    & h3 { font-size: clamp(1.6rem, 1.3rem + 1.2vw, 2.1rem); }
+    & p { color: var(--ink-2); }
+    @media (min-width: 62rem) {
+      grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 2.5rem; grid-template-rows: repeat(4, auto);
+      & li {
+        grid-template-columns: minmax(0, 1fr); grid-row: span 4; grid-template-rows: subgrid; row-gap: 0.6rem;
+        padding-block: 2.2rem 0; border-block-start: 2px solid var(--ink);
+        &::before { grid-row: auto; margin-block-end: 1rem; inline-size: 6.4rem; block-size: 7.6rem; font-size: 6.8rem; }
+      }
+    }
+  }
+  .readouts {
+    list-style: none; padding: 0.4rem 1.2rem; margin-block-start: clamp(2.5rem, 6vw, 4.5rem);
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1.5rem;
+    border-radius: var(--r);
+    box-shadow: 0.5rem 0.5rem 0 var(--marker), 0.5rem 0.5rem 0 2px var(--navy);
+    margin-inline-end: 0.5rem;
+    & li { display: grid; gap: 0.35rem; align-content: start; padding-block: 1rem; }
+    & li:nth-child(n + 3) { border-block-start: 1px solid var(--line); }
+    & b { font: italic 380 clamp(2.6rem, 2rem + 3vw, 4rem)/0.9 var(--display); letter-spacing: -0.03em; color: var(--accent); }
+    & span { font-size: var(--small); line-height: 1.4; color: var(--ink-2); }
+    @media (min-width: 48rem) {
+      grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 0.9rem 1.8rem;
+      & li:nth-child(n + 3) { border-block-start: 0; }
+      & li + li { border-inline-start: 1px solid var(--line); padding-inline-start: 1.5rem; }
+    }
+  }
+
+  /* 02 The transcript */
+  .duo {
+    display: grid; gap: 2.75rem;
+    @media (min-width: 62rem) {
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr); gap: 4.5rem; align-items: start;
+    }
+  }
+  /* A sketch of the app is always drawn as the icon is: on navy. */
+  .reader, .whois {
+    color-scheme: dark;
+    background: var(--screen); color: var(--ink);
+    border: 1px solid var(--line-2); border-radius: var(--r);
+    box-shadow: 0 2.5rem 4rem -1.5rem var(--shade);
+  }
+  .reader {
+    padding: clamp(1rem, 3vw, 1.6rem); container: reader / inline-size;
+    & figcaption { margin-block-start: 0.8rem; padding-block-start: 0.8rem; border-block-start: 1px solid var(--line); font-size: var(--small); line-height: 1.45; color: var(--ink-2); }
+    @media (min-width: 62rem) {
+      position: sticky; inset-block-start: 6rem;
+    }
+  }
+  .reader-top {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.2rem 1rem; margin-block-end: 0.9rem;
+    & b { font: 500 1.25rem/1.2 var(--display); }
+    & span { font: 400 0.76rem/1.4 var(--mono); letter-spacing: 0.06em; color: var(--ink-3); }
+  }
+  .wave {
+    inline-size: 100%; block-size: auto; aspect-ratio: 290 / 106;
+    border-radius: 0.6rem; background: var(--line);
+    & path { fill: none; stroke-width: 1.8; stroke-linecap: round; }
+    & .w-tick { stroke: var(--line-3); stroke-width: 0.8; }
+  }
+  .w-you { stroke: var(--marker); }
+  .w-a { stroke: var(--paper); }
+  .w-b { stroke: var(--slate); }
+  .w-rule { stroke: var(--line-2); }
+  .w-label { font: 400 7.5px var(--mono); fill: var(--ink-3); }
+  .w-loop { fill: color-mix(in oklch, var(--marker) 14%, transparent); stroke: var(--marker); stroke-width: 0.8; stroke-dasharray: 3 2; }
+  .w-head { stroke: var(--marker); stroke-width: 1.2; }
+  .lines {
+    list-style: none; padding: 0; margin-block-start: 0.6rem;
+    & li { display: grid; grid-template-columns: 2.6rem minmax(0, 1fr); column-gap: 0.6rem; padding-block: 0.8rem; border-block-start: 1px solid var(--line); }
+    & li:first-child { border: 0; }
+    & time { grid-row: span 2; font: 400 0.8rem/1.7 var(--mono); color: var(--ink-3); }
+  }
+  .sp {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.6rem; font: 600 0.92rem/1.4 var(--text);
+    &::before { content: ""; inline-size: 1.3rem; block-size: 0.34rem; border-radius: 2px; background: var(--paper); }
+    & small { font: 400 0.76rem/1.4 var(--mono); letter-spacing: 0.04em; color: var(--ink-3); }
+    & .loop { color: var(--marker); }
+  }
+  .sp-b::before { background: var(--slate); }
+  .sp-you::before { background: var(--marker); block-size: 0.55rem; }
+  .tx { font: 400 1.12rem/1.42 var(--display); color: var(--ink); margin-block-start: 0.15rem; }
+  @container reader (inline-size > 30rem) {
+    .wave { aspect-ratio: 440 / 106; }
+    .tx { font-size: 1.25rem; }
+    .lines li { grid-template-columns: 3.2rem minmax(0, 1fr); }
+  }
+
+  .points {
+    list-style: none; padding: 0; counter-reset: point;
+    & li {
+      counter-increment: point; display: grid; grid-template-columns: 2.2rem minmax(0, 1fr); gap: 0.3rem 0.4rem;
+      padding-block: 1.25rem; border-block-start: 1px solid var(--line-2);
+      &::before { content: counter(point, lower-alpha) "."; grid-row: span 2; font: italic 400 1.35rem/1.25 var(--display); color: var(--accent); }
+      &:last-child { border-block-end: 1px solid var(--line-2); }
+    }
+    & strong { font: 500 1.4rem/1.2 var(--display); letter-spacing: -0.01em; }
+    & span { color: var(--ink-2); }
+  }
+
+  /* Screenshots of the real window: paper, wherever they lie. */
+  .shot {
+    container: shot / inline-size;
+    & figcaption {
+      margin-block-start: 1.3rem; font-size: var(--small); color: var(--ink-2); max-inline-size: 40rem;
+      & b { color: var(--ink); }
+    }
+  }
+  .shot-frame, .doc .shot > img {
+    border: 2px solid var(--navy); border-radius: 0.9rem; overflow: hidden;
+    background: var(--paper);
+    box-shadow: 0.5rem 0.5rem 0 var(--marker), 0.5rem 0.5rem 0 2px var(--navy), 0 2.5rem 4rem -1.5rem var(--shade);
+  }
+  .shot-frame {
+    margin-inline-end: 0.5rem;
+    &::before {
+      content: ""; display: block; block-size: 1.7rem;
+      background:
+        radial-gradient(circle at 1.1rem 50%, var(--marker) 0.3rem, transparent 0.34rem),
+        radial-gradient(circle at 2.1rem 50%, var(--paper) 0.3rem, transparent 0.34rem),
+        radial-gradient(circle at 3.1rem 50%, var(--slate) 0.3rem, transparent 0.34rem),
+        var(--navy);
+    }
+  }
+  /* On a narrow screen a whole window would be too small to read: one part of it is shown, larger. */
+  .crop-reader { --cx: 600; --cy: 385; --cw: 730; --ch: 315; }
+  .crop-people { --cx: 714; --cy: 296; --cw: 766; --ch: 250; }
+  @container shot (inline-size < 34rem) {
+    .crop {
+      overflow: hidden; aspect-ratio: var(--cw) / var(--ch);
+      & img {
+        inline-size: calc(100% * 1920 / var(--cw)); max-inline-size: none;
+        margin-inline-start: calc(-100% * var(--cx) / var(--cw));
+        margin-block-start: calc(-100% * var(--cy) / var(--cw));
+      }
+    }
+    .narrow-only { display: inline; }
+  }
+  .shot-wide {
+    margin-block-start: clamp(3rem, 7vw, 5.5rem);
+    @media (min-width: 62rem) {
+      /* The caption stands in the margin, where the chapter numbers are. */
+      display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(0, 7.6fr) minmax(0, 2fr); gap: 2rem; align-items: end;
+      & .shot-frame { grid-column: 2; grid-row: 1; }
+      & figcaption { grid-column: 1; grid-row: 1; margin: 0 0 0.5rem; }
+    }
+  }
+
+  /* 03 Speakers */
+  .voices {
+    display: grid; gap: 3rem;
+    @media (min-width: 62rem) {
+      grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr); gap: 5rem; align-items: start;
+    }
+  }
+  .voices-copy {
+    display: grid; gap: 1.1rem; align-content: start;
+    & > p:not(.big, .caveat) { color: var(--ink-2); }
+    @media (min-width: 62rem) {
+      position: sticky; inset-block-start: 6rem;
+    }
+  }
+  .caveat {
+    margin-block-start: 0.8rem; padding: 1rem 1.1rem;
+    border: 1.5px dashed var(--line-3); border-inline-start: 0.45rem solid var(--marker); border-radius: 0 0.8rem 0.8rem 0;
+    font-size: 1rem; line-height: 1.5;
+    & b { display: block; font: 400 0.74rem/1.5 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-2); margin-block-end: 0.25rem; }
+  }
+  .voices-demo { display: grid; gap: 2.75rem; min-inline-size: 0; }
+  .whois { padding: clamp(1rem, 3vw, 1.5rem); container: whois / inline-size; }
+  .whois-h { font: 500 1.25rem/1.2 var(--display); margin-block-end: 0.4rem; }
+  .whois-foot { margin-block-start: 0.8rem; padding-block-start: 0.8rem; border-block-start: 1px solid var(--line); font-size: var(--small); line-height: 1.45; color: var(--ink-2); }
+  .whois-row {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.1rem 0.75rem; align-items: center;
+    padding-block: 0.85rem; border-block-start: 1px solid var(--line);
+    & b { font-weight: 600; }
+    & .st { grid-column: 2; font-size: var(--small); color: var(--ink-2); }
+  }
+  .chip { inline-size: 1.5rem; block-size: 0.38rem; border-radius: 2px; background: var(--paper); }
+  .chip-b { background: var(--slate); }
+  .chip-you { background: var(--marker); block-size: 0.6rem; }
+  .btns {
+    grid-column: 2; display: flex; flex-wrap: wrap; gap: 0.5rem; margin-block-start: 0.55rem;
+    & label {
+      position: relative; display: inline-flex; align-items: center; min-block-size: 2.75rem; padding-inline: 0.95rem;
+      border: 1.5px solid var(--line-3); border-radius: 0.65rem; font-weight: 600; font-size: 0.94rem; cursor: pointer;
+      transition: background-color var(--t), color var(--t), border-color var(--t);
+    }
+    & input { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; margin: 0; opacity: 0; cursor: pointer; }
+    & label:has(:focus-visible) { outline: 3px solid var(--marker); outline-offset: 2px; }
+    & label:has(.yes:checked) { background: var(--marker); border-color: var(--marker); color: var(--navy); }
+    & label:has(.no:checked) { background: var(--paper); border-color: var(--paper); color: var(--navy); }
+  }
+  /* One click confirms or rejects: the row reads its own radio buttons. */
+  .ask {
+    & .st-1, & .st-2, & .n-not { display: none; }
+    &:has(.yes:checked) {
+      & .st-0 { display: none; }
+      & .st-1 { display: block; color: var(--marker); }
+    }
+    &:has(.no:checked) {
+      & .st-0, & .n-is { display: none; }
+      & .st-2 { display: block; }
+      & .n-not { display: inline; }
+    }
+  }
+  @container whois (inline-size > 31rem) {
+    .ask { grid-template-columns: auto minmax(0, 1fr) auto; }
+    .btns { grid-column: 3; grid-row: 1 / span 2; margin: 0; }
+  }
+
+  /* 04 Where your meetings are */
+  .private {
+    display: grid; gap: 2.75rem; container: private / inline-size;
+    @media (min-width: 62rem) {
+      grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 4.5rem; align-items: start;
+    }
+  }
+  .private-say {
+    display: grid; gap: 2rem; align-content: start;
+    @media (min-width: 62rem) {
+      position: sticky; inset-block-start: 6rem;
+    }
+  }
+  .nos {
+    list-style: none; padding: 0;
+    font: 420 clamp(2.9rem, 1.4rem + 7.4vw, 6rem)/0.92 var(--display); letter-spacing: -0.035em;
+    & span { font-style: italic; font-weight: 380; color: var(--marker); }
+  }
+  .cards { display: grid; gap: 1.1rem; }
+  .card {
+    padding: 1.35rem 1.35rem 1.5rem; border-radius: 1.25rem;
+    box-shadow: 0 1.5rem 2.5rem -1.2rem var(--shade);
+    transition: box-shadow var(--t);
+    & h3 { margin-block: 0.9rem 0.45rem; font-size: 1.55rem; }
+    & p { color: var(--ink-2); font-size: 1rem; line-height: 1.55; }
+    @media (hover: hover) {
+      &:hover { box-shadow: 0.4rem 0.4rem 0 var(--marker); }
+    }
+  }
+  @container private (inline-size > 36rem) {
+    .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .card:nth-child(even) { translate: 0 1.6rem; }
+  }
+
+  /* 05 How the parts fit */
+  .parts { container: parts / inline-size; }
+  .pc { position: relative; padding: 2.1rem 0.9rem 0.9rem; border: 2px dashed var(--line-3); border-radius: 1.6rem; }
+  .pc-label {
+    position: absolute; inset-block-start: -0.85rem; inset-inline-start: 1.2rem; padding: 0.15rem 0.7rem;
+    background: var(--band); color: var(--marker);
+    font: 400 0.78rem/1.4 var(--mono); letter-spacing: 0.12em; text-transform: uppercase;
+  }
+  .chain { list-style: none; padding: 0; display: grid; }
+  /* The three parts wear the icon's three lines: paper, marker, paper at 55%. */
+  .node {
+    padding: 1.25rem; border-radius: 1.1rem; background: var(--paper); color: var(--navy);
+    & .tag { background: var(--navy); color: var(--paper); }
+    & h3 { margin-block: 0.8rem 0.4rem; font-size: 1.6rem; }
+    & p { font-size: 1rem; line-height: 1.5; }
+  }
+  .node-main { background: var(--marker); }
+  .node-last { background: var(--slate); }
+  .link {
+    position: relative; display: grid; place-items: center; align-content: center; gap: 0.3rem; block-size: 5.4rem;
+    &::before {
+      content: ""; position: absolute; inset-block: 0; inset-inline-start: calc(50% - 1px); inline-size: 2px;
+      background: repeating-linear-gradient(to bottom, var(--marker) 0 6px, transparent 6px 12px);
+    }
+    &::after {
+      content: ""; position: absolute; inset-block-end: 0; inset-inline-start: calc(50% - 0.45rem);
+      inline-size: 0.9rem; block-size: 0.6rem; background: var(--marker);
+      clip-path: polygon(0 0, 100% 0, 50% 100%);
+    }
+    & span, & small {
+      position: relative; padding: 0.18rem 0.6rem; border-radius: 0.35rem;
+      background: var(--band); font: 400 0.76rem/1.4 var(--mono); letter-spacing: 0.06em; text-align: center;
+    }
+    & span { border: 1px solid color-mix(in oklch, var(--marker) 60%, transparent); color: var(--marker); }
+    & small { color: var(--ink-2); }
+  }
+  .exits-h { margin-block: 2rem 0.9rem; font: 400 0.78rem/1.4 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-2); }
+  .exits {
+    list-style: none; padding: 0; display: grid; gap: 0.7rem;
+    & li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.15rem 0.9rem; padding: 0.9rem 1.1rem; border: 1.5px dashed var(--line-2); border-radius: 0.9rem; }
+    & b { font: 500 1.2rem/1.2 var(--display); }
+    & span { grid-column: 2; font-size: var(--small); color: var(--ink-2); }
+  }
+  /* A switch, drawn off. */
+  .sw {
+    grid-row: span 2; align-self: start; margin-block-start: 0.15rem;
+    position: relative; inline-size: 2.4rem; block-size: 1.3rem; border: 1.5px solid var(--line-3); border-radius: 2rem;
+    &::after { content: ""; position: absolute; inset: 2px auto 2px 2px; aspect-ratio: 1; border-radius: 50%; background: var(--line-3); }
+  }
+  @container parts (inline-size > 54rem) {
+    .pc { padding: 2.6rem 1.5rem 1.5rem; }
+    .chain { grid-template-columns: minmax(0, 1fr) 8.5rem minmax(0, 1.12fr) 8.5rem minmax(0, 1fr); align-items: stretch; }
+    .link {
+      block-size: auto;
+      &::before {
+        inset-block: calc(50% - 1px) auto; inset-inline: 0; inline-size: auto; block-size: 2px;
+        background: repeating-linear-gradient(to right, var(--marker) 0 6px, transparent 6px 12px);
+      }
+      &::after {
+        inset-block: calc(50% - 0.45rem) auto; inset-inline: auto 0;
+        inline-size: 0.6rem; block-size: 0.9rem; clip-path: polygon(0 0, 100% 50%, 0 100%);
+      }
+      & span { translate: 0 -1.1rem; }
+      & small { translate: 0 1.1rem; }
+    }
+    .exits { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+
+  /* 06 Tested and not tested */
+  .stats {
+    list-style: none; padding: 0; display: grid; margin-block-end: clamp(2.5rem, 6vw, 4rem);
+    & li { display: grid; grid-template-columns: minmax(0, 8.2rem) minmax(0, 1fr); gap: 1rem; align-items: center; padding-block: 1.2rem; border-block-start: 1px solid var(--line-2); }
+    & b { font: 400 clamp(3.6rem, 2rem + 7vw, 6.5rem)/0.85 var(--display); letter-spacing: -0.04em; white-space: nowrap; }
+    & small { font: italic 400 0.3em/1 var(--display); letter-spacing: 0; margin-inline-start: 0.12em; color: var(--ink-2); }
+    & span { color: var(--ink-2); font-size: 1rem; line-height: 1.45; }
+    @media (max-width: 47.99rem) {
+      & li:last-child { border-block-end: 1px solid var(--line-2); }
+    }
+    @media (min-width: 48rem) {
+      grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 2rem;
+      & li { grid-template-columns: minmax(0, 1fr); align-content: start; border-block-start: 2px solid var(--ink); padding-block-start: 1.4rem; }
+    }
+  }
+  .ledger {
+    display: grid; gap: 1.25rem;
+    @media (min-width: 48rem) {
+      grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start;
+    }
+  }
+  .page {
+    padding: clamp(1.2rem, 3.5vw, 2rem); border-radius: var(--r);
+    border: 2px solid var(--ink); background-color: var(--raise);
+    & h3 { font-size: clamp(1.8rem, 1.5rem + 1.2vw, 2.4rem); margin-block-end: 0.8rem; }
+    & ul { list-style: none; padding: 0; }
+    & li {
+      position: relative; display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); gap: 0.85rem;
+      padding-block: 0.85rem; border-block-start: 1px solid var(--line); line-height: 1.5;
+      &::before { content: ""; inline-size: 1.4rem; block-size: 1.4rem; margin-block-start: 0.12rem; border-radius: 0.35rem; }
+    }
+  }
+  .page-yes {
+    box-shadow: 0.45rem 0.45rem 0 var(--marker), 0.45rem 0.45rem 0 2px var(--ink);
+    & li::before { background: var(--marker); box-shadow: inset 0 0 0 1.5px var(--navy); }
+    & li::after {
+      content: ""; position: absolute; inset-block-start: 1.22rem; inset-inline-start: 0.42rem;
+      inline-size: 0.55rem; block-size: 0.85rem; border: solid var(--navy); border-width: 0 0.17rem 0.17rem 0;
+      rotate: 40deg; translate: 0 -0.1rem;
+    }
+  }
+  .page-no {
+    border-style: dashed; border-color: var(--line-3); background-color: transparent;
+    & h3 { font-style: italic; font-weight: 400; }
+    & li::before { content: "?"; display: grid; place-items: center; border: 1.5px dashed var(--line-3); font: 400 0.82rem/1 var(--mono); color: var(--ink-2); }
+  }
+  .page-note { margin-block-start: 0.9rem; padding-block-start: 0.9rem; border-block-start: 1px solid var(--line); font-size: var(--small); font-weight: 600; }
+
+  /* 07 What you need */
+  .need {
+    list-style: none; padding: 0; display: grid;
+    & li { display: grid; gap: 0.3rem; align-content: start; padding-block: 1.3rem 1.6rem; border-block-start: 2px solid var(--ink); }
+    & i {
+      font: 420 clamp(3.4rem, 2.2rem + 5.5vw, 5.75rem)/0.95 var(--display); letter-spacing: -0.035em; word-spacing: 0.02em;
+      white-space: nowrap; color: var(--accent); margin-block-end: 0.5rem;
+    }
+    & b { font: 500 1.45rem/1.2 var(--display); letter-spacing: -0.01em; }
+    & span { color: var(--ink); }
+    @media (min-width: 40rem) {
+      grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2.5rem;
+    }
+  }
+
+  /* 08 Install */
+  .route {
+    position: relative; list-style: none; padding: 0; counter-reset: stop; max-inline-size: 46rem;
+    &::before, &::after {
+      content: ""; position: absolute; inset-block: 1.4rem; inset-inline-start: calc(1.375rem - 1.5px); inline-size: 3px; border-radius: 3px;
+    }
+    &::before { background: var(--line-2); }
+    &::after { background: var(--accent); transform-origin: 50% 0; }
+    & li {
+      counter-increment: stop; position: relative; z-index: 1;
+      display: grid; grid-template-columns: 2.75rem minmax(0, 1fr); column-gap: 1.1rem; padding-block-end: 2.2rem;
+      &::before {
+        content: counter(stop); grid-row: 1 / span 4;
+        display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; border-radius: 0.8rem;
+        background: var(--page); border: 2px solid var(--ink); color: var(--ink);
+        font: 400 1rem/1 var(--mono);
+      }
+      &:last-child { padding-block-end: 0; }
+      &.last::before { background: var(--marker); border-color: var(--navy); color: var(--navy); }
+    }
+    & h3 { grid-column: 2; font-size: clamp(1.5rem, 1.3rem + 0.9vw, 1.9rem); padding-block: 0.4rem 0.35rem; }
+    & p { grid-column: 2; color: var(--ink-2); }
+    & a { color: var(--ink); font-weight: 600; }
+    & .aside {
+      margin-block-start: 0.8rem; padding: 0.75rem 0.95rem;
+      border-inline-start: 0.4rem solid var(--marker); border-radius: 0 0.7rem 0.7rem 0;
+      background: var(--raise); font-size: 1rem; color: var(--ink);
+    }
+  }
+
+  /* 09 Questions: one open at a time (details with a shared name). */
+  .faq {
+    & details { border-block-start: 1.5px solid var(--ink); }
+    & details:last-child { border-block-end: 1.5px solid var(--ink); }
+    & summary {
+      display: grid; grid-template-columns: minmax(0, 1fr) 2.5rem; align-items: center; gap: 1rem;
+      min-block-size: 4rem; padding-block: 0.9rem; cursor: pointer; list-style: none;
+      font: 480 clamp(1.3rem, 1.15rem + 0.7vw, 1.65rem)/1.2 var(--display); letter-spacing: -0.012em;
+      &::-webkit-details-marker { display: none; }
+      &::after {
+        content: ""; inline-size: 2.5rem; block-size: 2.5rem; border-radius: 50%;
+        background:
+          linear-gradient(var(--navy), var(--navy)) center / 1rem 2px no-repeat,
+          linear-gradient(var(--navy), var(--navy)) center / 2px 1rem no-repeat,
+          var(--marker);
+        transition: rotate var(--t);
+      }
+    }
+    & details[open] summary::after { rotate: 45deg; }
+    & .a { padding-block-end: 1.5rem; max-inline-size: 42rem; color: var(--ink-2); }
+    @supports (interpolate-size: allow-keywords) {
+      & details { interpolate-size: allow-keywords; }
+      & details::details-content { block-size: 0; overflow: clip; transition: block-size calc(var(--t) * 1.4) ease, content-visibility calc(var(--t) * 1.4) allow-discrete; }
+      & details[open]::details-content { block-size: auto; }
+    }
+  }
+  @media (min-width: 62rem) {
+    .faq-grid {
+      display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: 4.5rem; align-items: start;
+      & .sec-head { grid-template-columns: minmax(0, 1fr); position: sticky; inset-block-start: 6rem; margin: 0; }
+    }
+  }
+
+  /* The last word: a full marker block, and the file you keep. */
+  .cta {
+    position: relative; overflow: clip;
+    color-scheme: light; --flip: dark;
+    background: var(--marker); color: var(--navy);
+    padding-block: clamp(3.75rem, 8vw, 6rem);
+    & h2 { font-size: clamp(3rem, 1rem + 10.5vw, 7rem); line-height: 0.92; max-inline-size: 12ch; letter-spacing: -0.04em; }
+    & h2 em { display: block; }
+    & .actions { margin-block: clamp(2rem, 5vw, 3rem) 1.6rem; }
+    & .fine { color: var(--navy); max-inline-size: 36rem; }
+    & .fine + .fine { margin-block-start: 0.5rem; }
+    & a:not(.btn) { text-decoration-color: var(--navy); }
+    @media (hover: hover) {
+      & a:not(.btn):hover { background: var(--navy); color: var(--marker); }
+    }
+  }
+  .cta-grid {
+    display: grid; gap: 3rem;
+    @media (min-width: 62rem) {
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr); gap: 4rem; align-items: center;
+    }
+  }
+  .md {
+    min-inline-size: 0; margin-inline-end: 0.6rem;
+    & pre {
+      padding: 1.3rem 1.2rem 1.2rem; border: 2px solid var(--navy); border-radius: 0.4rem 1.6rem 0.4rem 0.4rem;
+      background: var(--paper); color: var(--navy);
+      box-shadow: 0.6rem 0.6rem 0 var(--navy);
+      font: 400 0.9rem/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+    }
+    & pre b { font-weight: 400; background: var(--marker); padding: 0.1em 0.3em; margin-inline: -0.3em; border-radius: 0.2em; }
+    & pre i { font-style: normal; color: var(--navy-soft); }
+    & figcaption { margin-block-start: 1.5rem; font-size: var(--small); color: var(--navy); }
+  }
+
+  /* Footer: the back cover. */
+  .foot {
+    position: relative; overflow: clip;
+    color-scheme: dark;
+    background: var(--navy-deep); color: var(--ink);
+    padding-block: clamp(2.5rem, 5vw, 4rem) 2rem;
+    font-size: 1rem;
+    & nav { display: grid; gap: 0.15rem; align-content: start; justify-items: start; }
+    & nav a {
+      display: inline-flex; align-items: center; min-block-size: 2.75rem; text-decoration-color: transparent; line-height: 1.3;
+      @media (min-width: 80rem) and (pointer: fine) {
+        min-block-size: 2.1rem;
+      }
+    }
+  }
+  .foot-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem 1.25rem;
+    @media (min-width: 48rem) {
+      grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); gap: 3rem;
+    }
+  }
+  .foot-brand {
+    grid-column: 1 / -1;
+    display: grid; gap: 1rem; align-content: start; max-inline-size: 26rem; color: var(--ink-2);
+    & .logo { inline-size: 2.75rem; block-size: 2.75rem; }
+    @media (min-width: 48rem) {
+      grid-column: auto;
+    }
+  }
+  /* Room for the dock under the last lines of the page. */
+  @media (max-width: 79.99rem) {
+    .home .foot { padding-block-end: calc(5.25rem + env(safe-area-inset-bottom, 0px)); }
+  }
+  .foot-h { font: 400 0.76rem/1.4 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); margin-block-end: 0.3rem; }
+  /* The name, as large as the page is wide, drawn in outline. */
+  .foot-word {
+    margin-block-start: clamp(2rem, 6vw, 4rem);
+    font: italic 300 clamp(5.5rem, 31vw, 24rem)/0.86 var(--display); letter-spacing: -0.05em; text-align: center;
+    color: color-mix(in oklch, var(--paper) 16%, var(--navy-deep));
+    white-space: nowrap; user-select: none; pointer-events: none;
+    @supports (-webkit-text-stroke: 1px red) {
+      /* The fill hides the lines where parts of a letter overlap. */
+      color: var(--navy-deep); -webkit-text-stroke: 3px var(--line-3); paint-order: stroke fill;
+    }
+  }
 }
-.top nav { margin-left: auto; display: flex; gap: 1.4rem; align-items: center; flex-wrap: wrap; }
-.top nav a { color: var(--ink); text-decoration: none; font-size: 0.97rem; }
-.top nav a:hover, .top nav a[aria-current] { box-shadow: inset 0 -0.55em 0 color-mix(in srgb, var(--marker) 80%, transparent); }
-.btn {
-  display: inline-block; text-decoration: none; font-weight: 600;
-  padding: 0.7rem 1.15rem; border-radius: 9px;
-  border: 1.5px solid var(--ink); color: var(--ink); background: transparent;
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+
+/* -------------------------------------- the guide (docs/guide/) and 404.html */
+@layer guide {
+  .guide {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; padding-block: 1.5rem 4rem; align-items: start;
+    @media (min-width: 60rem) {
+      grid-template-columns: 15rem minmax(0, 1fr); gap: 3.5rem; padding-block: 3rem 5rem;
+    }
+  }
+  .side {
+    border: 1px solid var(--line-2); border-radius: 0.9rem; background: var(--raise); padding: 0.4rem;
+    font-size: 1rem;
+    & ol { list-style: none; margin: 0; padding: 0; counter-reset: page; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    & li { counter-increment: page; }
+    & a {
+      display: grid; grid-template-columns: 2rem 1fr; align-items: baseline;
+      min-block-size: 2.75rem; padding: 0.55rem 0.6rem; border-radius: 0.6rem; text-decoration: none; line-height: 1.3;
+      &::before { content: "0" counter(page); font: 400 0.78rem/1.9 var(--mono); color: var(--ink-3); }
+    }
+    & a[aria-current] {
+      background: var(--marker); color: var(--navy); font-weight: 600;
+      &::before { color: var(--navy); }
+    }
+    & .more {
+      display: none; margin-block-start: 1.4rem; padding-block-start: 1rem; border-block-start: 1px solid var(--line-2);
+      & a { display: flex; align-items: center; color: var(--ink-2); }
+      & a::before { content: none; }
+    }
+    @media (min-width: 60rem) {
+      position: sticky; inset-block-start: 1.5rem;
+      border: 0; border-radius: 0; background: none; padding: 0;
+      & ol { grid-template-columns: minmax(0, 1fr); }
+      & .more { display: grid; }
+    }
+    @media (min-width: 80rem) {
+      inset-block-start: 5.75rem;
+    }
+  }
+
+  .doc {
+    max-inline-size: 46rem; min-inline-size: 0;
+    & .kicker::after { display: none; }
+    & h1 { font-size: clamp(2.5rem, 1.6rem + 4vw, 4.25rem); line-height: 1; margin-block: 0.9rem 1rem; }
+    & .lede { max-inline-size: none; margin-block-end: 2.5rem; }
+    & h2 {
+      font-size: clamp(1.7rem, 1.5rem + 1vw, 2.2rem); line-height: 1.1; letter-spacing: -0.02em; word-spacing: 0; max-inline-size: none;
+      margin-block: 3rem 0.9rem; padding-block-start: 1.3rem; border-block-start: 2px solid var(--ink);
+    }
+    & h3 { font-size: 1.3rem; margin-block: 2rem 0.6rem; }
+    & p { margin-block-end: 1rem; }
+    & p, & li { max-inline-size: 42rem; }
+    & ol, & ul { padding-inline-start: 1.3rem; margin-block-end: 1rem; }
+    & li { margin-block-end: 0.45rem; }
+    & li::marker { color: var(--ink-3); }
+    & code, & kbd, & pre { font-family: var(--mono); font-size: 0.9em; }
+    & code { background: var(--line); padding: 0.1em 0.35em; border-radius: 0.3em; overflow-wrap: anywhere; }
+    & pre {
+      color-scheme: dark; background: var(--screen); color: var(--ink);
+      padding: 1.1rem 1.25rem; border-radius: 0.9rem; overflow-x: auto; line-height: 1.6; margin-block: 1.25rem;
+    }
+    & pre code { background: none; padding: 0; overflow-wrap: normal; }
+    & kbd { border: 1px solid var(--line-2); border-block-end-width: 2px; background: var(--raise); padding: 0.05em 0.4em; border-radius: 0.3em; white-space: nowrap; }
+    & figure { margin-block: 2rem 2.5rem; }
+    & .shot > img { margin-inline-end: 0.5rem; max-inline-size: calc(100% - 0.5rem); }
+    & table { border-collapse: collapse; inline-size: 100%; font-size: 1rem; }
+    & th, & td { text-align: start; padding: 0.65rem 0.9rem 0.65rem 0; border-block-end: 1px solid var(--line); vertical-align: top; }
+    & th { font-weight: 600; border-block-end: 2px solid var(--ink); }
+    & .keys {
+      padding: 0; columns: 1;
+      & li { list-style: none; break-inside: avoid; display: flex; justify-content: space-between; gap: 1rem; border-block-end: 1px dashed var(--line-2); padding-block: 0.4rem; }
+      @media (min-width: 60rem) {
+        columns: 2; column-gap: 2.5rem;
+      }
+    }
+  }
+  .note {
+    border-inline-start: 0.45rem solid var(--marker); background: var(--raise);
+    padding: 0.9rem 1.2rem; border-radius: 0 0.8rem 0.8rem 0; margin-block: 1.5rem;
+    & p { margin: 0; }
+    &.warn { border-inline-start-color: var(--ink); background-image: repeating-linear-gradient(135deg, var(--line) 0 1.5px, transparent 1.5px 9px); }
+  }
+  .tablewrap { overflow-x: auto; margin-block: 1.5rem; }
+  .pager {
+    display: flex; justify-content: space-between; gap: 1rem;
+    margin-block-start: 4rem; padding-block-start: 1.5rem; border-block-start: 2px solid var(--ink);
+    & a {
+      text-decoration: none; padding: 0.3rem 0.4rem; min-block-size: 2.75rem;
+      @media (hover: hover) {
+        &:hover small { color: var(--navy); }
+      }
+    }
+    & small { display: block; font: 400 0.78rem/1.5 var(--mono); color: var(--ink-3); text-transform: uppercase; letter-spacing: 0.08em; }
+    & b { font: 500 1.3rem/1.2 var(--display); }
+    & .next { text-align: end; margin-inline-start: auto; }
+  }
+
+  /* The not-found page (404.html): one marker block, as high as the window. */
+  .lost {
+    min-block-size: 100svh; display: grid; grid-template-rows: auto 1fr;
+    & .cta { display: grid; align-content: center; }
+    & .cta .wrap { inline-size: 100%; display: grid; gap: 1.5rem; justify-items: start; }
+    & .kicker { color: var(--navy); }
+    & .kicker::after { display: none; }
+    & h1 { font-size: clamp(2.6rem, 1rem + 8vw, 6.5rem); line-height: 1.1; max-inline-size: 14ch; }
+    & .hl { background: var(--navy); color: var(--marker); }
+    & .actions { margin-block: 0.5rem 0; }
+  }
 }
-.btn:hover { transform: translate(-2px, -2px); box-shadow: 4px 4px 0 var(--ink); }
-.btn.primary { background: var(--ink); color: var(--paper); }
-.btn.primary:hover { box-shadow: 4px 4px 0 var(--marker); }
-.top .btn { padding: 0.45rem 0.85rem; font-size: 0.95rem; }
 
-/* ---------- Landing ---------- */
-.hero { padding: 4.5rem 0 3rem; position: relative; overflow: hidden; }
-.rec {
-  display: inline-flex; align-items: center; gap: 0.6rem;
-  font: 400 0.85rem/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted);
-}
-.rec i { width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--rec); animation: blink 1.6s steps(2, jump-none) infinite; }
-@keyframes blink { 50% { opacity: 0.25; } }
-h1, h2, h3 { font-family: var(--display); font-weight: 600; line-height: 1.08; letter-spacing: -0.02em; margin: 0; }
-.hero h1 {
-  font-size: clamp(2.6rem, 6vw, 4.7rem);
-  font-variation-settings: "opsz" 144;
-  max-width: 14ch; margin: 1.3rem 0 1.5rem;
-}
-.hl {
-  background: linear-gradient(100deg, transparent 1%, var(--marker) 3%, var(--marker) 96%, transparent 99%) no-repeat 0 62% / 0% 0.62em;
-  color: inherit;
-  -webkit-box-decoration-break: clone; box-decoration-break: clone;
-  animation: swipe 0.9s 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
-}
-@media (prefers-color-scheme: dark) { .hl { color: #1b2233; background-size: 0% 1.05em; background-position: 0 50%; } }
-@keyframes swipe { to { background-size: 100% 0.62em; } }
-@media (prefers-color-scheme: dark) { @keyframes swipe { to { background-size: 100% 1.05em; } } }
-.lede { font-size: clamp(1.1rem, 1.6vw, 1.32rem); max-width: 36rem; color: var(--muted); margin: 0 0 2rem; }
-.lede strong { color: var(--ink); font-weight: 600; }
-.actions { display: flex; gap: 0.9rem; flex-wrap: wrap; align-items: center; }
-.fine { font-size: 0.88rem; color: var(--muted); margin-top: 1rem; }
+/* ----------------------------------------------------------------- motion */
+@layer motion {
+  @keyframes sweep { from { --sweep: 0%; } to { --sweep: 100%; } }
+  @keyframes seen { from { --seen: 0; } to { --seen: 1; } }
+  @keyframes tick { from { --tick: 0; } to { --tick: 14; } }
+  @keyframes stroke-in { from { scale: 0 1; } to { scale: 1 1; } }
+  @keyframes bar { 0% { opacity: 1; scale: 0 1; } 38% { opacity: 1; scale: 1 1; } 68% { opacity: 1; scale: 1 1; } 100% { opacity: 0; scale: 1 1; } }
+  @keyframes ink-in { 0%, 55% { opacity: 0; } 100% { opacity: 1; } }
+  @keyframes pulse { 0%, 55% { opacity: 1; } 75% { opacity: 0.25; } 100% { opacity: 1; } }
+  @keyframes level { from { scale: 0.18 1; } }
+  @keyframes flow-y { to { background-position: 0 96px; } }
+  @keyframes flow-x { to { background-position: 96px 0; } }
+  @keyframes grow-x { from { scale: 0 1; } to { scale: 1 1; } }
+  @keyframes grow-y { from { scale: 1 0; } to { scale: 1 1; } }
+  @keyframes rise { from { opacity: 0.25; translate: 0 2.2rem; } }
+  @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes dock-in { from { opacity: 0; translate: 0 160%; } }
+  @keyframes lean { to { rotate: -2.5deg; translate: 0 -2.5rem; } }
+  @keyframes tape { from { translate: 0 0; } to { translate: -42% 0; } }
+  @keyframes head { from { translate: -200px 0; } to { translate: 0 0; } }
+  @keyframes spy {
+    0%, 0.4%, 99.6%, 100% { background-color: transparent; color: inherit; --num: var(--marker); }
+    0.41%, 99.59% { background-color: var(--marker); color: var(--navy); --num: var(--navy); }
+  }
+  @keyframes now {
+    0%, 0.4%, 99.6%, 100% { opacity: 0; }
+    0.41%, 99.59% { opacity: 1; }
+  }
 
-.hero-grid { display: grid; grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr); gap: 3rem; align-items: center; }
-.shot {
-  position: relative; margin: 0;
-  border: 1.5px solid var(--ink); border-radius: 12px; overflow: hidden; background: var(--surface);
-  box-shadow: 10px 10px 0 var(--marker), 10px 10px 0 1.5px var(--ink);
-  transform: rotate(1.1deg);
-}
-.shot::before {
-  content: "● ● ●"; display: block; font-size: 0.55rem; letter-spacing: 0.3em; color: var(--muted);
-  padding: 0.55rem 0.8rem; border-bottom: 1px solid var(--line); background: var(--paper);
-}
-.shot figcaption, .cap { font-size: 0.85rem; color: var(--muted); padding: 0.6rem 0.9rem; border-top: 1px solid var(--line); background: var(--paper); }
-.hero .shot { animation: rise 0.9s 0.2s both cubic-bezier(0.2, 0.7, 0.2, 1); }
-@keyframes rise { from { opacity: 0; transform: translateY(24px) rotate(2.5deg); } }
+  /* Which chapter is on screen. Each chapter is a timeline; its link in the
+     list of chapters and its name in the dock listen to it. This is state,
+     not movement, so it also runs when less motion is asked for. */
+  @supports (animation-timeline: view()) and (timeline-scope: --a) {
+    body { timeline-scope: --how, --transcript, --voices, --privacy, --parts, --tested, --need, --install, --faq; }
+    .sec[id] { view-timeline-axis: block; view-timeline-inset: 49.75% 49.75%; }
+    #how { view-timeline-name: --how; }
+    #transcript { view-timeline-name: --transcript; }
+    #voices { view-timeline-name: --voices; }
+    #privacy { view-timeline-name: --privacy; }
+    #parts { view-timeline-name: --parts; }
+    #tested { view-timeline-name: --tested; }
+    #need { view-timeline-name: --need; }
+    #install { view-timeline-name: --install; }
+    #faq { view-timeline-name: --faq; }
+    .sheet ol a { animation: spy linear both; }
+    .sheet a[href="#how"] { animation-timeline: --how; }
+    .sheet a[href="#transcript"] { animation-timeline: --transcript; }
+    .sheet a[href="#voices"] { animation-timeline: --voices; }
+    .sheet a[href="#privacy"] { animation-timeline: --privacy; }
+    .sheet a[href="#parts"] { animation-timeline: --parts; }
+    .sheet a[href="#tested"] { animation-timeline: --tested; }
+    .sheet a[href="#need"] { animation-timeline: --need; }
+    .sheet a[href="#install"] { animation-timeline: --install; }
+    .sheet a[href="#faq"] { animation-timeline: --faq; }
+    /* The name of the chapter being read, in the dock (not on the narrowest screens). */
+    @media (min-width: 22.5rem) and (max-width: 79.99rem) {
+      .now { display: grid; }
+      .now span { animation: now linear both; }
+      .now .now-how { animation-timeline: --how; }
+      .now .now-transcript { animation-timeline: --transcript; }
+      .now .now-voices { animation-timeline: --voices; }
+      .now .now-privacy { animation-timeline: --privacy; }
+      .now .now-parts { animation-timeline: --parts; }
+      .now .now-tested { animation-timeline: --tested; }
+      .now .now-need { animation-timeline: --need; }
+      .now .now-install { animation-timeline: --install; }
+      .now .now-faq { animation-timeline: --faq; }
+    }
+  }
 
-/* The tape: a strip of timecodes under the hero. */
-.tape {
-  border-block: 1.5px solid var(--ink); background: var(--surface);
-  font: 400 0.82rem/1 var(--mono); color: var(--muted); overflow: hidden; white-space: nowrap;
-}
-.tape div { display: inline-block; padding: 0.7rem 0; animation: roll 60s linear infinite; }
-.tape span { margin: 0 1.4rem; }
-.tape b { color: var(--rec); font-weight: 400; }
-@keyframes roll { to { transform: translateX(-50%); } }
+  @media (prefers-reduced-motion: no-preference) {
+    /* On load: the marker crosses the headline, the icon's three lines become
+       a transcript, the recorder counts to 0:14. Each runs once and stops. */
+    .hl-hero {
+      animation: sweep 0.75s cubic-bezier(0.6, 0, 0.2, 1) 0.45s both;
+      &::before { transform-origin: 0 50%; animation: stroke-in 0.35s cubic-bezier(0.5, 0, 0.8, 0.6) 0.12s both; }
+    }
+    .hero-card {
+      & .said::before { animation: bar 1.05s cubic-bezier(0.3, 0, 0.2, 1) 0.1s both; }
+      & .said > span { animation: ink-in 1.05s ease 0.1s both; }
+      & li:nth-child(2) .said::before, & li:nth-child(2) .said > span { animation-delay: 0.18s; }
+      & li:nth-child(3) .said::before, & li:nth-child(3) .said > span { animation-delay: 0.26s; }
+      & .rec-t::after { animation: tick 1.5s steps(14) 0.2s both; }
+      & .meter i { animation: level 0.55s ease-in-out 7 alternate both; }
+      & .meter-pc i { animation-duration: 0.7s; }
+    }
+    .rec i, .rec-dot { animation: pulse 1.8s ease-in-out 4; }
 
-section { padding: 5rem 0; }
-.kicker { font: 400 0.82rem/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin-bottom: 0.9rem; }
-h2 { font-size: clamp(1.9rem, 4vw, 3.1rem); max-width: 20ch; font-variation-settings: "opsz" 96; }
-h2 em { font-style: italic; font-weight: 500; }
-.sub { color: var(--muted); max-width: 40rem; margin: 1rem 0 0; font-size: 1.1rem; }
+    @supports (animation-timeline: view()) {
+      /* Reading progress: a marker line along the top edge. */
+      .progress {
+        display: block; position: fixed; z-index: 60; inset: 0 0 auto 0; block-size: 4px;
+        margin-block-start: env(safe-area-inset-top, 0px);
+        background: var(--marker); transform-origin: 0 50%;
+        box-shadow: 0 1px 0 color-mix(in oklch, var(--navy) 50%, transparent);
+        animation: grow-x linear both; animation-timeline: scroll(root block);
+      }
+      .tape div { animation: tape linear both; animation-timeline: view(block); }
+      .hero-card { animation: lean linear both; animation-timeline: scroll(root block); animation-range: 0 100vh; }
 
-.steps { counter-reset: step; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin-top: 3rem; border: 1.5px solid var(--ink); border-radius: 14px; background: var(--surface); overflow: hidden; }
-.steps li { list-style: none; padding: 1.8rem 1.6rem 2rem; border-right: 1px solid var(--line); counter-increment: step; }
-.steps li:last-child { border-right: 0; }
-.steps li::before { content: "00:0" counter(step); font: 400 0.85rem var(--mono); color: var(--rec); display: block; margin-bottom: 0.9rem; }
-.steps { padding: 0; }
-.steps h3 { font-size: 1.35rem; margin-bottom: 0.5rem; }
-.steps p { margin: 0; color: var(--muted); font-size: 0.98rem; }
+      /* A heading that comes into view sets --seen; the marker then crosses
+         its phrase once, in its own time, and is never left half-way. */
+      .sec-head { animation: seen step-end both; animation-timeline: view(block); animation-range: entry 0% cover 22%; }
+      .scrub { --sweep: calc(var(--seen) * 100%); transition: --sweep 0.7s cubic-bezier(0.6, 0, 0.2, 1); }
 
-/* A transcript, set the way the app sets one. */
-.duo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 3.5rem; align-items: start; }
-.script { border: 1.5px solid var(--ink); border-radius: 14px; background: var(--surface); padding: 0.4rem 0; transform: rotate(-0.7deg); box-shadow: -8px 8px 0 color-mix(in srgb, var(--line) 80%, transparent); }
-.script .wave { display: block; width: 100%; height: auto; border-bottom: 1px solid var(--line); }
-.script p { margin: 0; padding: 0.85rem 1.3rem; display: grid; grid-template-columns: 3.2rem 1fr; gap: 0.2rem 0.6rem; border-bottom: 1px dashed var(--line); }
-.script p:last-of-type { border-bottom: 0; }
-.script time { font: 400 0.8rem/1.9 var(--mono); color: var(--muted); grid-row: span 2; }
-.script b { font-weight: 600; font-size: 0.92rem; }
-.script b small { font: 400 0.72rem var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 0.1em 0.55em; margin-left: 0.4rem; }
-.script span { font-family: var(--display); font-size: 1.12rem; line-height: 1.45; grid-column: 2; }
-.me { color: var(--me); } .sa { color: var(--a); } .sb { color: var(--b); }
-.script .cap { border-radius: 0 0 12px 12px; }
-.points { margin: 2rem 0 0; padding: 0; }
-.points li { list-style: none; padding: 1rem 0 1rem 1.6rem; border-top: 1px solid var(--line); position: relative; }
-.points li::before { content: ""; position: absolute; left: 0; top: 1.55rem; width: 0.75rem; height: 0.45rem; background: var(--marker); border-radius: 2px; }
-.points strong { display: block; font-weight: 600; }
-.points span { color: var(--muted); font-size: 0.98rem; }
+      .reveal { animation: rise linear both; animation-timeline: view(block); animation-range: entry 0% cover 14%; }
+      .w-head { animation: head linear both; animation-timeline: view(block); animation-range: entry 60% cover 45%; }
+      .route::after { animation: grow-y linear both; animation-timeline: view(block); animation-range: cover 18% cover 62%; }
+      /* The dashes between the parts move while the page moves, and rest when it rests. */
+      .link::before { animation: flow-y linear both; animation-timeline: view(block); }
+      @container parts (inline-size > 54rem) {
+        .link::before { animation-name: flow-x; }
+      }
 
-.dark { background: #161b28; color: #e9edf5; --muted: #a3aec4; --line: #2e3750; --ink: #e9edf5; --surface: #1e2536; --action: #9db0ff; }
-.local { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 1.2rem; margin-top: 3rem; }
-.card { border: 1px solid var(--line); border-radius: 14px; padding: 1.5rem; background: var(--surface); grid-column: span 4; }
-.card.wide { grid-column: span 8; }
-.card h3 { font-size: 1.3rem; margin-bottom: 0.5rem; }
-.card p { margin: 0; color: var(--muted); font-size: 0.98rem; }
-.card .tag { font: 400 0.75rem var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--marker); display: block; margin-bottom: 0.8rem; }
-.flow { font: 400 0.82rem/1.5 var(--mono); color: #cdd6ea; margin: 1.2rem 0 0; white-space: pre; overflow-x: auto; }
+      @media (min-width: 80rem) {
+        /* On the first screen the header has no ground; it gets one when the page has moved. */
+        .home .top::before { animation: fade-in linear both; animation-timeline: scroll(root block); animation-range: 0 7rem; }
+      }
+      @media (max-width: 79.99rem) {
+        /* The dock waits until the first screen, which has its own download button, is leaving. */
+        .dock { animation: dock-in linear both; animation-timeline: scroll(root block); animation-range: 2rem 16rem; }
+        .dock:focus-within { animation: none; }
+      }
+    }
+  }
 
-.honest { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0; border: 1.5px solid var(--ink); border-radius: 14px; overflow: hidden; margin-top: 3rem; background: var(--surface); }
-.honest > div { padding: 1.8rem; }
-.honest > div + div { border-left: 1.5px solid var(--ink); background: repeating-linear-gradient(135deg, transparent 0 10px, color-mix(in srgb, var(--rec) 7%, transparent) 10px 11px); }
-.honest h3 { font-size: 1.3rem; margin-bottom: 1rem; }
-.honest ul { margin: 0; padding-left: 1.1rem; }
-.honest li { margin-bottom: 0.55rem; font-size: 0.98rem; }
-
-.need { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.2rem; margin-top: 2.5rem; }
-.need div { border-top: 3px solid var(--ink); padding-top: 0.9rem; }
-.need b { display: block; font-family: var(--display); font-size: 1.25rem; font-weight: 600; }
-.need span { color: var(--muted); font-size: 0.95rem; }
-
-.cta { text-align: center; padding: 6rem 0; }
-.cta h2 { margin: 0 auto 1.6rem; max-width: 16ch; }
-.cta .actions { justify-content: center; }
-
-footer { border-top: 1.5px solid var(--ink); padding: 2.5rem 0 3.5rem; font-size: 0.93rem; color: var(--muted); }
-footer .wrap { display: flex; gap: 2rem; flex-wrap: wrap; justify-content: space-between; }
-footer a { color: var(--ink); }
-footer nav { display: flex; gap: 1.3rem; flex-wrap: wrap; }
-
-/* ---------- Guide ---------- */
-.guide { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 3.5rem; padding-top: 3rem; padding-bottom: 5rem; align-items: start; }
-.side { position: sticky; top: 5.5rem; font-size: 0.97rem; }
-.side ol { list-style: none; margin: 0; padding: 0; counter-reset: page; }
-.side li { counter-increment: page; }
-.side a { display: grid; grid-template-columns: 2rem 1fr; padding: 0.5rem 0.6rem; border-radius: 7px; color: var(--ink); text-decoration: none; }
-.side a::before { content: "0" counter(page); font: 400 0.78rem/1.9 var(--mono); color: var(--muted); }
-.side a:hover { background: color-mix(in srgb, var(--line) 50%, transparent); }
-.side a[aria-current] { background: var(--marker); color: #1b2233; font-weight: 600; }
-.side a[aria-current]::before { color: #1b2233; }
-.side .more { margin-top: 1.4rem; padding-top: 1rem; border-top: 1px solid var(--line); display: grid; gap: 0.4rem; }
-.side .more a { display: block; padding: 0.2rem 0.6rem; color: var(--muted); }
-.side .more a::before { content: none; }
-
-.doc { max-width: 46rem; min-width: 0; }
-.doc h1 { font-size: clamp(2.2rem, 5vw, 3.4rem); font-variation-settings: "opsz" 120; margin-bottom: 1rem; }
-.doc .lede { max-width: none; margin-bottom: 2.5rem; }
-.doc h2 { font-size: 1.75rem; margin: 3rem 0 0.9rem; max-width: none; padding-top: 1.2rem; border-top: 1px solid var(--line); }
-.doc h3 { font-size: 1.25rem; margin: 2rem 0 0.6rem; letter-spacing: -0.01em; }
-.doc p, .doc li { max-width: 42rem; }
-.doc li { margin-bottom: 0.45rem; }
-.doc ol, .doc ul { padding-left: 1.3rem; }
-.doc figure { margin: 2rem 0; }
-.doc .shot { transform: none; box-shadow: 7px 7px 0 var(--marker), 7px 7px 0 1.5px var(--ink); }
-.note { border-left: 4px solid var(--marker); background: var(--surface); padding: 0.9rem 1.2rem; border-radius: 0 10px 10px 0; margin: 1.5rem 0; }
-.note.warn { border-left-color: var(--rec); }
-.note p { margin: 0; }
-.note strong { font-weight: 600; }
-.tablewrap { overflow-x: auto; margin: 1.5rem 0; }
-table { border-collapse: collapse; width: 100%; font-size: 0.97rem; }
-th, td { text-align: left; padding: 0.65rem 0.9rem 0.65rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { font-weight: 600; border-bottom: 1.5px solid var(--ink); white-space: nowrap; }
-.pager { display: flex; justify-content: space-between; gap: 1rem; margin-top: 4rem; padding-top: 1.5rem; border-top: 1.5px solid var(--ink); }
-.pager a { text-decoration: none; color: var(--ink); }
-.pager small { display: block; font: 400 0.78rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
-.pager b { font-family: var(--display); font-size: 1.25rem; font-weight: 600; }
-.pager a:hover b { box-shadow: inset 0 -0.5em 0 var(--marker); }
-.pager .next { text-align: right; margin-left: auto; }
-.keys { columns: 2; column-gap: 2.5rem; padding: 0; }
-.keys li { list-style: none; break-inside: avoid; display: flex; justify-content: space-between; gap: 1rem; border-bottom: 1px dashed var(--line); padding: 0.4rem 0; }
-
-@media (max-width: 60rem) {
-  .hero { padding-top: 3rem; }
-  .hero-grid, .duo, .honest { grid-template-columns: minmax(0, 1fr); }
-  .honest > div + div { border-left: 0; border-top: 1.5px solid var(--ink); }
-  .steps { grid-template-columns: minmax(0, 1fr); }
-  .steps li { border-right: 0; border-bottom: 1px solid var(--line); }
-  .steps li:last-child { border-bottom: 0; }
-  .card, .card.wide { grid-column: span 12; }
-  .need { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .guide { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; padding-top: 1.5rem; }
-  .side { position: static; border: 1.5px solid var(--ink); border-radius: 10px; background: var(--surface); padding: 0.4rem; }
-  .side ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .side .more { display: none; }
-  .keys { columns: 1; }
-  .top nav a.opt { display: none; }
-  section { padding: 3.5rem 0; }
-}
-@media (max-width: 34rem) {
-  .top .wrap { gap: 0.8rem; }
-  .top nav { gap: 0.9rem; }
-  .need { grid-template-columns: minmax(0, 1fr); }
-  .shot { box-shadow: 6px 6px 0 var(--marker), 6px 6px 0 1.5px var(--ink); }
-}
-@media (prefers-reduced-motion: reduce) {
-  *, *::before { animation: none !important; transition: none !important; }
-  .hl { background-size: 100% 0.62em; }
-  html { scroll-behavior: auto; }
+  @media (prefers-reduced-motion: reduce) {
+    :root { --t: 0s; }
+  }
 }

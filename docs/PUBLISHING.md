@@ -201,8 +201,8 @@ that handles user data. It must be on a public web page. Draft:
 - A public web page for the privacy policy. **Written:** the website in
   `docs/` has it at `guide/privacy.html#policy`. Once GitHub Pages is
   switched on for the repository (Settings, Pages, "Deploy from a branch",
-  branch `main`, folder `/docs`) its address is
-  `https://nikhiljohn10.github.io/nottee/guide/privacy.html#policy`.
+  branch `main`, folder `/docs`, custom domain `nottee.nikz.in`) its address is
+  `https://nottee.nikz.in/guide/privacy.html#policy`.
 - A public place to download the installer (for the reviewer and for the
   store description). **Prepared:** the release workflow puts the installer
   on the repository's Releases page when a version tag is pushed.

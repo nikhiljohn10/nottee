@@ -7,7 +7,7 @@ with Whisper and recognises the speakers by voice. Each meeting is saved as a
 Markdown file with speaker names and timestamps. No bot joins the call, and
 nothing leaves your machine unless you choose to sync to Google Drive.
 
-Website and guide: <https://nikhiljohn10.github.io/nottee/> (the files are
+Website and guide: <https://nottee.nikz.in/> (the files are
 in [`docs/`](docs/); see [The website](#the-website)).
 
 A small browser extension tells nottee when a meeting starts and ends and
@@ -569,7 +569,8 @@ people who use nottee. They are plain HTML with one stylesheet
 (`docs/assets/site.css`), no build step and no script, and they load
 nothing from another site: the three fonts are in `docs/assets/fonts`.
 GitHub Pages serves the folder as it is (repository Settings, Pages,
-"Deploy from a branch", branch `main`, folder `/docs`). The Markdown files
+"Deploy from a branch", branch `main`, folder `/docs`). `docs/CNAME` names
+its address, <https://nottee.nikz.in/>. The Markdown files
 in `docs/` are the project's own notes and are not part of the site.
 
 To look at it locally, serve the folder with any static file server, for

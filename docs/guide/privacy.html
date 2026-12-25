@@ -2,28 +2,37 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Privacy and security · nottee guide</title>
 <meta name="description" content="What nottee keeps, where it keeps it, who can reach it, and the privacy policy of the browser extension.">
+<meta name="color-scheme" content="light dark">
 <meta property="og:title" content="Privacy and security · nottee guide">
 <meta property="og:description" content="What nottee keeps, where it keeps it, who can reach it, and the privacy policy of the browser extension.">
 <meta property="og:type" content="website">
-<meta property="og:image" content="https://nikhiljohn10.github.io/nottee/assets/img/reader.png">
+<meta property="og:image" content="https://nottee.nikz.in/assets/img/reader.png">
 <link rel="icon" href="../assets/img/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="../assets/fonts/fraunces-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../assets/site.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
 <header class="top">
-  <div class="wrap">
-    <a class="mark" href="../index.html" aria-label="nottee, home">nottee</a>
-    <nav aria-label="Site">
+  <div class="top-in">
+    <a class="brand" href="../index.html" aria-label="nottee, home">
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect class="logo-sq" width="64" height="64" rx="14"/><rect class="logo-1" x="12" y="19" width="40" height="9" rx="2"/><rect class="logo-2" x="12" y="34" width="28" height="5" rx="2"/><rect class="logo-3" x="12" y="44" width="34" height="5" rx="2"/></svg>
+      <span>nottee</span>
+    </a>
+    <nav class="top-nav" aria-label="Site">
       <a href="../guide/index.html" aria-current="true">Guide</a>
-      <a class="opt" href="../guide/privacy.html">Privacy</a>
-      <a class="opt" href="https://github.com/nikhiljohn10/nottee">Source</a>
-      <a class="btn" href="https://github.com/nikhiljohn10/nottee/releases/latest">Download</a>
+      <a href="../guide/privacy.html">Privacy</a>
+      <a href="https://github.com/nikhiljohn10/nottee">Source</a>
     </nav>
+    <fieldset class="theme">
+      <legend class="vh">Colour theme</legend>
+      <label title="Auto: follow this device"><input type="radio" name="theme" id="theme-auto" checked><span>Auto</span></label>
+      <label><input type="radio" name="theme" id="theme-light"><span>Light</span></label>
+      <label><input type="radio" name="theme" id="theme-dark"><span>Dark</span></label>
+    </fieldset>
+    <a class="btn btn-mark btn-small" href="https://github.com/nikhiljohn10/nottee/releases/latest">Download</a>
   </div>
 </header>
 <div class="wrap guide">
@@ -101,16 +110,32 @@
     </div>
   </main>
 </div>
-<footer>
+<footer class="foot">
   <div class="wrap">
-    <p>nottee is free software under the <a href="https://github.com/nikhiljohn10/nottee/blob/main/LICENSE">MIT licence</a>. It is not made by, or connected with, Google.<br>Google Meet is a trademark of Google LLC.</p>
-    <nav aria-label="Footer">
-      <a href="../guide/index.html">Guide</a>
-      <a href="../guide/privacy.html#policy">Privacy policy</a>
-      <a href="https://github.com/nikhiljohn10/nottee/blob/main/CHANGELOG.md">Changelog</a>
-      <a href="https://github.com/nikhiljohn10/nottee/issues">Report a problem</a>
-      <a href="https://github.com/nikhiljohn10/nottee">GitHub</a>
-    </nav>
+    <div class="foot-grid">
+      <div class="foot-brand">
+        <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect class="logo-sq" width="64" height="64" rx="14"/><rect class="logo-1" x="12" y="19" width="40" height="9" rx="2"/><rect class="logo-2" x="12" y="34" width="28" height="5" rx="2"/><rect class="logo-3" x="12" y="44" width="34" height="5" rx="2"/></svg>
+        <p>nottee is free software under the <a href="https://github.com/nikhiljohn10/nottee/blob/main/LICENSE">MIT licence</a>. It is not made by, or connected with, Google. Google Meet is a trademark of Google LLC.</p>
+      </div>
+      <nav aria-label="The guide">
+        <p class="foot-h">The guide</p>
+        <a href="../guide/index.html">Get started</a>
+        <a href="../guide/recording.html">Set up recording</a>
+        <a href="../guide/meetings.html">Record and read a meeting</a>
+        <a href="../guide/files.html">Files, Drive, Claude and backup</a>
+        <a href="../guide/privacy.html">Privacy and security</a>
+        <a href="../guide/limits.html">Limits and troubleshooting</a>
+      </nav>
+      <nav aria-label="The project">
+        <p class="foot-h">The project</p>
+        <a href="https://github.com/nikhiljohn10/nottee/releases/latest">Download</a>
+        <a href="https://github.com/nikhiljohn10/nottee">Source on GitHub</a>
+        <a href="https://github.com/nikhiljohn10/nottee/blob/main/CHANGELOG.md">Changelog</a>
+        <a href="https://github.com/nikhiljohn10/nottee/issues">Report a problem</a>
+        <a href="../guide/privacy.html#policy">Privacy policy</a>
+      </nav>
+    </div>
+    <p class="foot-word" aria-hidden="true">nottee</p>
   </div>
 </footer>
 </body>
