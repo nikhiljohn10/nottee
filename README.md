@@ -209,7 +209,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.5.2.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.5.3.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it

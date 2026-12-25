@@ -8,6 +8,8 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.5.3 - 2026-12-25
+
 ### Added
 - CI also builds the Windows app, runs Mozilla's add-on linter on the
   Firefox copy and checks the workflow files; CodeQL code scanning; a weekly
