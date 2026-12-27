@@ -15,7 +15,7 @@ with what was measured and verified, are under "As built" in
   nottee asks "Connect Chrome to nottee?". Press **Connect** and it is done:
   no code to copy. Until then the browser hands over nothing, and after "Not
   now" it does not ask again by itself. It needs the installed nottee and
-  extension 1.4.0. The pairing code stays for nottee started from its source
+  extension 1.4.0 or newer. The pairing code stays for nottee started from its source
   folder.
 
 ### Changed
@@ -26,6 +26,10 @@ with what was measured and verified, are under "As built" in
   old one be handed over; then connect once.
 - The Firefox extension needs Firefox 142 or newer; before it was 140. This
   clears the one warning Mozilla's check gave when the extension was uploaded.
+- Firefox now names all the data the extension hands to nottee when you add
+  it (extension 1.4.1): website content, personal communications (what is
+  said in the call) and names. Before, it named website content only. What
+  the extension reads and where it goes has not changed.
 
 ### Security
 - nottee closes its folder in your Windows profile (`%LOCALAPPDATA%\nottee`)

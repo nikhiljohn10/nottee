@@ -26,13 +26,15 @@ const SHOTS = process.env.NOTTEE_SHOTS || '';
 
 // The connector is registered for the test browser only (Chromium and
 // Chrome for Testing), never for the owner's Chrome, and what was there is
-// put back at the end.
+// put back at the end. An entry that leads nowhere stands for a PC without
+// nottee: the test browser would otherwise find one that is installed.
 const CONNECTOR_KEYS = ['HKCU\\Software\\Chromium', 'HKCU\\Software\\Google\\Chrome for Testing'].map((k) => `${k}\\NativeMessagingHosts\\in.nikz.nottee`);
 const reg = (...args) => spawnSync('reg.exe', args, { encoding: 'utf8', windowsHide: true });
-function registerConnector() {
+const setConnector = (file) => { for (const key of CONNECTOR_KEYS) reg('add', key, '/ve', '/d', path.join(ROOT, 'connector', file), '/f'); };
+function hideConnector() {
   const before = CONNECTOR_KEYS.map((key) => (/REG_SZ\s+(.*?)\r?\n/.exec(reg('query', key, '/ve').stdout || '') || [])[1] || '');
   const undo = () => CONNECTOR_KEYS.forEach((key, i) => { if (before[i]) reg('add', key, '/ve', '/d', before[i], '/f'); else reg('delete', key, '/f'); });
-  for (const key of CONNECTOR_KEYS) reg('add', key, '/ve', '/d', path.join(ROOT, 'connector', 'chromium.json'), '/f');
+  setConnector('not-there.json');
   return undo;
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -81,6 +83,7 @@ function startHub(tmp) {
   try {
     await until('hub to start', () => hubJson('/api/health'));
 
+    if (process.platform === 'win32') undoConnector = hideConnector();
     context = await chromium.launchPersistentContext(path.join(tmp, 'profile'), {
       executablePath: process.env.CHROME_PATH || undefined,
       headless: false,
@@ -123,7 +126,7 @@ function startHub(tmp) {
       const [{ id: extId }] = (await hubJson('/api/settings')).paired;
       await fetch(`${HUB}/api/pair/${extId}`, { method: 'DELETE', headers: { 'X-Nottee-Key': hubKey() } });
       await worker.evaluate(() => chrome.storage.local.remove(['pair', 'connect', 'hub']));
-      undoConnector = registerConnector();
+      setConnector('chromium.json');
       const windowPage = await context.newPage();
       await windowPage.setViewportSize({ width: 1100, height: 760 });
       const way = await (await fetch(`${HUB}/api/enter-code`, { method: 'POST', headers: { 'X-Nottee-Key': hubKey(), 'Content-Type': 'application/json' }, body: '{}' })).json();

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "nottee: Google Meet transcripts",
   "short_name": "nottee",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Keeps your Google Meet captions on your own computer, through the nottee app. Nothing is sent to a server.",
   "icons": {
     "16": "icons/icon-16.png",
@@ -36,7 +36,7 @@
       "id": "nottee@nottee.local",
       "strict_min_version": "142.0",
       "data_collection_permissions": {
-        "required": ["websiteContent"]
+        "required": ["websiteContent", "personalCommunications", "personallyIdentifyingInfo"]
       }
     }
   }

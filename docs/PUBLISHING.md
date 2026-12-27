@@ -118,6 +118,21 @@ key. The code of version 1.3.0 stays for a nottee without an installer.
   meeting on the simulated page (10 checks). Not checked: Brave, the owner's
   own Chrome.
 
+### Version 1.4.1 (27 December 2026): all data types declared for Firefox
+
+Mozilla's rules want the data named in the manifest exactly, and count what
+goes to a program on the same computer. `data_collection_permissions` named
+`websiteContent` only. It now names three types:
+
+- `personalCommunications`: Mozilla's examples include "conference calls",
+  and the captions are what people say in one.
+- `personallyIdentifyingInfo`: Mozilla's examples include a name, and the
+  extension reads the speakers' names and the owner's own.
+- `websiteContent`: the meeting's title and address.
+
+Firefox shows these when the extension is added. Keep the list true when the
+extension reads something new.
+
 ### Firefox 142 (27 December 2026)
 
 The upload page of addons.mozilla.org accepted version 1.3.0 with no errors
