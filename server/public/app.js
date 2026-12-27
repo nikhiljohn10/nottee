@@ -10,7 +10,7 @@ import * as actions from './actions.js';
 import * as connect from './connect.js';
 import * as updates from './updates.js';
 import { makeBar, showWork, endWork } from './bar.js';
-import './frame.js';
+import { drawn } from './frame.js';
 import { init as initMinutes, minutesSection } from './minutes.js';
 
 const VOICE_COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];
@@ -940,8 +940,10 @@ v2.init({ minutesSection, h, api, toast, state, main, plural, clock, highlight, 
     updates.greet();
     // A page that cannot be drawn must not keep the live updates away.
     await route().catch((err) => toast(err.message));
+    drawn();
     listen();
   } catch (err) {
     main.replaceChildren(h('div', { class: 'page doc' }, h('h1', { text: 'nottee cannot reach its hub' }), h('p', { class: 'lede', text: err.message })));
+    drawn();
   }
 })();

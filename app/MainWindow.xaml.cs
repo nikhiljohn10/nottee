@@ -98,6 +98,7 @@ public sealed partial class MainWindow : Window
         {
             using var message = JsonDocument.Parse(json);
             if (message.RootElement.TryGetProperty("ready", out _)) { TellBar(); return; }
+            if (message.RootElement.TryGetProperty("drawn", out _)) { PageDrawn("page drawn"); return; }
             if (!message.RootElement.TryGetProperty("clicks", out var clicks) || clicks.GetArrayLength() > 20) return;
             var places = new List<RectInt32>();
             foreach (var r in clicks.EnumerateArray()) places.Add(new RectInt32(r[0].GetInt32(), r[1].GetInt32(), r[2].GetInt32(), r[3].GetInt32()));
@@ -111,12 +112,15 @@ public sealed partial class MainWindow : Window
     // Windows 10 knows only the light or dark bar and ignores the colours. With
     // a contrast theme everything is left to Windows.
     private bool _active = true;
+    private bool _dark;
     private bool? _forced;   // self-test: true is dark, false is light
 
     private void PaintFrame()
     {
         var back = _ui.GetColorValue(Windows.UI.ViewManagement.UIColorType.Background);
         var dark = _forced ?? back.R + back.G + back.B < 384;
+        _dark = dark;
+        SetLoading();
         var contrast = new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast;
         var paper = dark ? 0x12151c : 0xf3f5f8;
         var text = _active ? (dark ? 0xe8ecf4 : 0x1b2233) : (dark ? 0x98a3b8 : 0x5f6b85);
@@ -137,6 +141,10 @@ public sealed partial class MainWindow : Window
         // The same colour behind the page, so nothing flashes while it loads.
         var under = Rgb(paper);
         Web.DefaultBackgroundColor = under;
+        // The animation has its own background, so the splash screen keeps the
+        // page's colours also with a contrast theme.
+        Splash.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(under);
+        SplashText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Rgb(dark ? 0x98a3b8 : 0x5f6b85));
         if (contrast) Notice.ClearValue(Microsoft.UI.Xaml.Controls.Panel.BackgroundProperty);
         else Notice.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(under);
     }
@@ -176,6 +184,28 @@ public sealed partial class MainWindow : Window
         return $"bar {AppWindow.TitleBar.Height} right {AppWindow.TitleBar.RightInset} links {hits} active={_active} title bar #{picture.GetPixel(size.Width / 2, 12).Name} page #{picture.GetPixel(size.Width - 60, 60).Name} border #{picture.GetPixel(size.Width / 2, 0).Name}";
     }
 
+    // Self-test: the splash screen, photographed five times.
+    public async Task<string> PhotographSplashAsync(bool dark, string file)
+    {
+        _forced = dark;
+        PaintFrame();
+        ShowSplash(HubStatus.Starting.Headline);
+        if (AppWindow.Presenter is OverlappedPresenter p) p.IsAlwaysOnTop = true;
+        BringToFront();
+        await Task.Delay(700);
+        var (at, size) = (AppWindow.Position, AppWindow.Size);
+        for (var i = 0; i < 5; i++)
+        {
+            using var picture = new System.Drawing.Bitmap(size.Width, size.Height);
+            using (var g = System.Drawing.Graphics.FromImage(picture)) g.CopyFromScreen(at.X, at.Y, 0, 0, picture.Size);
+            picture.Save(file + i + ".png", System.Drawing.Imaging.ImageFormat.Png);
+            await Task.Delay(400);
+        }
+        HideSplash();
+        await Task.Delay(600);
+        return "animations=" + _ui.AnimationsEnabled + " splash gone=" + (Splash.Visibility == Visibility.Collapsed);
+    }
+
     // Self-test: tries to make the window tiny on every screen.
     public async Task<string> TryTinyAsync()
     {
@@ -212,13 +242,82 @@ public sealed partial class MainWindow : Window
         {
             Notice.Visibility = Visibility.Collapsed;
             if (!_loaded) _ = LoadAsync();
+            if (_drawn) HideSplash();
             return;
         }
+        if (status.Kind == HubKind.Starting)
+        {
+            Notice.Visibility = Visibility.Collapsed;
+            ShowSplash(status.Headline);
+            return;
+        }
+        HideSplash();
         NoticeTitle.Text = status.Headline;
         NoticeText.Text = status.Detail;
         NoticeRetry.Visibility = status.Kind == HubKind.Down && status.Detail != "" ? Visibility.Visible : Visibility.Collapsed;
         NoticeLogs.Visibility = status.Kind == HubKind.Down ? Visibility.Visible : Visibility.Collapsed;
         Notice.Visibility = Visibility.Visible;
+    }
+
+    /* ---------- the splash screen ---------- */
+
+    public string Shown => Notice.Visibility == Visibility.Visible ? "message: " + NoticeTitle.Text : _splash ? "splash" : "page";
+
+    private readonly Stopwatch _sinceStart = Stopwatch.StartNew();
+    private bool _drawn;        // the page has drawn itself
+    private bool _splash;
+    private string _picture = "";
+
+    private void ShowSplash(string text)
+    {
+        SplashText.Text = text;
+        if (_splash) return;
+        _splash = true;
+        Splash.Opacity = 1;
+        Splash.Visibility = Visibility.Visible;
+        SetLoading();
+    }
+
+    // The animation in the colours of the page. When animations are switched
+    // off in Windows it stands still: its first picture is the written lines.
+    private void SetLoading()
+    {
+        var picture = _splash ? "loading-" + (_dark ? "dark" : "light") + ".gif" : "";
+        if (picture == _picture) return;
+        _picture = picture;
+        Loading.Source = picture == "" ? null : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
+        {
+            AutoPlay = _ui.AnimationsEnabled,
+            UriSource = new Uri(Path.Combine(AppContext.BaseDirectory, "assets", picture)),
+        };
+    }
+
+    private void HideSplash()
+    {
+        if (!_splash) return;
+        _splash = false;
+        void Gone()
+        {
+            if (_splash) return;   // shown again meanwhile
+            Splash.Visibility = Visibility.Collapsed;
+            SetLoading();
+        }
+        if (!_ui.AnimationsEnabled || Notice.Visibility == Visibility.Visible) { Gone(); return; }
+        var fade = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation { To = 0, Duration = TimeSpan.FromMilliseconds(220) };
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(fade, Splash);
+        Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(fade, "Opacity");
+        var board = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+        board.Children.Add(fade);
+        board.Completed += (_, _) => { board.Stop(); Gone(); };
+        board.Begin();
+    }
+
+    private void PageDrawn(string how)
+    {
+        if (_drawn) return;
+        _drawn = true;
+        _app.Log.Write($"window: {how} after {_sinceStart.ElapsedMilliseconds} ms");
+        if (_app.Hub.Status.Up) HideSplash();
     }
 
     private async Task LoadAsync()
@@ -254,7 +353,15 @@ public sealed partial class MainWindow : Window
                 {
                     PageLoaded = e.IsSuccess;
                     _app.Log.Write("window: page loaded, success=" + e.IsSuccess);
-                    if (e.IsSuccess || !_app.Hub.Status.Up) return;
+                    if (e.IsSuccess)
+                    {
+                        // The page says when it has drawn itself. If it never does,
+                        // the splash screen must not stay in front of it.
+                        await Task.Delay(8000);
+                        PageDrawn("the page did not report; shown");
+                        return;
+                    }
+                    if (!_app.Hub.Status.Up) return;
                     await Task.Delay(2000);
                     if (_app.Hub.Status.Up) { GiveKey(core); core.Navigate(_paths.BaseUrl + "/"); }
                 };
@@ -269,6 +376,7 @@ public sealed partial class MainWindow : Window
             NoticeTitle.Text = "The window could not show nottee";
             NoticeText.Text = "The Microsoft Edge WebView2 runtime is needed. nottee itself keeps running, and its page was opened in your browser instead. " + ex.Message;
             Notice.Visibility = Visibility.Visible;
+            HideSplash();
             // The hub lets a browser in only through an address it gave out.
             var way = await _app.Hub.EnterUrlAsync();
             if (way != "") OpenOutside(way);

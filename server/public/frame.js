@@ -7,6 +7,11 @@
 const host = window.chrome && window.chrome.webview;
 let bar = null;   // { height, right } in pixels of the screen
 
+// The page has drawn itself: the app takes its splash screen away.
+export function drawn() {
+  if (host) window.requestAnimationFrame(() => window.requestAnimationFrame(() => host.postMessage({ drawn: true })));
+}
+
 function report() {
   if (!bar) return;
   const scale = window.devicePixelRatio;

@@ -114,10 +114,12 @@ public partial class App : Application
         return false;
     }
 
+    private DispatcherQueueTimer? _trayTimer;   // held here, or it is cleaned up and stops
+
     // Every 10 seconds for 5 minutes, until the icon is there.
     private void RetryTray()
     {
-        var timer = _ui.CreateTimer();
+        var timer = _trayTimer = _ui.CreateTimer();
         timer.Interval = TimeSpan.FromSeconds(10);
         var tries = 0;
         timer.Tick += (_, _) =>
@@ -288,10 +290,12 @@ public partial class App : Application
     // Started with "--selftest <folder>", the app takes one command at a time
     // from <folder>\command.txt and appends the outcome to <folder>\results.log,
     // so a test can drive what a person would do with the mouse.
+    private DispatcherQueueTimer? _selfTestTimer;   // held here, or it is cleaned up and stops
+
     private void StartSelfTest()
     {
         Directory.CreateDirectory(_selfTestDir);
-        var timer = _ui.CreateTimer();
+        var timer = _selfTestTimer = _ui.CreateTimer();
         timer.Interval = TimeSpan.FromMilliseconds(400);
         var busy = false;
         timer.Tick += async (_, _) =>
@@ -321,7 +325,7 @@ public partial class App : Application
         switch (command)
         {
             case "state":
-                return $"kind={_shown.Kind}; headline={_shown.Headline}; owned={Hub.Owned}; visible={_window!.AppWindow.IsVisible}; page={_window.PageLoaded}; tray={_tray?.IsCreated}; tip={_tray?.ToolTipText}; menu={string.Join(" / ", _tray?.ContextFlyout is MenuFlyout m ? m.Items.Select(i => i is MenuFlyoutItem item ? item.Text : "-") : Array.Empty<string>())}";
+                return $"kind={_shown.Kind}; headline={_shown.Headline}; owned={Hub.Owned}; visible={_window!.AppWindow.IsVisible}; page={_window.PageLoaded}; shows={_window.Shown}; tray={_tray?.IsCreated}; tip={_tray?.ToolTipText}; menu={string.Join(" / ", _tray?.ContextFlyout is MenuFlyout m ? m.Items.Select(i => i is MenuFlyoutItem item ? item.Text : "-") : Array.Empty<string>())}";
             case "capture":
                 return await _window!.CaptureAsync(Path.Combine(_selfTestDir, "window.png"));
             case "icons":
@@ -353,6 +357,9 @@ public partial class App : Application
             case "frame-dark":
             case "frame-light":
                 return await _window!.ShowFrameAsync(command == "frame-dark", Path.Combine(_selfTestDir, command + ".png"));
+            case "splash-dark":
+            case "splash-light":
+                return await _window!.PhotographSplashAsync(command == "splash-dark", Path.Combine(_selfTestDir, command + "-"));
             case "tiny":
                 return await _window!.TryTinyAsync();
             case "autostart-toggle":

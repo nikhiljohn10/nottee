@@ -4,8 +4,8 @@
     Title="nottee">
   <Grid>
     <WebView2 x:Name="Web" />
-    <!-- Shown instead of the GUI while the hub is starting or not running. -->
-    <Grid x:Name="Notice" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+    <!-- Shown instead of the GUI while the hub is not running. -->
+    <Grid x:Name="Notice" Visibility="Collapsed" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
       <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="560" Spacing="12">
         <TextBlock x:Name="NoticeTitle" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
         <TextBlock x:Name="NoticeText" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
@@ -13,6 +13,17 @@
           <Button x:Name="NoticeRetry" Content="Start again" Click="OnRetry" Visibility="Collapsed" />
           <Button x:Name="NoticeLogs" Content="Open the log folder" Click="OnLogs" Visibility="Collapsed" />
         </StackPanel>
+      </StackPanel>
+    </Grid>
+    <!-- The splash screen: from the start until the page has drawn itself. -->
+    <Grid x:Name="Splash">
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="36">
+        <Border HorizontalAlignment="Center" Background="#FFE14A" CornerRadius="6,18,9,15" Padding="30,10,30,18" RenderTransformOrigin="0.5,0.5">
+          <Border.RenderTransform><RotateTransform Angle="-1.2" /></Border.RenderTransform>
+          <TextBlock Text="nottee" FontFamily="Segoe UI Variable Display, Segoe UI" FontSize="76" FontWeight="Bold" CharacterSpacing="-20" Foreground="#1B2233" IsTextScaleFactorEnabled="False" />
+        </Border>
+        <Image x:Name="Loading" Width="200" Height="88" HorizontalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+        <TextBlock x:Name="SplashText" HorizontalAlignment="Center" FontSize="14" AutomationProperties.LiveSetting="Polite" />
       </StackPanel>
     </Grid>
   </Grid>

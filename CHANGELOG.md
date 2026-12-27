@@ -32,6 +32,10 @@ with what was measured and verified, are under "As built" in
 - **`engine-setup.log`** in the log folder holds what the setup of the engine
   printed, with the graphics card, the driver and the packages.
 
+- **A splash screen** with the large logo and nottee's own loading animation
+  shows while nottee starts: the bars of a voice settle into written lines. It
+  stands still when animations are switched off in Windows.
+
 ### Changed
 - **Settings has four tabs:** Recording, Connections, Files and backup, and
   Engine and updates. Texts are shorter, the steps for Google Drive and Claude
@@ -47,6 +51,8 @@ with what was measured and verified, are under "As built" in
   the border have the colours of the page, light or dark as Windows is set.
 - **The scroll bars** are slim, rounded and in nottee's colours, and are no
   longer cut off at the edges of the window.
+- **The tray icon's second try works reliably.** When Windows was not ready for
+  it at a login, the timer that tries again could stop early.
 - **One page for all settings.** The Setup page is gone. Microphone, sound
   test, browsers and the recording engine are in Settings, and the engine
   and the version of nottee each have a section with one button. Technical

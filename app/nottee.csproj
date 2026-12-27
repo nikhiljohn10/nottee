@@ -26,6 +26,8 @@
   <ItemGroup>
     <Content Include="nottee.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="assets\tray-32.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Made by scripts\make-loading-gif.js. -->
+    <Content Include="assets\loading-*.gif" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />

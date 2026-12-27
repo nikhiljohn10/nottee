@@ -130,6 +130,7 @@ dependencies.json   the public list of everything nottee downloads or expects on
                     the PC: programs, pinned packages, models, the mirror
 scripts/make-installer-deps.js   makes app/installer/deps.generated.iss from it
 scripts/build-extension.js, pack-extension.js   behind build:ext and pack:ext
+scripts/make-loading-gif.js   draws the loading animation of the app's splash screen
 scripts/release-notes.js   checks a release tag against the files; the release text
 eslint.config.js, ruff.toml, .editorconfig, .github/workflows/ci.yml   lint settings and CI
 app/installer/      nottee.iss (Inno Setup script); out/ and deps.generated.iss are gitignored
@@ -379,6 +380,14 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - `PaintFrame()` in `MainWindow.xaml.cs` repeats four colours of `app.css`
   (`--paper`, `--ink`, `--muted`, `--line`) for the window's buttons and border.
   Change them in both places.
+- **The splash screen** (`Splash` in `MainWindow.xaml`) shows from the start
+  until the page says that it has drawn itself (`drawn()` in `frame.js`), at
+  most 8 seconds after the page was loaded, and never in front of an error
+  message. Its animation is `app/assets/loading-dark.gif` and `-light.gif`,
+  made by `scripts/make-loading-gif.js` with the page's colours: run that
+  again when `--paper` changes. Do not make a start last longer to show it.
+- Keep a `DispatcherQueueTimer` in a field. One that only a local variable
+  holds is cleaned up and stops (seen on 27 December 2026).
 - The app has no title bar: the page is the top of the window, and Windows
   draws its own three buttons over the right corner. The app tells the page how
   high that strip is, `server/public/frame.js` answers with the places in it
