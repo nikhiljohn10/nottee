@@ -41,18 +41,44 @@ async function download(id) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-function render({ hub, index, settings }) {
+// What to say about connecting, and what the button offers.
+const CONNECT = {
+  '': ['Until this browser is connected, meetings stay here and nothing is recorded.', 'Connect'],
+  starting: ['Looking for nottee ...', 'Connecting ...'],
+  waiting: ['Waiting for you: press Connect in the nottee window.', 'Waiting ...'],
+  refused: ['You chose "Not now" in nottee. Nothing was shared.', 'Connect'],
+  unanswered: ['The question in nottee was not answered. Nothing was shared.', 'Ask again'],
+  'no-connector': ['This browser found no installed nottee. Install nottee 1.8.0 or newer. If you just did, close the browser completely and open it again.', 'Try again'],
+  'not-running': ['nottee is not running. Start nottee and press Connect.', 'Connect'],
+  'not-yours': ['Another program answers in the place of nottee. Nothing was shared.', 'Try again'],
+  failed: ['Connecting did not work. Nothing was shared.', 'Try again'],
+};
+let codeOffered = false;
+
+function renderConnect(connect, forgotten) {
+  const now = (connect && CONNECT[connect.state]) ? connect.state : '';
+  const [text, button] = CONNECT[now];
+  $('connect-text').textContent = !now && forgotten ? 'This browser was disconnected in nottee. Meetings stay here and nothing is recorded.' : text;
+  $('connect').textContent = button;
+  $('connect').disabled = now === 'starting' || now === 'waiting';
+  // Without the connector the code is the way: open it, once.
+  if (now === 'no-connector' && !codeOffered) { codeOffered = true; $('by-code').open = true; }
+}
+
+function render({ hub, index, settings, connect, hasPair }) {
   const hubEl = $('hub');
   const connected = Boolean(hub && hub.ok);
   const paired = connected && hub.paired === true;
   hubEl.classList.toggle('bad', !paired);
   hubEl.textContent = paired
-    ? 'Connected to nottee and paired with it. Transcripts are saved on this computer.'
+    ? 'Connected to nottee. Transcripts are saved on this computer.'
     : connected
-      ? (hub.forgotten ? 'nottee no longer knows this browser. Pair it again below.' : 'nottee is running, but this browser is not paired with it yet.')
+      ? (hub.forgotten ? 'nottee no longer knows this browser. Connect it again below.' : 'nottee is running, but this browser is not connected to it yet.')
       : (hub && hub.error && /not your nottee/.test(hub.error) ? hub.error : 'nottee is not running. Meetings are kept in this browser and handed over as soon as you start it.');
   $('open-hub').hidden = !paired;
-  $('pairing').hidden = !connected || paired;
+  // Also while nottee is not running: the button starts it.
+  $('pairing').hidden = paired || (hasPair && !connected);
+  renderConnect(connect, Boolean(hub && hub.forgotten));
 
   const live = index.filter((m) => m.status === 'live');
   $('now').textContent = live.length
@@ -136,6 +162,11 @@ $('grant').addEventListener('click', async () => {
   await refresh(true);
 });
 $('open-hub').addEventListener('click', () => { chrome.runtime.sendMessage({ type: 'nottee:open-hub' }); });
+$('connect').addEventListener('click', async () => {
+  $('connect').disabled = true;
+  await chrome.runtime.sendMessage({ type: 'nottee:connect' }).catch(() => {});
+  await refresh(false);
+});
 $('pair').addEventListener('click', async () => {
   const result = $('pair-result');
   result.classList.remove('bad');
@@ -163,4 +194,4 @@ $('save-hub').addEventListener('click', () => { saveSettings({ hubUrl: $('hubUrl
 checkAccess();
 refresh(false);
 refresh(true);
-setInterval(() => { refresh(false); }, 2000);
+setInterval(() => { refresh(false); }, 1000);

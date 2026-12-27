@@ -7,6 +7,7 @@
 
 import * as v2 from './v2.js';
 import * as actions from './actions.js';
+import * as connect from './connect.js';
 import { init as initMinutes, minutesSection } from './minutes.js';
 
 const VOICE_COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];
@@ -175,8 +176,8 @@ function renderHubLine() {
   if (s.mirrorError) hubLine.textContent = s.mirrorError;
   // Never silently: a meeting that an unpaired extension tried to hand over
   // is not being recorded.
-  else if (s.unpairedPush) hubLine.textContent = 'A browser extension that is not paired tried to hand over a meeting. That meeting is NOT recorded. Pair the browser on the Setup page.';
-  else if (!s.pairedExtensions) hubLine.textContent = 'No browser is paired with nottee yet, so no meeting is recorded. Pair one on the Setup page.';
+  else if (s.unpairedPush) hubLine.textContent = 'A browser that is not connected tried to hand over a meeting. That meeting is NOT recorded. Click the nottee button in that browser and press Connect.';
+  else if (!s.pairedExtensions) hubLine.textContent = 'No browser is connected to nottee yet, so no meeting is recorded. See the Setup page.';
   else if (s.live) hubLine.textContent = `Capturing ${plural(s.live, 'meeting')} right now.`;
   else if (seen.length) hubLine.textContent = `Extension connected (${seen.map(([name]) => name).join(', ')}). Waiting for your next meeting.`;
   else hubLine.textContent = 'No browser extension has checked in yet.';
@@ -411,21 +412,22 @@ function renderSetup() {
     found.length ? h('ul', { class: 'browsers' }, found.map(browserItem)) : h('p', { class: 'seen', text: 'No browser was found in the usual places. The steps below work in any of them.' }),
     h('p', { class: 'facts', text: 'nottee cannot add its extension to a browser by itself. Chrome, Edge and Firefox allow that only for extensions from their own stores, and nottee is not in them. The buttons open the right page; the last clicks are yours.' }),
   ];
-  // Pairing: nottee takes meetings only from an extension it was paired
-  // with (see "paired extensions" in server/index.js).
+  // nottee takes meetings only from an extension the owner connected (see
+  // "paired extensions" in server/index.js). The code is the way without the
+  // connector: nottee started from its source folder.
   const pairedList = state.paired || [];
   const pairBlock = [
-    h('h2', { text: 'Pair the browser with nottee' }),
-    h('p', { text: 'nottee takes meetings only from a browser extension it was paired with, and the extension hands meetings only to this nottee. Pair each browser once, after loading the extension.' }),
+    h('h2', { text: 'Connect the browser to nottee' }),
+    h('p', { text: 'After you add the extension, nottee asks "Connect Chrome to nottee?". Press Connect, once for each browser. If the question does not come, click the nottee button in the browser and press Connect there. Until then the browser hands over nothing.' }),
     pairedList.length
       ? h('ul', { class: 'browsers' }, pairedList.map((item) => h('li', { class: 'browser' },
-        h('p', {}, h('strong', { text: item.name }), ': ', h('span', { class: 'seen ok', text: `paired on ${new Date(item.pairedAt).toLocaleDateString()}${item.lastSeen ? `, last meeting handed over on ${new Date(item.lastSeen).toLocaleDateString()}` : ''}` })),
-        h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'button', text: 'Remove this pairing', onclick: async () => {
-          if (!window.confirm(`Remove the pairing with ${item.name}? Meetings from that browser are no longer recorded until it is paired again.`)) return;
+        h('p', {}, h('strong', { text: connect.browserLabel(item.name) }), ': ', h('span', { class: 'seen ok', text: `connected on ${new Date(item.pairedAt).toLocaleDateString()}${item.lastSeen ? `, last meeting handed over on ${new Date(item.lastSeen).toLocaleDateString()}` : ''}` })),
+        h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'button', text: 'Disconnect', onclick: async () => {
+          if (!window.confirm(`Disconnect ${connect.browserLabel(item.name)}? Meetings from that browser are no longer recorded until it is connected again.`)) return;
           try { await api(`/api/pair/${item.id}`, { method: 'DELETE' }); await loadSettings(); renderSetup(); } catch (err) { toast(err.message); }
         } })))))
-      : h('p', { class: 'banner warn', text: 'No browser is paired yet. Until one is, meetings are not recorded.' }),
-    h('div', { class: 'formrow' }, h('button', { class: pairedList.length ? 'btn' : 'btn primary', type: 'button', text: pairedList.length ? 'Pair another browser' : 'Pair a browser', onclick: async () => {
+      : h('p', { class: 'banner warn', text: 'No browser is connected yet. Until one is, meetings are not recorded.' }),
+    h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'button', text: 'Use a pairing code instead', onclick: async () => {
       try { state.pairCode = await api('/api/pair/code', { method: 'POST', body: {} }); renderSetup(); } catch (err) { toast(err.message); }
     } })),
     // (spread: the page builder takes lists one level deep)
@@ -837,12 +839,16 @@ function listen() {
         // The check for a newer version has an answer.
         loadSettings().then(() => { const line = document.getElementById('update-state'); if (line) line.textContent = updateState(); }).catch(() => {});
       }
+      else if (event.type === 'pair-request') connect.check();
       else if (event.type === 'paired') {
         // A browser was paired, a pairing was removed, or an unpaired one tried.
         const before = (state.paired || []).length;
         loadSettings().then(() => {
           // The code was used: it is worth nothing any more.
-          if ((state.paired || []).length > before) state.pairCode = null;
+          if ((state.paired || []).length > before) {
+            state.pairCode = null;
+            toast(`${connect.browserLabel(state.paired[state.paired.length - 1].name)} is connected.`);
+          }
           if (showing('setup')) renderSetup();
         }).catch(() => {});
       }
@@ -854,7 +860,7 @@ function listen() {
     hubLine.textContent = 'Lost contact with the nottee hub. Is it still running?';
     v2.onHub(false); // v2 hook
   };
-  source.onopen = () => { if (state.status) renderHubLine(); v2.onHub(true); /* v2 hook */ };
+  source.onopen = () => { connect.check(); if (state.status) renderHubLine(); v2.onHub(true); /* v2 hook */ };
 }
 
 // v2 asks for Setup or Settings to be drawn again after something it started
@@ -863,6 +869,7 @@ function listen() {
 const showing = (page) => Boolean(main.querySelector(`[data-page="${page}"]`));
 const context = { h, api, toast, state, main, plural };
 actions.init(context);
+connect.init(context);
 initMinutes(context);
 v2.init({ minutesSection, h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, rerenderSettings: (saved) => { if (showing('settings')) renderSettings(saved); }, rerenderSetup: () => { if (showing('setup')) renderSetup(); } });
 

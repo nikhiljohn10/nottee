@@ -15,14 +15,19 @@
   <button id="grant" class="btn" type="button" hidden>Allow nottee to read Meet captions</button>
 
   <section id="pairing" aria-labelledby="pair-h" hidden>
-    <h2 id="pair-h">Pair with nottee</h2>
-    <p id="pair-why">Until this browser is paired, meetings stay here and nothing is recorded. In nottee, open Setup, press "Pair a browser" and copy the code.</p>
-    <label class="field" for="pair-code">Pairing code</label>
-    <div class="row">
-      <input id="pair-code" type="text" spellcheck="false" autocomplete="off" aria-describedby="pair-why">
-      <button id="pair" class="btn" type="button">Pair</button>
-    </div>
-    <p id="pair-result" class="status" role="status"></p>
+    <h2 id="pair-h">Connect to nottee</h2>
+    <p id="connect-text" role="status"></p>
+    <button id="connect" class="btn main" type="button">Connect</button>
+    <details id="by-code">
+      <summary>Use a pairing code instead</summary>
+      <p id="pair-why">In nottee, open Setup, press "Use a pairing code instead" and copy the code.</p>
+      <label class="field" for="pair-code">Pairing code</label>
+      <div class="row">
+        <input id="pair-code" type="text" spellcheck="false" autocomplete="off" aria-describedby="pair-why">
+        <button id="pair" class="btn" type="button">Pair</button>
+      </div>
+      <p id="pair-result" class="status" role="status"></p>
+    </details>
   </section>
 
   <section aria-labelledby="now-h">

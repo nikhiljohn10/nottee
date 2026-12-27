@@ -95,6 +95,38 @@ badge and a note in the Meet tab say so, and nothing is recorded.
 - Checked with `npm run test:e2e`: 14 checks, including a wrong code being
   refused and a real pairing through the popup.
 
+### Version 1.4.0 (27 December 2026): connected with one click
+
+The browser starts nottee's connector (`connector/`, "native messaging"),
+nottee asks "Connect Chrome to nottee?", and the yes gives the extension its
+key. The code of version 1.3.0 stays for a nottee without an installer.
+
+- **New permission `nativeMessaging`.** Its justification and a sentence in
+  the privacy policy are in the texts below.
+- **The extension's id counts now.** The browser starts the connector only
+  for the ids in `connector/chromium.json` and `connector/firefox.json`. The
+  unpacked Chromium copy has a fixed id through `key` in its manifest;
+  `npm run pack:ext` leaves `key` out of the store package. **The Chrome Web
+  Store gives its own id, and so does the Edge store:** add each to
+  `allowed_origins` in `connector/chromium.json` and release a nottee with
+  it before the listing goes live. Better: once the store shows the item's
+  public key, put that in `key`, so both copies have one id.
+- **The Firefox id must not change any more** once a nottee with a
+  connector is out, or both have to be listed.
+- Checked with `npm run test:e2e` in Chromium and in Edge 159 (16 checks).
+  In Firefox 162 a script checked the question, "Not now", the yes, and one
+  meeting on the simulated page (10 checks). Not checked: Brave, the owner's
+  own Chrome.
+
+### Firefox 142 (27 December 2026)
+
+The upload page of addons.mozilla.org accepted version 1.3.0 with no errors
+and one warning: `strict_min_version` was 140, and Firefox for Android knows
+`data_collection_permissions` only from version 142. The extension is not
+offered on Android (the manifest has no `gecko_android`), so the warning did
+no harm. `strict_min_version` is now 142, which clears it. Firefox 140 and
+141 on the desktop can no longer install the extension. Nothing else changed.
+
 **Still to decide before the first Firefox upload:** the add-on id. The
 manifest says `nottee@nottee.local`. It is permanent once Mozilla has signed a
 file with it. It is left unchanged.
@@ -141,6 +173,7 @@ running on the same computer, so a transcript is kept locally.
 | `storage` | Keeps the captions of a meeting in the browser until the nottee app on the same computer has received them, and the extension's three settings. |
 | `unlimitedStorage` | A long meeting, or several meetings while the nottee app is not running, can exceed the default storage limit. Nothing would be lost silently. |
 | `alarms` | Retries the hand-over to the nottee app once a minute when the app was not running. A service worker cannot keep its own timer. |
+| `nativeMessaging` | Connects the extension with the nottee app once: the app asks the user for a yes and gives the extension the key it signs its hand-overs with. Only the program registered as `in.nikz.nottee` is used. No captions go this way. |
 | Host `https://meet.google.com/*` | The content script reads the live captions and the join and leave state on Google Meet pages. It runs nowhere else. |
 | Host `http://127.0.0.1/*`, `http://localhost/*` | The nottee app listens on this computer only. The extension sends the captions there and nowhere else. |
 
@@ -155,7 +188,8 @@ creditworthiness or lending.
 **Notes for the reviewer (the "Test instructions" field):**
 
 > The extension needs the nottee app on the same computer. To test: install
-> nottee for Windows from <link to the installer>, start it, then join any
+> nottee for Windows from <link to the installer>, start it, press Connect
+> when nottee asks "Connect Chrome to nottee?", then join any
 > Google Meet call. A note "nottee is capturing" appears in the tab and the
 > captions appear in the nottee window. Without the app the popup shows that
 > the app was not found and captions are kept in the browser.
@@ -179,6 +213,10 @@ that handles user data. It must be on a public web page. Draft:
 > same computer, at the address 127.0.0.1. It is stored there in a folder you
 > choose. Until the app has received it, it is kept in the browser's storage
 > for the extension.
+>
+> Before you connect the two, the extension uses the browser's own channel to
+> programs on your computer to ask the nottee app for your confirmation. It
+> tells the app which browser asks, and nothing about your meetings.
 >
 > Nothing is sent to the author of nottee or to anyone else. There are no
 > accounts, no analytics, no advertising and no tracking. The author cannot

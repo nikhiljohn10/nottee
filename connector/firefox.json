@@ -1,0 +1,9 @@
+{
+  "name": "in.nikz.nottee",
+  "description": "Connects the nottee browser extension with nottee on this computer",
+  "path": "nottee-connector.cmd",
+  "type": "stdio",
+  "allowed_extensions": [
+    "nottee@nottee.local"
+  ]
+}

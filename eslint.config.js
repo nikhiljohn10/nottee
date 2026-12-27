@@ -109,7 +109,7 @@ module.exports = [
   },
   { rules },
   {
-    files: ['server/*.js', 'mcp/**/*.js', 'scripts/**/*.js', 'test/**/*.js', 'eslint.config.js'],
+    files: ['server/*.js', 'connector/*.js', 'mcp/**/*.js', 'scripts/**/*.js', 'test/**/*.js', 'eslint.config.js'],
     languageOptions: { sourceType: 'commonjs', globals: node },
   },
   {

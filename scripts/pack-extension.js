@@ -42,7 +42,7 @@ function zip(entries) {
   const parts = []; const central = [];
   let offset = 0;
   for (const entry of entries) {
-    const data = fs.readFileSync(entry.full);
+    const data = entry.data || fs.readFileSync(entry.full);
     const packed = zlib.deflateRawSync(data, { level: 9 });
     const name = Buffer.from(entry.name, 'utf8');
     const head = Buffer.alloc(30);
@@ -69,6 +69,11 @@ for (const target of ['chromium', 'firefox']) {
   const dir = path.join(ROOT, 'extension', target);
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
   const list = files(dir);
+  // "key" gives the unpacked extension its fixed id (see connector/). The
+  // Chrome Web Store gives its own id and takes no upload with that field.
+  const forStore = { ...manifest };
+  delete forStore.key;
+  for (const entry of list) if (entry.name === 'manifest.json') entry.data = Buffer.from(`${JSON.stringify(forStore, null, 2)}\n`);
   if (list[0] && !list.some((f) => f.name === 'manifest.json')) throw new Error(`${target}: no manifest.json at the top`);
   const file = path.join(OUT, `nottee-${target}-${manifest.version}.zip`);
   fs.writeFileSync(file, zip(list));

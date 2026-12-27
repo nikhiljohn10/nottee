@@ -95,8 +95,10 @@ async function tabExists(tabId) {
 /* ---------- pairing ----------
    The hub takes meetings only from an extension it was paired with, and this
    extension hands meetings only to the hub it was paired with. Pairing is
-   done once: nottee's Setup page shows a code, the owner pastes it into the
-   popup. The code is never sent. Both sides derive this extension's key
+   done once, with one click in nottee's window ("connecting" below). Where
+   nottee's connector is not registered (nottee started from its source
+   folder), nottee's Setup page shows a code instead and the owner pastes it
+   into the popup. The code is never sent. Both sides derive this extension's key
    from it, and each proves to the other that it has the key. After that
    every push is signed with the key, and the hub must sign a number made up
    for each check: a program that only took the hub's address cannot. */
@@ -128,16 +130,20 @@ async function getPair() {
   return pair && /^[0-9a-f]{64}$/.test(pair.key || '') ? pair : null;
 }
 
+// The name nottee lists this browser under. Before the first meeting the
+// Meet tab has not said which browser this is, so it is read off here.
+async function browserName() {
+  const agent = navigator.userAgent;
+  const guess = /Firefox\//.test(agent) ? 'firefox' : /Edg\//.test(agent) ? 'edge' : /OPR\//.test(agent) ? 'opera' : /Vivaldi/.test(agent) ? 'vivaldi' : navigator.brave ? 'brave' : 'chrome';
+  return (await chrome.storage.local.get('browser')).browser || guess;
+}
+
 async function pairWithHub(code) {
   const wanted = String(code || '').trim().toLowerCase();
   if (!/^[0-9a-f]{32}$/.test(wanted)) return { error: 'That is not a pairing code. Copy it from the Setup page of nottee.' };
   const id = await extensionId();
   const nonce = randomHex(16);
-  // The name nottee lists this browser under. Before the first meeting the
-  // Meet tab has not said which browser this is, so it is read off here.
-  const agent = navigator.userAgent;
-  const guess = /Firefox\//.test(agent) ? 'firefox' : /Edg\//.test(agent) ? 'edge' : /OPR\//.test(agent) ? 'opera' : /Vivaldi/.test(agent) ? 'vivaldi' : 'chrome';
-  const browser = (await chrome.storage.local.get('browser')).browser || guess;
+  const browser = await browserName();
   let answer;
   try {
     answer = await hubFetch('/api/pair', {
@@ -155,6 +161,88 @@ async function pairWithHub(code) {
   const hub = await checkHub();
   pushDirty({ force: true });
   return { ok: true, hub };
+}
+
+/* ---------- connecting with one click ----------
+   The browser starts nottee's connector, the one program Windows knows under
+   this name, and lets only this extension talk to it. The connector asks the
+   owner in nottee's window and brings back this extension's key after the
+   yes. Nothing about a meeting goes this way, and nothing leaves the browser
+   before the yes.
+
+   What happened last is kept in storage as `connect`: { state, at }.
+   states: starting, waiting, refused, unanswered, no-connector, not-running,
+   not-yours, failed. */
+
+const CONNECTOR = 'in.nikz.nottee';
+// The attempt that is under way. It lives and dies with its open port, which
+// also keeps this script awake, so it needs no place in storage.
+let connecting = null;
+
+const setConnect = (state) => chrome.storage.local.set({ connect: { state, at: Date.now() } });
+
+function connectToNottee({ open = false } = {}) {
+  if (connecting) return connecting;
+  connecting = runConnector(open).catch((err) => {
+    console.error('[nottee]', err);
+    return setConnect('failed');
+  }).finally(() => { connecting = null; });
+  return connecting;
+}
+
+async function runConnector(open) {
+  const id = await extensionId();
+  const name = await browserName();
+  await setConnect('starting');
+  const answer = await new Promise((resolve) => {
+    let port;
+    try { port = chrome.runtime.connectNative(CONNECTOR); } catch { resolve({ type: 'error', code: 'no-connector' }); return; }
+    let started = false;
+    port.onMessage.addListener((message) => {
+      started = true;
+      if (!message) return;
+      if (message.type === 'starting' || message.type === 'waiting') setConnect(message.type);
+      else { resolve(message); port.disconnect(); }
+    });
+    port.onDisconnect.addListener(() => {
+      // Read, so that the browser does not report it as an error nobody saw.
+      const why = chrome.runtime.lastError || port.error;
+      if (why) console.info('[nottee] connector:', why.message);
+      resolve({ type: 'error', code: started ? 'failed' : 'no-connector' });
+    });
+    port.postMessage({ type: 'connect', id, name, open });
+  });
+  if (answer.type !== 'connected') {
+    const known = ['no-connector', 'not-running', 'not-yours'];
+    await setConnect(answer.type === 'error' ? (known.includes(answer.code) ? answer.code : 'failed') : answer.type === 'refused' ? 'refused' : 'unanswered');
+    return;
+  }
+  const hubUrl = localHubUrl(answer.url);
+  if (!/^[0-9a-f]{64}$/.test(answer.key || '') || !hubUrl) { await setConnect('failed'); return; }
+  const settings = { ...(await getSettings()), hubUrl };
+  await chrome.storage.local.set({ pair: { key: answer.key, pairedAt: Date.now() }, settings });
+  await chrome.storage.local.remove('connect');
+  await checkHub();
+  await pushDirty({ force: true });
+}
+
+// Asks by itself once, when nottee is there and was never asked: right after
+// the extension was added, or when nottee is started later. After "Not now",
+// a question nobody answered, or a browser disconnected in nottee, only the
+// owner's click asks again.
+async function connectByItself(hub) {
+  if (!hub.ok || hub.paired || hub.forgotten || connecting || await getPair()) return;
+  const { connect } = await chrome.storage.local.get('connect');
+  const again = !connect || connect.state === 'not-running'
+    || (connect.state === 'no-connector' && Date.now() - connect.at > 600000);
+  if (again) connectToNottee();
+}
+
+async function connectState() {
+  const { connect } = await chrome.storage.local.get('connect');
+  // The browser ended this script in the middle of an attempt.
+  if (connect && !connecting && (connect.state === 'starting' || connect.state === 'waiting')) return { ...connect, state: 'unanswered' };
+  return connect || null;
 }
 
 /* ---------- hub ---------- */
@@ -359,8 +447,9 @@ async function housekeeping() {
   }
   for (const item of toEnd) await endMeeting(item.id, new Date(item.lastUpdate || now).toISOString());
 
-  await checkHub();
+  const hub = await checkHub();
   await pushDirty({ force: true });
+  await connectByItself(hub);
 
   await serial(async () => {
     const index = await getIndex();
@@ -409,7 +498,7 @@ async function handle(message, sender) {
   // page, were it taken over, may not read stored transcripts or change the
   // settings: a content script's messages carry the address of its page.
   const ownPage = String(sender.url || '').startsWith(chrome.runtime.getURL(''));
-  if (!ownPage && ['nottee:status', 'nottee:set-settings', 'nottee:get-meeting', 'nottee:pair', 'nottee:open-hub'].includes(message && message.type)) {
+  if (!ownPage && ['nottee:status', 'nottee:set-settings', 'nottee:get-meeting', 'nottee:pair', 'nottee:connect', 'nottee:open-hub'].includes(message && message.type)) {
     return { error: 'Not available to a page' };
   }
   switch (message && message.type) {
@@ -423,7 +512,7 @@ async function handle(message, sender) {
     case 'nottee:status': {
       const hub = message.check ? await checkHub() : (await chrome.storage.local.get('hub')).hub || null;
       if (message.check) await pushDirty({ force: true });
-      return { hub, index: await getIndex(), settings: await getSettings(), version: VERSION };
+      return { hub, index: await getIndex(), settings: await getSettings(), connect: await connectState(), hasPair: Boolean(await getPair()), version: VERSION };
     }
     case 'nottee:set-settings': {
       const next = { ...(await getSettings()), ...(message.settings || {}) };
@@ -436,6 +525,9 @@ async function handle(message, sender) {
     }
     case 'nottee:get-meeting':
       return { meeting: await getMeeting(message.id) };
+    case 'nottee:connect':
+      connectToNottee({ open: true });   // the popup follows it through nottee:status
+      return { ok: true };
     case 'nottee:pair':
       return pairWithHub(message.code);
     case 'nottee:open-hub': {

@@ -285,13 +285,13 @@ public sealed class Hub
             using var v2 = JsonDocument.Parse(await _http.GetStringAsync("/api/v2/status", _stop.Token));
             var status = Describe(v2.RootElement);
             // Never silently: with the window closed, the tray icon says when a
-            // meeting is not recorded because the browser is not paired.
+            // meeting is not recorded because the browser is not connected.
             if (status.Kind == HubKind.Idle)
             {
                 if (Text(health.RootElement, "unpairedPush") != "")
-                    return new HubStatus(HubKind.Problem, "A meeting is not recorded", "A browser extension that is not paired with nottee tried to hand over a meeting. Open nottee, Setup, and pair the browser.", false, "", true);
+                    return new HubStatus(HubKind.Problem, "A meeting is not recorded", "A browser that is not connected to nottee tried to hand over a meeting. Click the nottee button in that browser and press Connect.", false, "", true);
                 if (health.RootElement.TryGetProperty("pairedExtensions", out var count) && count.ValueKind == JsonValueKind.Number && count.GetInt32() == 0)
-                    return new HubStatus(HubKind.Problem, "No browser is paired", "Meetings are not recorded until a browser is paired with nottee. Open nottee, Setup.", false, "", true);
+                    return new HubStatus(HubKind.Problem, "No browser is connected", "Meetings are not recorded until a browser is connected to nottee. Open nottee, Setup.", false, "", true);
             }
             return status;
         }

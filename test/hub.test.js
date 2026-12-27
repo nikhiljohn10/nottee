@@ -743,6 +743,175 @@ test('pairing: the hub takes meetings only from a paired extension, and proves t
   await call('DELETE', '/api/meetings/paired000001');
 });
 
+test('connecting with one click: only the owner\'s yes in the window gives an extension its key', async () => {
+  const id = '1122334455667788';
+  const ask = async () => (await call('POST', '/api/pair/requests', { id, name: 'chrome<b>' })).json.ticket;
+  const waiting = async () => (await call('GET', '/api/pair/requests')).json.requests;
+  const collect = async (ticket) => (await call('POST', `/api/pair/requests/${ticket}/collect`, {})).json;
+  const paired = async () => (await call('GET', '/api/health')).json.pairedExtensions;
+
+  // Neither an extension nor a program without the hub's key can ask,
+  // answer or collect.
+  const from = (headers) => fetch(`${BASE}/api/pair/requests`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ id, name: 'x' }) });
+  assert.equal((await from({ Origin: 'chrome-extension://abcdefghijklmnopabcdefghijklmnop' })).status, 403);
+  assert.equal((await from({})).status, 401);
+  assert.equal((await call('POST', '/api/pair/requests', { id: 'nonsense' })).status, 400);
+  assert.equal((await waiting()).length, 0);
+
+  // Asked, and nothing is given before the answer.
+  let ticket = await ask();
+  assert.deepEqual((await waiting()).map((r) => [r.ticket, r.name]), [[ticket, 'chromeb']]);
+  assert.deepEqual(await collect(ticket), { state: 'waiting' });
+  // Asking again replaces the question.
+  const second = await ask();
+  assert.deepEqual((await waiting()).map((r) => r.ticket), [second]);
+  assert.equal((await collect(ticket)).state, 'gone');
+  ticket = second;
+
+  // "Not now".
+  await call('POST', `/api/pair/requests/${ticket}/answer`, { allow: false });
+  assert.deepEqual(await collect(ticket), { state: 'refused' });
+  assert.equal((await collect(ticket)).state, 'gone');
+  assert.equal(await paired(), 0);
+  // Only a real true is a yes.
+  ticket = await ask();
+  await call('POST', `/api/pair/requests/${ticket}/answer`, { allow: 'true' });
+  assert.deepEqual(await collect(ticket), { state: 'refused' });
+
+  // The browser gave up: a late yes connects nothing.
+  ticket = await ask();
+  await call('DELETE', `/api/pair/requests/${ticket}`);
+  assert.equal((await call('POST', `/api/pair/requests/${ticket}/answer`, { allow: true })).status, 404);
+  assert.equal(await paired(), 0);
+
+  // "Connect": the key is given once.
+  ticket = await ask();
+  assert.equal((await call('POST', `/api/pair/requests/${ticket}/answer`, { allow: true })).status, 200);
+  assert.equal(await paired(), 0, 'paired only once the key was collected');
+  const got = await collect(ticket);
+  assert.equal(got.state, 'allowed');
+  assert.match(got.key, /^[0-9a-f]{64}$/);
+  assert.equal((await collect(ticket)).state, 'gone');
+  assert.equal(await paired(), 1);
+  assert.ok(!(await call('GET', '/api/settings')).text.includes(got.key));
+  await call('DELETE', `/api/pair/${id}`);
+});
+
+test('the connector: answers only nottee\'s own extension, and hands over the key after the yes', async () => {
+  const crypto = require('node:crypto');
+  const { reader, allowedCallers } = require('../connector/connector.js');
+  const manifest = (name) => JSON.parse(fs.readFileSync(path.join(__dirname, '..', ...name.split('/')), 'utf8'));
+  // The ids in the connector's lists are those of the extension's manifests.
+  const chromium = manifest('extension/manifest.chromium.json');
+  const hash = crypto.createHash('sha256').update(Buffer.from(chromium.key, 'base64')).digest('hex').slice(0, 32);
+  const origin = `chrome-extension://${[...hash].map((c) => 'abcdefghijklmnop'[parseInt(c, 16)]).join('')}/`;
+  assert.ok(manifest('connector/chromium.json').allowed_origins.includes(origin));
+  const firefoxId = manifest('extension/manifest.firefox.json').browser_specific_settings.gecko.id;
+  assert.deepEqual(manifest('connector/firefox.json').allowed_extensions, [firefoxId]);
+  assert.deepEqual(allowedCallers(), [origin, firefoxId]);
+  const background = fs.readFileSync(path.join(__dirname, '..', 'extension', 'src', 'background.js'), 'utf8');
+  for (const file of ['connector/chromium.json', 'connector/firefox.json']) assert.ok(background.includes(`CONNECTOR = '${manifest(file).name}'`));
+
+  const run = (args, message, env = {}) => {
+    const child = spawn(process.execPath, [path.join(__dirname, '..', 'connector', 'connector.js'), ...args], {
+      env: { ...process.env, NOTTEE_PORT: String(PORT), NOTTEE_KEY_FILE: hub.keyFile, NOTTEE_CONNECTOR_QUIET: '1', ...env },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    const messages = [];
+    child.stdout.on('data', reader((m) => messages.push(m), () => messages.push('bad')));
+    child.stdin.on('error', () => {});
+    const body = Buffer.from(JSON.stringify(message));
+    const head = Buffer.alloc(4);
+    head.writeUInt32LE(body.length, 0);
+    // In two pieces, as a pipe may deliver it.
+    child.stdin.write(Buffer.concat([head, body.subarray(0, 5)]));
+    child.stdin.write(body.subarray(5));
+    const done = new Promise((resolve) => child.on('close', (code) => resolve(code)));
+    return { child, messages, done };
+  };
+  const waitFor = async (check) => {
+    for (let i = 0; i < 100; i += 1) { const found = await check(); if (found) return found; await new Promise((r) => setTimeout(r, 100)); }
+    throw new Error('waited too long');
+  };
+  const open = async () => (await call('GET', '/api/pair/requests')).json.requests[0];
+  const message = { type: 'connect', id: '99aabbccddeeff00', name: 'edge', open: true };
+
+  const stranger = run(['chrome-extension://abcdefghijklmnopabcdefghijklmnop/'], message);
+  assert.equal(await stranger.done, 1);
+  assert.deepEqual(stranger.messages, []);
+
+  // Firefox names the caller in its second argument.
+  const yes = run(['C:\\somewhere\\firefox.json', firefoxId], message);
+  const asked = await waitFor(open);
+  assert.equal(asked.name, 'edge');
+  await call('POST', `/api/pair/requests/${asked.ticket}/answer`, { allow: true });
+  await yes.done;
+  const last = yes.messages.at(-1);
+  assert.equal(yes.messages[0].type, 'waiting');
+  assert.deepEqual([last.type, last.url], ['connected', BASE]);
+  // The key works towards the hub.
+  const nonce = 'ab'.repeat(16);
+  const health = await (await fetch(`${BASE}/api/health?ext=${message.id}&nonce=${nonce}`)).json();
+  assert.equal(health.extProof, crypto.createHmac('sha256', last.key).update(nonce).digest('hex'));
+  await call('DELETE', `/api/pair/${message.id}`);
+
+  // The browser closes: the question goes away.
+  const closed = run([origin, '--parent-window=0'], message);
+  await waitFor(open);
+  closed.child.stdin.end();
+  await closed.done;
+  await waitFor(async () => !(await open()));
+
+  // No hub, and a program on the port that is not this user's hub.
+  const none = run([origin], { ...message, open: false }, { NOTTEE_PORT: '4391' });
+  await none.done;
+  assert.deepEqual(none.messages, [{ type: 'error', code: 'not-running' }]);
+  let sawKey = false;
+  const impostor = http.createServer((req, res) => {
+    if (req.headers['x-nottee-key']) sawKey = true;
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, name: 'nottee', proof: '0'.repeat(64) }));
+  });
+  const port = await listen(impostor, 0);
+  const fooled = run([origin], message, { NOTTEE_PORT: String(port) });
+  await fooled.done;
+  impostor.close();
+  assert.deepEqual(fooled.messages, [{ type: 'error', code: 'not-yours' }]);
+  assert.equal(sawKey, false, 'the hub\'s key is not given to it');
+});
+
+test('nottee\'s folder in the profile is closed to other accounts, and a key they could read is replaced', { skip: process.platform === 'win32' ? false : 'Windows only' }, () => {
+  const { closeFolder, strangers } = require('../server/private.js');
+  const me = 'S-1-5-21-1-2-3-1001';
+  assert.deepEqual(strangers(`D:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;${me})`, me), []);
+  assert.deepEqual(strangers(`D:AI(A;OICIID;0x1200a9;;;S-1-5-21-1-2-3-1009)(D;;FA;;;WD)(A;ID;FA;;;${me})S:AI`, me), ['S-1-5-21-1-2-3-1009']);
+
+  const { spawnSync } = require('node:child_process');
+  const icacls = (...args) => spawnSync('icacls.exe', args, { encoding: 'utf8' });
+  const outer = path.join(tmp, 'profile');
+  const dir = path.join(outer, 'nottee');
+  const deep = path.join(dir, 'logs');
+  fs.mkdirSync(deep, { recursive: true });
+  // Everyone may read what lies in the profile, as on the PC where this was
+  // found, and one more right was given to the folder itself.
+  icacls(outer, '/grant', '*S-1-1-0:(OI)(CI)RX');
+  icacls(dir, '/grant', '*S-1-5-32-545:(OI)(CI)RX');
+  const secret = path.join(dir, 'hub-1.key');
+  const log = path.join(deep, 'hub.log');
+  fs.writeFileSync(secret, 'old');
+  fs.writeFileSync(log, 'a title');
+  const open = (file) => { const out = path.join(tmp, 'rights.txt'); icacls(file, '/save', out); return /;;;(WD|BU)\)/.test(fs.readFileSync(out, 'utf16le')); };
+  assert.ok(open(secret) && open(log), 'the test set the stage');
+
+  assert.deepEqual(closeFolder(dir, [secret, path.join(dir, 'not-there.json')]), ['hub-1.key']);
+  assert.ok(!fs.existsSync(secret));
+  fs.writeFileSync(secret, 'new');
+  assert.ok(!open(dir) && !open(secret) && !open(log), 'closed, with what is in it');
+  // The second start changes nothing.
+  assert.deepEqual(closeFolder(dir, [secret]), []);
+  assert.equal(fs.readFileSync(secret, 'utf8'), 'new');
+});
+
 test('what comes in through the route that is open to extensions is limited', async () => {
   // New meetings: not more than a number per hour (80; 3 for this test).
   const before = { ...hub.ingestLimit, times: [...hub.ingestLimit.times] };

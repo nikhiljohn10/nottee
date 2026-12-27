@@ -11,6 +11,7 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 
 const configFile = require('./config');
+const privateFolder = require('./private.js');
 const format = require('./format');
 const { Store } = require('./store');
 const { Drive } = require('./drive');
@@ -279,6 +280,18 @@ function createHub() {
      extension may do (extensionMay) need no key: an extension has no way to
      read the file. Tests keep the key next to their own settings file. */
   const keyFile = configFile.keyFilePath(config.port);
+  const pairFile = keyFile.replace(/\.key$/, '') + '.paired.json';
+  // Before the key is read or made: the folder is closed to other accounts,
+  // and a key one of them could read is replaced. Only nottee's own folder in
+  // the profile: a key file somewhere else is where a test or the owner put it.
+  if (!process.env.NOTTEE_KEY_FILE && !process.env.NOTTEE_CONFIG) {
+    try {
+      const replaced = privateFolder.closeFolder(path.dirname(keyFile), [keyFile, pairFile]);
+      if (replaced.length) console.log(`[nottee] Another account of this PC could read nottee's keys. The folder is closed now and the keys are replaced${replaced.includes(path.basename(pairFile)) ? '; connect your browsers again' : ''}.`);
+    } catch (err) {
+      console.error(`[nottee] The folder with nottee's keys could not be closed to other accounts of this PC: ${err.message}`);
+    }
+  }
   const key = (() => {
     const read = () => { try { const k = fs.readFileSync(keyFile, 'utf8').trim(); return /^[0-9a-f]{64}$/.test(k) ? k : ''; } catch { return ''; } };
     let found = read();
@@ -307,8 +320,10 @@ function createHub() {
   }
   /* ----- paired extensions -----
      A browser extension cannot read the key file, so it gets a secret of its
-     own, once: the Setup page shows a pairing code, the owner pastes it into
-     the extension's popup. The code itself never travels: both sides derive
+     own, once: through one click in the window ("connecting with one click"
+     below), or, where the connector is not registered (npm start), through a
+     pairing code the owner pastes into the extension's popup. The
+     code itself never travels: both sides derive
      the extension's key from it, and each proves to the other that it has
      it. From then on
        - the hub takes meetings only from a paired extension: every push is
@@ -318,7 +333,6 @@ function createHub() {
          hub's port gets nothing.
      The list lies next to the key file, where only the owner's account
      reads it. */
-  const pairFile = keyFile.replace(/\.key$/, '') + '.paired.json';
   const sign = (secret, text) => crypto.createHmac('sha256', secret).update(text).digest('hex');
   let paired = (() => {
     try {
@@ -333,6 +347,12 @@ function createHub() {
       fs.renameSync(`${pairFile}.tmp`, pairFile);
     } catch (err) { console.error(`[nottee] The list of paired extensions could not be saved: ${err.message}`); }
   };
+  function addPaired(id, extKey, name) {
+    paired = paired.filter((p) => p.id !== id).concat({ id, key: extKey, name, pairedAt: new Date().toISOString(), lastSeen: '' });
+    savePaired();
+    pairing.refusedAt = 0;
+    broadcast({ type: 'paired' });
+  }
   const pairCodes = new Map();   // code -> good until
   const pairing = { failures: [], refusedAt: 0 };
   function pairCode() {
@@ -359,15 +379,67 @@ function createHub() {
       if (until < now || !sameText(body.mac, sign(code, `pair|${id}|${nonce}`))) continue;
       pairCodes.delete(code);
       const key = sign(code, `key|${id}`);
-      const name = typeof body.name === 'string' ? format.wellFormed(body.name.slice(0, 40)).replace(/[^A-Za-z0-9 ._-]/g, '') : '';
-      paired = paired.filter((p) => p.id !== id).concat({ id, key, name: name || 'browser', pairedAt: new Date().toISOString(), lastSeen: '' });
-      savePaired();
-      pairing.refusedAt = 0;
-      broadcast({ type: 'paired' });
+      addPaired(id, key, cleanName(body.name));
       return { id, proof: sign(key, nonce) };
     }
     return failed();
   }
+  /* ----- connecting with one click -----
+     The usual way to pair. The browser itself starts nottee's connector
+     (connector/connector.js, "native messaging"), and only for nottee's own
+     extension. The connector asks here for the owner's yes, the window shows
+     "Connect Chrome to nottee?", and after the yes the extension's key goes
+     back through the connector's private channel: no port, no code.
+     These routes need the hub's key, which no extension and no website has.
+     An extension counts as paired only once its connector collected the key. */
+  const REQUEST_MS = 180000;
+  const requests = new Map();   // ticket -> { id, name, until, state, key }
+  const cleanName = (name) => (typeof name === 'string' ? format.wellFormed(name.slice(0, 40)).replace(/[^A-Za-z0-9 ._-]/g, '').trim() : '') || 'browser';
+  function dropRequest(ticket) {
+    if (requests.delete(ticket)) broadcast({ type: 'pair-request' });
+  }
+  function dropOldRequests() {
+    for (const [ticket, r] of requests) if (r.until < Date.now()) dropRequest(ticket);
+  }
+  function openRequests() {
+    dropOldRequests();
+    return [...requests].filter(([, r]) => r.state === 'waiting')
+      .map(([ticket, r]) => ({ ticket, name: r.name, expiresAt: new Date(r.until).toISOString() }));
+  }
+  function askToPair(body) {
+    dropOldRequests();
+    const id = String(body.id || '');
+    if (!/^[0-9a-f]{16}$/.test(id)) throw Object.assign(new Error('Not a valid extension name.'), { status: 400 });
+    // One question per extension: a new one replaces the one before.
+    for (const [ticket, r] of requests) if (r.id === id) requests.delete(ticket);
+    if (requests.size >= 5) throw Object.assign(new Error('Too many browsers are waiting for an answer.'), { status: 429 });
+    const ticket = crypto.randomBytes(16).toString('hex');
+    requests.set(ticket, { id, name: cleanName(body.name), until: Date.now() + REQUEST_MS, state: 'waiting', key: '' });
+    broadcast({ type: 'pair-request' });
+    return { ticket, windows: streams.size };
+  }
+  function answerRequest(ticket, allow) {
+    dropOldRequests();
+    const r = requests.get(ticket);
+    if (!r || r.state !== 'waiting') throw Object.assign(new Error('That browser is not waiting any more. Press Connect in its nottee button again.'), { status: 404 });
+    r.state = allow ? 'allowed' : 'refused';
+    // The connector asks every half second; it has this long to collect.
+    r.until = Date.now() + 30000;
+    broadcast({ type: 'pair-request' });
+    return { ok: true };
+  }
+  function collectRequest(ticket) {
+    dropOldRequests();
+    const r = requests.get(ticket);
+    if (!r) return { state: 'gone' };
+    if (r.state === 'waiting') return { state: 'waiting' };
+    requests.delete(ticket);
+    if (r.state !== 'allowed') return { state: 'refused' };
+    const extKey = crypto.randomBytes(32).toString('hex');
+    addPaired(r.id, extKey, r.name);
+    return { state: 'allowed', key: extKey };
+  }
+
   // Which paired extension signed this request (null: none did).
   function signedBy(req, pathname, raw) {
     const entry = paired.find((p) => p.id === req.headers['x-nottee-ext']);
@@ -546,6 +618,14 @@ function createHub() {
     }
     if (parts[0] === 'pair' && !hasKey(req)) return send(res, 401, { locked: true, error: 'This page was not opened by nottee.' });
     if (parts[0] === 'pair' && parts[1] === 'code' && method === 'POST') return send(res, 200, pairCode());
+    if (parts[0] === 'pair' && parts[1] === 'requests') {
+      if (parts.length === 2 && method === 'GET') return send(res, 200, { requests: openRequests() });
+      if (parts.length === 2 && method === 'POST') return send(res, 200, askToPair(await readJson(req, 4096)));
+      if (parts.length === 4 && parts[3] === 'answer' && method === 'POST') return send(res, 200, answerRequest(parts[2], (await readJson(req, 4096)).allow === true));
+      if (parts.length === 4 && parts[3] === 'collect' && method === 'POST') { await readJson(req, 4096); return send(res, 200, collectRequest(parts[2])); }
+      if (parts.length === 3 && method === 'DELETE') { dropRequest(parts[2]); return send(res, 200, { ok: true }); }
+      return send(res, 404, { error: 'Not found' });
+    }
     if (parts[0] === 'pair' && parts.length === 2 && method === 'DELETE') {
       const before = paired.length;
       paired = paired.filter((p) => p.id !== parts[1]);

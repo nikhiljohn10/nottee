@@ -55,3 +55,9 @@ li:first-child { border-top: 0; }
 .empty { color: var(--muted); }
 #pairing { border: 1px solid var(--marker); border-radius: 6px; padding: 8px; }
 #pair-result { margin-top: 6px; }
+#pairing h2 { margin-top: 0; }
+.btn.main { margin-top: 8px; width: 100%; background: var(--marker); color: #1b2233; border-color: var(--marker); font-weight: 600; padding: 7px; }
+.btn[disabled] { opacity: 0.6; cursor: default; }
+#by-code { margin-top: 8px; }
+#by-code summary { cursor: pointer; color: var(--muted); }
+#by-code p { margin-top: 4px; }

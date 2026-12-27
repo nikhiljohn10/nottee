@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Get started · nottee guide</title>
-<meta name="description" content="Install nottee, load the browser extension and pair it. A few minutes, plus the time the downloads take.">
+<meta name="description" content="Install nottee, load the browser extension and connect it. A few minutes, plus the time the downloads take.">
 <meta name="color-scheme" content="light dark">
 <meta property="og:title" content="Get started · nottee guide">
-<meta property="og:description" content="Install nottee, load the browser extension and pair it. A few minutes, plus the time the downloads take.">
+<meta property="og:description" content="Install nottee, load the browser extension and connect it. A few minutes, plus the time the downloads take.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://nottee.nikz.in/assets/img/reader.png">
 <link rel="icon" href="../assets/img/favicon.svg" type="image/svg+xml">
@@ -54,7 +54,7 @@
   <main id="main" class="doc">
     <p class="kicker">Guide · 01 of 06</p>
     <h1>Get started</h1>
-    <p class="lede">Install nottee, load the browser extension and pair it. A few minutes, plus the time the downloads take.</p>
+    <p class="lede">Install nottee, load the browser extension and connect it. A few minutes, plus the time the downloads take.</p>
 <h2 id="need">What you need</h2>
     <ul>
       <li><strong>Windows 10 or 11</strong>, 64-bit.</li>
@@ -101,16 +101,17 @@ npm start</code></pre>
       <li>Click the nottee toolbar button once. If it shows "Allow nottee to read Meet captions", click that.</li>
     </ol>
     <div class="note">
-      <p><strong>Firefox forgets temporary add-ons when it restarts.</strong> To keep it, sign it yourself at addons.mozilla.org as an add-on distributed "On your own" (free, stays private) and install the signed file you get back. The Firefox copy has never been run in Firefox by the author: see <a href="limits.html">Limits</a>.</p>
+      <p><strong>Firefox forgets temporary add-ons when it restarts.</strong> To keep it, sign it yourself at addons.mozilla.org as an add-on distributed "On your own" (free, stays private) and install the signed file you get back. The Firefox copy was run in Firefox 162 against a simulated Meet page, never in a real call: see <a href="limits.html">Limits</a>.</p>
     </div>
 
-    <h2 id="pair">3. Pair the browser</h2>
-    <p>nottee takes meetings only from an extension it was paired with, and the extension hands meetings only to your nottee. Once per browser:</p>
+    <h2 id="pair">3. Connect the browser</h2>
+    <p>nottee takes meetings only from an extension you connected, and the extension hands meetings only to your nottee. Once per browser:</p>
     <ol>
-      <li>In nottee, open <strong>Setup</strong> and press <strong>Pair a browser</strong>. A code appears. It works once, for ten minutes.</li>
-      <li>Click the nottee button in the browser's toolbar and paste the code under <strong>Pairing code</strong>.</li>
+      <li>After you add the extension, nottee asks "Connect Chrome to nottee?". Press <strong>Connect</strong>.</li>
+      <li>If the question does not come, click the nottee button in the browser's toolbar and press <strong>Connect</strong> there. A browser that was open while you installed nottee may have to be closed completely and opened again.</li>
     </ol>
-    <p>Until a browser is paired, its meetings stay in the browser and are not recorded. nottee's side bar, the tray icon, the extension's popup, its toolbar badge and a note in the Meet tab all say so, and the waiting meetings arrive once you pair.</p>
+    <p>If you choose <strong>Not now</strong>, nothing is shared and the browser does not ask again by itself. nottee started from its source folder uses a code: open <strong>Setup</strong>, press <strong>Use a pairing code instead</strong>, and paste the code into the extension's popup. It works once, for ten minutes.</p>
+    <p>Until a browser is connected, its meetings stay in the browser and are not recorded. nottee's side bar, the tray icon, the extension's popup, its toolbar badge and a note in the Meet tab all say so, and the waiting meetings arrive once you connect it.</p>
 
     <h2 id="tray">The window and the tray icon</h2>
     <ul>

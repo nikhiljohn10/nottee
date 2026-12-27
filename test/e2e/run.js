@@ -12,7 +12,7 @@
 // (Regular Google Chrome no longer accepts --load-extension; use Chromium.)
 
 const { chromium } = require('playwright');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -23,6 +23,18 @@ const EXT = path.join(ROOT, 'extension', 'chromium');
 const PORT = 4398;
 const HUB = `http://127.0.0.1:${PORT}`;
 const SHOTS = process.env.NOTTEE_SHOTS || '';
+
+// The connector is registered for the test browser only (Chromium and
+// Chrome for Testing), never for the owner's Chrome, and what was there is
+// put back at the end.
+const CONNECTOR_KEYS = ['HKCU\\Software\\Chromium', 'HKCU\\Software\\Google\\Chrome for Testing'].map((k) => `${k}\\NativeMessagingHosts\\in.nikz.nottee`);
+const reg = (...args) => spawnSync('reg.exe', args, { encoding: 'utf8', windowsHide: true });
+function registerConnector() {
+  const before = CONNECTOR_KEYS.map((key) => (/REG_SZ\s+(.*?)\r?\n/.exec(reg('query', key, '/ve').stdout || '') || [])[1] || '');
+  const undo = () => CONNECTOR_KEYS.forEach((key, i) => { if (before[i]) reg('add', key, '/ve', '/d', before[i], '/f'); else reg('delete', key, '/f'); });
+  for (const key of CONNECTOR_KEYS) reg('add', key, '/ve', '/d', path.join(ROOT, 'connector', 'chromium.json'), '/f');
+  return undo;
+}
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function until(label, check, timeout = 20000) {
@@ -64,6 +76,7 @@ function startHub(tmp) {
   keyFile = path.join(tmp, 'hub.key');
   let hub = startHub(tmp);
   let context;
+  let undoConnector = () => {};
   const step = (text) => console.log(`  ok  ${text}`);
   try {
     await until('hub to start', () => hubJson('/api/health'));
@@ -71,6 +84,8 @@ function startHub(tmp) {
     context = await chromium.launchPersistentContext(path.join(tmp, 'profile'), {
       executablePath: process.env.CHROME_PATH || undefined,
       headless: false,
+      // The browser starts the connector with its own environment.
+      env: { ...process.env, NOTTEE_PORT: String(PORT), NOTTEE_CONFIG: path.join(tmp, 'config.json'), NOTTEE_CONNECTOR_QUIET: '1' },
       args: ['--headless=new', `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`, '--no-proxy-server'],
     });
     await context.route('https://meet.google.com/**', (route) => route.fulfill({
@@ -86,21 +101,65 @@ function startHub(tmp) {
     const pairing = await context.newPage();
     await pairing.setViewportSize({ width: 372, height: 560 });
     await pairing.goto(`chrome-extension://${extensionId}/popup.html`);
-    await until('popup says that this browser is not paired', async () => /not paired with it yet/.test(await pairing.locator('#hub').textContent()));
+    await until('popup says that this browser is not paired', async () => /not connected to it yet/.test(await pairing.locator('#hub').textContent()));
     assert.equal(await pairing.locator('#pairing').isVisible(), true);
     if (SHOTS) await pairing.screenshot({ path: path.join(SHOTS, 'popup-not-paired.png') });
+    // No connector registered: the popup says so and offers the code.
+    await until('popup offers the code without the connector', async () => /found no installed nottee/.test(await pairing.locator('#connect-text').textContent()) && pairing.locator('#pair-code').isVisible());
     await pairing.fill('#pair-code', '0'.repeat(32));
     await pairing.click('#pair');
     await until('a wrong code is refused', async () => /did not accept that code/.test(await pairing.locator('#pair-result').textContent()));
     const { code } = await (await fetch(`${HUB}/api/pair/code`, { method: 'POST', headers: { 'X-Nottee-Key': hubKey(), 'Content-Type': 'application/json' }, body: '{}' })).json();
     await pairing.fill('#pair-code', code);
     await pairing.click('#pair');
-    await until('popup says that it is paired', async () => /paired with it\./.test(await pairing.locator('#hub').textContent()));
+    await until('popup says that it is paired', async () => /^Connected to nottee\./.test(await pairing.locator('#hub').textContent()));
     assert.equal(await pairing.locator('#pairing').isVisible(), false);
     assert.equal((await hubJson('/api/health')).pairedExtensions, 1);
     if (SHOTS) await pairing.screenshot({ path: path.join(SHOTS, 'popup-paired.png') });
+    step('without the connector, the browser was paired by pasting the code into the popup');
+
+    /* --- 0b. the usual way: one click in nottee's window --- */
+    if (process.platform === 'win32') {
+      const [{ id: extId }] = (await hubJson('/api/settings')).paired;
+      await fetch(`${HUB}/api/pair/${extId}`, { method: 'DELETE', headers: { 'X-Nottee-Key': hubKey() } });
+      await worker.evaluate(() => chrome.storage.local.remove(['pair', 'connect', 'hub']));
+      undoConnector = registerConnector();
+      const windowPage = await context.newPage();
+      await windowPage.setViewportSize({ width: 1100, height: 760 });
+      const way = await (await fetch(`${HUB}/api/enter-code`, { method: 'POST', headers: { 'X-Nottee-Key': hubKey(), 'Content-Type': 'application/json' }, body: '{}' })).json();
+      await windowPage.goto(way.url);
+      const asks = async () => { await windowPage.waitForSelector('dialog.connect', { timeout: 20000 }); await sleep(900); };
+
+      await pairing.reload();
+      await until('the popup offers Connect', () => pairing.locator('#connect').isEnabled());
+      await pairing.click('#connect');
+      await asks();
+      assert.equal(await windowPage.locator('#connect-h').textContent(), 'Connect Chrome to nottee?');
+      await until('popup points at the window', async () => /press Connect in the nottee window/.test(await pairing.locator('#connect-text').textContent()));
+      if (SHOTS) { await windowPage.screenshot({ path: path.join(SHOTS, 'connect-question.png') }); await pairing.screenshot({ path: path.join(SHOTS, 'popup-waiting.png') }); }
+      assert.equal(await worker.evaluate(async () => Boolean((await chrome.storage.local.get('pair')).pair)), false, 'nothing is given before the yes');
+      await windowPage.click('dialog.connect button:has-text("Not now")');
+      await until('popup says that nothing was shared', async () => /You chose "Not now"/.test(await pairing.locator('#connect-text').textContent()));
+      assert.equal((await hubJson('/api/health')).pairedExtensions, 0);
+      // After "Not now" the extension does not ask again by itself.
+      await worker.evaluate('housekeeping()');
+      await sleep(1500);
+      assert.equal(await windowPage.locator('dialog.connect').count(), 0);
+      step('"Not now" in the window connects nothing, and the question does not come back by itself');
+
+      // As right after the extension was added: it asks without any click.
+      await worker.evaluate(() => chrome.storage.local.remove('connect'));
+      await worker.evaluate('housekeeping()');
+      await asks();
+      await windowPage.click('dialog.connect button.primary');
+      await until('popup says that it is connected', async () => /^Connected to nottee\./.test(await pairing.locator('#hub').textContent()));
+      assert.equal((await hubJson('/api/health')).pairedExtensions, 1);
+      if (SHOTS) await pairing.screenshot({ path: path.join(SHOTS, 'popup-connected.png') });
+      await windowPage.close();
+      await context.clearCookies();   // a later step checks a browser that was not let in
+      step('a new extension asked by itself, and one click in the window connected it');
+    }
     await pairing.close();
-    step('the browser was paired with the hub by pasting the code into the popup');
 
     /* --- 1. lobby: nothing is captured before you are in the call --- */
     const page = await context.newPage();
@@ -202,13 +261,13 @@ function startHub(tmp) {
 
     // The Setup page lists the paired browser and gives out a code for another.
     await gui.goto(`${HUB}/#/setup`);
-    await gui.waitForSelector('text=Pair the browser with nottee');
-    await gui.waitForSelector('text=Remove this pairing');
-    await gui.click('text=Pair another browser');
+    await gui.waitForSelector('text=Connect the browser to nottee');
+    await gui.waitForSelector('text=Disconnect');
+    await gui.click('text=Use a pairing code instead');
     await gui.waitForSelector('#pair-code');
     assert.match(await gui.locator('#pair-code').textContent(), /^[0-9a-f]{32}$/);
     if (SHOTS) { await gui.locator('#pair-code').scrollIntoViewIfNeeded(); await gui.screenshot({ path: path.join(SHOTS, 'gui-setup-pairing.png') }); }
-    step('the Setup page lists the paired browser and shows a code for another');
+    step('the Setup page lists the connected browser and shows a code for another');
 
     const popup = await context.newPage();
     await popup.setViewportSize({ width: 372, height: 560 });
@@ -280,6 +339,7 @@ function startHub(tmp) {
 
     console.log('\nAll end-to-end checks passed.');
   } finally {
+    undoConnector();
     if (context) await context.close().catch(() => {});
     hub.kill();
     if (!process.env.NOTTEE_KEEP_TMP) fs.rmSync(tmp, { recursive: true, force: true });

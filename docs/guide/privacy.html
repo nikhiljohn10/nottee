@@ -78,7 +78,7 @@
     <ul>
       <li><strong>Only this computer.</strong> nottee listens on 127.0.0.1, an address that does not exist outside your PC, and refuses requests that come from other websites.</li>
       <li><strong>Only a page nottee opened.</strong> nottee keeps a key in your Windows profile and answers only to who holds it: its own window, and a browser it opened itself. Any other page says "Open this page through nottee".</li>
-      <li><strong>Only a paired extension.</strong> A meeting is taken only from a browser extension you paired with a code, and the extension hands captions only to a nottee that proved it holds the matching key.</li>
+      <li><strong>Only an extension you connected.</strong> A meeting is taken only from a browser extension for which you pressed Connect in nottee (or pasted a pairing code), and the extension hands captions only to a nottee that proved it holds the matching key.</li>
     </ul>
     <div class="note warn">
       <p><strong>An install "for all users" is different by design.</strong> Its Windows users share one meetings folder. If the people who use the PC should not read each other's meetings, each of them installs "for me only".</p>
@@ -99,6 +99,7 @@
     <h2 id="policy">Privacy policy of the nottee browser extension</h2>
     <p>nottee is a program that runs on your own computer. The nottee browser extension reads the live captions that Google Meet shows during your calls, together with the names Meet shows for the speakers, the meeting's title and its start and end time.</p>
     <p>The extension sends this to one place only: the nottee app running on the same computer, at the address 127.0.0.1. It is stored there in a folder you choose. Until the app has received it, it is kept in the browser's storage for the extension.</p>
+    <p>Before you connect the two, the extension uses the browser's own channel to programs on your computer to ask the nottee app for your confirmation. It tells the app which browser asks, and nothing about your meetings.</p>
     <p>Nothing is sent to the author of nottee or to anyone else. There are no accounts, no analytics, no advertising and no tracking. The author cannot see your meetings.</p>
     <p>If you switch on the optional Google Drive upload in the nottee app, the app (not the extension) uploads transcripts to your own Google Drive, using access you grant and can withdraw in your Google account.</p>
     <p>To delete your data, delete the meetings in the nottee window or remove the nottee folder; removing the extension deletes what it kept in the browser.</p>

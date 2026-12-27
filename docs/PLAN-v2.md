@@ -915,6 +915,26 @@ hands meetings only to that hub. The design and what was checked are in
   browser that was paired and then had its extension removed and loaded
   again (it gets a new name and has to be paired again).
 
+### Added on 27 December 2026: the browser is connected with one click (version 1.8.0, extension 1.4.0)
+
+The owner found the pairing code inconvenient. The extension now reaches
+nottee's connector through the browser ("native messaging"), nottee asks
+"Connect Chrome to nottee?", and one click connects them. The design and its
+limits are in `docs/SECURITY-2026-12-24.md`.
+
+- **Why not a certificate or a search for the port:** a certificate would
+  have to be trusted by all of Windows and still not say which extension
+  calls; any program can answer on a port.
+- **Verified:** hub and connector tests; the whole way in real Chromium,
+  Edge 159 and Firefox 162 with the simulated Meet page, the connector
+  registered for the test browser. In Firefox the question stayed open for
+  35 seconds without the browser putting the extension to sleep. A test copy
+  of the installer wrote its three registry entries and removed them again,
+  and its connector brought the hidden window of the installed app to the
+  front.
+- **Not verified:** Brave; an install for all users with these entries; the
+  click starting nottee when it is not running; the owner's own Chrome.
+
 ### Added on 25 December 2026: coding standards and a clean-up pass (version 1.5.1)
 
 No change in what nottee does, apart from one fix in the installer.

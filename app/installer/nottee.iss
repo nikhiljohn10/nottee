@@ -95,6 +95,7 @@ Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\server"
 Type: filesandordirs; Name: "{app}\mcp"
 Type: filesandordirs; Name: "{app}\extension"
+Type: filesandordirs; Name: "{app}\connector"
 Type: filesandordirs; Name: "{app}\engine\nottee_engine"
 ; Earlier versions brought a Node.js of their own. nottee now uses the one of
 ; the PC, so that copy goes.
@@ -108,6 +109,7 @@ Type: files; Name: "{app}\engine\setup.unfinished"; Check: IsAdmin
 Source: "..\dist\*"; DestDir: "{app}\app"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Repo}\server\*"; DestDir: "{app}\server"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Repo}\mcp\*"; DestDir: "{app}\mcp"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Repo}\connector\*"; DestDir: "{app}\connector"; Flags: ignoreversion
 Source: "{#Repo}\extension\chromium\*"; DestDir: "{app}\extension\chromium"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Repo}\extension\firefox\*"; DestDir: "{app}\extension\firefox"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Repo}\engine\nottee_engine\*"; DestDir: "{app}\engine\nottee_engine"; Excludes: "__pycache__\*,*.pyc"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -122,6 +124,24 @@ Source: "{#Repo}\package.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Repo}\dependencies.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Repo}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Repo}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+
+[Registry]
+; Where the browsers find nottee's connector (native messaging), so that the
+; extension is connected with one click in nottee and no code. The browser
+; starts it for nottee's own extension only: the ids are in the two .json
+; files. This installs no extension and sets no policy. HKA is this user's
+; part of the registry, or the PC's in an install for all users. Edge would
+; look in Chrome's place too, but stops at its own when there is one.
+; The test copy uses a name no extension asks for, so it can never take the
+; place of the real entry; it only tries the writing and the removing.
+#ifdef TestBuild
+  #define ConnectorName "in.nikz.nottee_test"
+#else
+  #define ConnectorName "in.nikz.nottee"
+#endif
+Root: HKA; Subkey: "Software\Google\Chrome\NativeMessagingHosts\{#ConnectorName}"; ValueType: string; ValueData: "{app}\connector\chromium.json"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Microsoft\Edge\NativeMessagingHosts\{#ConnectorName}"; ValueType: string; ValueData: "{app}\connector\chromium.json"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Mozilla\NativeMessagingHosts\{#ConnectorName}"; ValueType: string; ValueData: "{app}\connector\firefox.json"; Flags: uninsdeletekey
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\app\nottee.exe"; WorkingDir: "{app}"

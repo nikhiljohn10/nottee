@@ -8,6 +8,33 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.8.0 - 2026-12-27
+
+### Added
+- **A browser is connected with one click.** After you add the extension,
+  nottee asks "Connect Chrome to nottee?". Press **Connect** and it is done:
+  no code to copy. Until then the browser hands over nothing, and after "Not
+  now" it does not ask again by itself. It needs the installed nottee and
+  extension 1.4.0. The pairing code stays for nottee started from its source
+  folder.
+
+### Changed
+- The extension (1.4.0) has a new permission: talking to a program on this
+  computer. It uses it for nottee's connector only.
+- In Chrome and Edge the extension now has a fixed id, so the browser takes
+  it for a new extension. Before you load it, let meetings that wait in the
+  old one be handed over; then connect once.
+- The Firefox extension needs Firefox 142 or newer; before it was 140. This
+  clears the one warning Mozilla's check gave when the extension was uploaded.
+
+### Security
+- nottee closes its folder in your Windows profile (`%LOCALAPPDATA%\nottee`)
+  to every account but yours, Windows and the administrators. It holds
+  nottee's key, the keys of your browsers and logs with meeting titles. On a
+  PC where another program had opened the profile to accounts of its own,
+  those could read them. Where that was so, nottee makes new keys at its
+  first start, and you connect your browsers once more.
+
 ## 1.7.0 - 2026-12-27
 
 ### Added
