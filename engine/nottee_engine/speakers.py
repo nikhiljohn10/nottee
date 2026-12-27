@@ -48,7 +48,9 @@ class Speakers:
                 model=str(embedding_model()), num_threads=_threads(), debug=False, provider="cpu"
             )
             if not config.validate():
-                raise RuntimeError(f"The voice embedding model is missing: {embedding_model()}. Run engine\\setup.cmd.")
+                raise RuntimeError(
+                    f"The voice embedding model is missing: {embedding_model()}. In Settings, under Engine and updates, press Download models."
+                )
             self.extractor = sherpa_onnx.SpeakerEmbeddingExtractor(config)
         return self.extractor
 
@@ -71,7 +73,9 @@ class Speakers:
                 min_duration_off=0.5,
             )
             if not config.validate():
-                raise RuntimeError("The speaker models are missing in data\\models\\speaker. Run engine\\setup.cmd.")
+                raise RuntimeError(
+                    "The speaker models are missing in data\\models\\speaker. In Settings, under Engine and updates, press Download models."
+                )
             self.diarizer = sherpa_onnx.OfflineSpeakerDiarization(config)
         return self.diarizer
 

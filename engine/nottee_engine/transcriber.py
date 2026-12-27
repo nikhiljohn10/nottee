@@ -35,7 +35,9 @@ class Transcriber:
 
         path = whisper_dir(self.model_name)
         if not (path / "model.bin").is_file():
-            raise RuntimeError(f"The Whisper model '{self.model_name}' is not in {path}. Run engine\\setup.cmd.")
+            raise RuntimeError(
+                f"The Whisper model '{self.model_name}' is not in {path}. In Settings, under Engine and updates, press Download models."
+            )
         attempts = [("cuda", self.wanted_compute)]
         if self.wanted_compute != "float32":
             attempts.append(("cuda", "float32"))

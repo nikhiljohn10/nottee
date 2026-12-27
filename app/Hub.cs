@@ -54,7 +54,7 @@ public sealed class Hub
     public HubStatus Status { get; private set; } = HubStatus.Starting;
     public bool Owned { get; private set; }
     public event Action<HubStatus>? Changed;
-    // The hub ended because the owner clicked "Update and restart": an
+    // The hub ended because the owner clicked "Update now": an
     // installer waits for this app to end, and starts it again afterwards.
     public event Action? UpdateWaits;
     // A newer version is downloaded and waits for the owner's click.

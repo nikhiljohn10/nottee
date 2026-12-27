@@ -8,6 +8,13 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.9.1 - 2026-12-28
+
+### Fixed
+- **The notification for a new version** names the right button: **Update now**.
+- **When the recording engine or a model is missing,** the message on the meeting
+  names the button in Settings that installs it, and no longer a file to run.
+
 ## 1.9.0 - 2026-12-27
 
 ### Added

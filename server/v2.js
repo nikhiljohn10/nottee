@@ -151,7 +151,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (setupRun.running) return Promise.reject(fail(503, 'The recording engine is being set up. Nothing can be recorded until that has finished.'));
     if (!installed()) {
       engine.state = 'missing';
-      engine.error = unfinished() ? UNFINISHED : 'The recording engine is not installed. Run engine\\setup.cmd once.';
+      engine.error = unfinished() ? UNFINISHED : 'The recording engine is not installed. In Settings, under Engine and updates, press Install engine.';
       setImmediate(parkPending);
       return Promise.reject(fail(503, engine.error));
     }

@@ -2,7 +2,7 @@
 // Newer versions of nottee: asked of GitHub at every start, when the window
 // is opened again, and once a day while nottee runs. The owner chooses in
 // Settings (config.updates.mode):
-//   'install'  download a newer version, and offer "Update and restart"
+//   'install'  download a newer version, and offer "Update now"
 //   'tell'     only say that there is one
 //   'off'      ask nobody
 // Nothing about this PC or its meetings is sent; GitHub sees the request

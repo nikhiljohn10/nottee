@@ -44,7 +44,7 @@ test('after an update the engine gets the packages the new version needs, once, 
     assert.deepEqual(runs(), []);
     await stop();
 
-    // The first start after "Update and restart".
+    // The first start after "Update now".
     write('updates/last.json', JSON.stringify({ version, from: '1.0.0', text: '' }));
     start('--managed');
     await until(async () => runs().length && !(await engine()).setup.running);
