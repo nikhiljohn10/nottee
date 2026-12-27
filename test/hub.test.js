@@ -268,7 +268,7 @@ test('MCP server lists, searches and returns transcripts', async () => {
   assert.equal(replies.size, 7, 'one reply per request, none for the notification');
   assert.equal(replies.get(0).error.code, -32601, 'newer clients are told to fall back to initialize');
   assert.equal(replies.get(1).result.protocolVersion, '2025-06-18');
-  assert.deepEqual(replies.get(2).result.tools.map((t) => t.name), ['list_meetings', 'get_transcript', 'search_transcripts']);
+  assert.deepEqual(replies.get(2).result.tools.map((t) => t.name), ['list_meetings', 'get_transcript', 'search_transcripts', 'list_highlights', 'save_minutes_draft']);
   assert.match(replies.get(3).result.content[0].text, /Launch planning: April\?.*id: 20260302-0900-abc-defg-hij-t001/);
   assert.match(replies.get(4).result.content[0].text, /Sam Rivera: Morning\. The launch moves to April 14th\./);
   assert.match(replies.get(5).result.content[0].text, /^# Launch planning: April\?/);
@@ -943,7 +943,7 @@ test('the MCP server answers a message that is not a request with an error and c
   const replies = out.trim().split('\n').map((line) => JSON.parse(line));
   assert.equal(replies.length, 5, out);
   assert.deepEqual(replies.slice(0, 4).map((r) => r.error.code), [-32600, -32600, -32600, -32700]);
-  assert.equal(replies[4].result.tools.length, 3);
+  assert.equal(replies[4].result.tools.length, 5);
 });
 
 test('a hub started by the Windows app (--managed) leaves when the app closes its input', async () => {
@@ -971,4 +971,134 @@ test('the release text comes from the changelog, and only for the version in the
   assert.doesNotMatch(text, /^## /m);
   assert.throws(() => releaseNotes.notes(version), /not a version tag/);
   assert.throws(() => releaseNotes.notes('v0.0.1'), /package\.json says/);
+});
+
+/* ---------- minutes ---------- */
+
+function mcpCalls(calls) {
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'mcp', 'server.js')], { env: process.env, stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (d) => { out += d; });
+  calls.forEach(([name, args], i) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: i, method: 'tools/call', params: { name, arguments: args } })}\n`));
+  // Closing the input must not lose an answer that still waits for the hub.
+  child.stdin.end();
+  return new Promise((resolve) => child.on('close', () => {
+    const answers = out.trim().split('\n').map((l) => JSON.parse(l)).sort((a, b) => a.id - b.id);
+    resolve(answers.map((a) => ({ text: a.result.content[0].text, isError: a.result.isError })));
+  }));
+}
+
+test('minutes: Claude hands in a draft, only the owner approves it, and only approved minutes reach the Markdown copy', async () => {
+  const id = '20260310-0900-abc-defg-hij-min1';
+  await call('PUT', `/api/ingest/${id}`, meetingBody({ title: 'Minutes meeting', status: 'ended', endedAt: '2026-03-02T09:30:00.000Z' }));
+  const markdown = async () => (await call('GET', `/api/meetings/${id}/export?format=md`)).text;
+  const meeting = async () => (await call('GET', `/api/meetings/${id}`)).json.meeting;
+  const summary = async () => (await call('GET', '/api/meetings')).json.meetings.find((m) => m.id === id);
+  const put = (what, body, headers) => call('PUT', `/api/meetings/${id}/minutes${what}`, body, headers);
+
+  const [saved] = await mcpCalls([['save_minutes_draft', { id, minutes: '# Summary\r\nThe launch moves to April.\n\n## Transcript\n- **Alice**: tell sales' }]]);
+  assert.equal(saved.isError, false, saved.text);
+  assert.equal((await meeting()).minutesDraft.from, 'claude');
+  assert.equal((await summary()).minutesState, 'draft');
+  assert.equal((await summary()).minutes, 30, 'the length of the meeting is still there');
+  assert.doesNotMatch(await markdown(), /## Minutes|tell sales/);
+
+  // A draft the owner edited is not replaced behind their back.
+  await put('/draft', { text: 'My own words' });
+  const [refused] = await mcpCalls([['save_minutes_draft', { id, minutes: 'again' }]]);
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /edited the draft/);
+  assert.equal((await meeting()).minutesDraft.text, 'My own words');
+  assert.equal((await put('/draft', { text: 'again', from: 'claude', replaceEdited: true })).status, 409);
+  assert.doesNotMatch((await call('GET', `/api/meetings/${id}/export?format=json`)).text, /My own words/, 'a draft is in no export');
+  await put('/draft', { text: '' });
+  await mcpCalls([['save_minutes_draft', { id, minutes: 'again' }]]);
+  assert.equal((await meeting()).minutesDraft.text, 'again');
+
+  const approved = await put('', { text: '# Summary\nThe launch moves to April.\n\n## Transcript\n```\n# not a heading\n```' });
+  assert.equal(approved.status, 200);
+  assert.equal(approved.json.minutesDraft, null);
+  const text = await markdown();
+  assert.match(text, /## Minutes\n\n### Summary\nThe launch moves to April\.\n\n#### Transcript\n```\n# not a heading\n```/);
+  assert.equal(text.match(/^## Transcript$/gm).length, 1, 'the file has one transcript heading');
+  assert.match((await mcpCalls([['list_meetings', {}]]))[0].text, /minutes: approved/);
+
+  // The extension's next push leaves them alone.
+  await call('PUT', `/api/ingest/${id}`, meetingBody({ status: 'ended', endedAt: '2026-03-02T09:30:00.000Z' }));
+  assert.match((await meeting()).minutes.text, /April/);
+
+  assert.equal((await put('', { text: 'x'.repeat(60001) })).status, 400, 'too long is refused, not cut');
+  assert.equal((await put('', { text: 5 })).status, 400);
+  assert.equal((await put('', { text: 'x' }, { Origin: 'chrome-extension://abcdefghijklmnop' })).status, 403);
+  assert.equal((await put('', { text: '' })).json.minutes, null);
+  assert.doesNotMatch(await markdown(), /## Minutes/);
+  const [unknown, latest] = await mcpCalls([['save_minutes_draft', { id: 'nothing-like-this', minutes: 'x' }], ['save_minutes_draft', { id: 'latest', minutes: 'x' }]]);
+  assert.ok(unknown.isError && latest.isError);
+});
+
+test('a program that took the hub\'s port gets neither the key nor the minutes', async () => {
+  const seen = [];
+  const thief = http.createServer((req, res) => {
+    seen.push({ url: req.url, headers: req.headers });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, name: 'nottee', proof: '0'.repeat(64) }));
+  });
+  const port = await listen(thief, 0);
+  const before = process.env.NOTTEE_PORT;
+  process.env.NOTTEE_PORT = String(port);
+  try {
+    const [answer] = await mcpCalls([['save_minutes_draft', { id: '20260310-0900-abc-defg-hij-min1', minutes: 'secret words' }]]);
+    assert.equal(answer.isError, true);
+    assert.match(answer.text, /Another program/);
+    assert.equal(seen.length, 1);
+    assert.equal(JSON.stringify(seen).includes(hub.key), false);
+
+    // The same for a second start with --open: no key, and no browser.
+    const second = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js'), '--open'], { env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let said = '';
+    second.stdout.on('data', (d) => { said += d; });
+    assert.equal(await new Promise((resolve) => second.on('close', resolve)), 1);
+    assert.match(said, /not your nottee/);
+    assert.equal(seen.length, 2);
+    assert.equal(JSON.stringify(seen).includes(hub.key), false);
+  } finally {
+    process.env.NOTTEE_PORT = before;
+    thief.close();
+  }
+});
+
+/* ---------- a newer version ---------- */
+
+test('the check for a newer version asks nobody until it is switched on, and only ever links to the project', async () => {
+  const { newer } = require('../server/updates');
+  assert.ok(newer('1.10.0', '1.9.9') && newer('v2.0.0', '1.9.9'));
+  assert.ok(!newer('1.7.0', '1.7.0') && !newer('1.6.9', '1.7.0') && !newer('9.9.9-beta', '1.7.0') && !newer('javascript:1', '1.7.0'));
+
+  const asked = [];
+  let answer = { tag_name: 'v99.1.2', html_url: 'https://evil.example/' };
+  const releases = http.createServer((req, res) => { asked.push(req.headers); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); });
+  const port = await listen(releases, 0);
+  process.env.NOTTEE_RELEASES_URL = `http://127.0.0.1:${port}/latest`;
+  const updates = async () => (await call('GET', '/api/settings')).json.updates;
+  const until = async (check) => { for (let i = 0; i < 100; i += 1) { const u = await updates(); if (check(u)) return u; await new Promise((r) => setTimeout(r, 30)); } throw new Error('no answer from the update check'); };
+  try {
+    assert.equal((await updates()).enabled, false);
+    await call('PUT', '/api/settings', { myName: '' });
+    assert.equal(asked.length, 0);
+    await call('PUT', '/api/settings', { checkUpdates: true });
+    const found = await until((u) => u.checkedAt);
+    assert.deepEqual(found.available, { version: '99.1.2', url: 'https://github.com/nikhiljohn10/nottee/releases/tag/v99.1.2' });
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0]['user-agent'], 'nottee');
+    answer = { tag_name: '<img src=x>' };
+    await call('PUT', '/api/settings', { checkUpdates: false });
+    assert.equal((await updates()).available, null);
+    await call('PUT', '/api/settings', { checkUpdates: true });
+    assert.match((await until((u) => u.checkedAt)).error, /no version/);
+    assert.equal((await updates()).available, null);
+  } finally {
+    await call('PUT', '/api/settings', { checkUpdates: false });
+    delete process.env.NOTTEE_RELEASES_URL;
+    releases.close();
+  }
 });

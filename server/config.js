@@ -2,7 +2,9 @@
 // Settings for the nottee hub. Stored in nottee.config.json in the nottee home
 // folder (see home() below; never inside the data folder, so the data folder can be moved freely).
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -97,6 +99,11 @@ function defaults() {
     backup: {
       dir: '',
     },
+    // Ask GitHub once a day whether a newer nottee is out. Off until the
+    // owner ticks it: nottee contacts nobody by itself.
+    updates: {
+      check: false,
+    },
     drive: {
       enabled: false,
       autoUpload: true,
@@ -167,6 +174,7 @@ function publicView(config) {
     staleMinutes: config.staleMinutes,
     settingsVersion: config.settingsVersion,
     backup: { dir: (config.backup && config.backup.dir) || '' },
+    updates: { check: Boolean(config.updates && config.updates.check) },
     engine: { ...config.engine },
     drive: {
       enabled: config.drive.enabled,
@@ -180,4 +188,23 @@ function publicView(config) {
   };
 }
 
-module.exports = { ROOT, HOME, CONFIG_PATH, SETTINGS_VERSION, defaults, load, save, merge, migrate, publicView };
+// The file with the hub's key (see "the hub's key" in index.js). The MCP
+// server reads it too, to hand a draft of the minutes to the running hub.
+function keyFilePath(port) {
+  return process.env.NOTTEE_KEY_FILE
+    || (process.env.NOTTEE_CONFIG ? path.join(path.dirname(path.resolve(process.env.NOTTEE_CONFIG)), 'hub.key')
+      : process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'nottee', `hub-${port}.key`)
+        : path.join(os.homedir(), '.nottee', `hub-${port}.key`));
+}
+
+// Whether the program that answers at this address is a hub with the same
+// key: it signs a number made up here. Ask this before giving the key to
+// anything on the port. Throws when nothing answers.
+async function hubHoldsKey(address, key) {
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const res = await fetch(`${address}/api/health?nonce=${nonce}`, { signal: AbortSignal.timeout(5000) });
+  const health = await res.json().catch(() => null);
+  return Boolean(health) && health.proof === crypto.createHmac('sha256', key).update(nonce).digest('hex');
+}
+
+module.exports = { hubHoldsKey, keyFilePath, ROOT, HOME, CONFIG_PATH, SETTINGS_VERSION, defaults, load, save, merge, migrate, publicView };

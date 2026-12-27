@@ -6,6 +6,8 @@
 // is in v2.js and reaches this file only through the hooks marked "v2 hook".
 
 import * as v2 from './v2.js';
+import * as actions from './actions.js';
+import { init as initMinutes, minutesSection } from './minutes.js';
 
 const VOICE_COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];
 
@@ -28,6 +30,7 @@ const main = document.getElementById('main');
 const listEl = document.getElementById('list');
 const searchEl = document.getElementById('search');
 const hubLine = document.getElementById('hub-line');
+const updateLine = document.getElementById('update-line');
 const toastEl = document.getElementById('toast');
 
 function h(tag, attrs = {}, ...kids) {
@@ -158,6 +161,7 @@ function renderList() {
     listEl.append(h('a', { class: 'item', href, 'aria-current': m.id === state.currentId ? 'true' : null },
       h('div', { class: 'item-title' }, h('span', {}, highlight(m.title, state.query)), m.status === 'live' && h('span', { class: 'livedot', title: 'In progress' })),
       h('div', { class: 'item-meta', text: meta }),
+      m.minutesState === 'draft' && h('div', { class: 'item-wait', text: 'Draft minutes to check' }),
       (m.hits || []).slice(0, 2).map((hit) => h('div', { class: 'item-hit' }, h('b', { text: `${hit.speaker}: ` }), highlight(hit.snippet, state.query))),
     ));
   }
@@ -176,6 +180,10 @@ function renderHubLine() {
   else if (s.live) hubLine.textContent = `Capturing ${plural(s.live, 'meeting')} right now.`;
   else if (seen.length) hubLine.textContent = `Extension connected (${seen.map(([name]) => name).join(', ')}). Waiting for your next meeting.`;
   else hubLine.textContent = 'No browser extension has checked in yet.';
+  // Only when the owner switched the check on in Settings.
+  const update = state.updates && state.updates.available;
+  updateLine.hidden = !update;
+  updateLine.replaceChildren(...(update ? [`nottee ${update.version} is out. `, h('a', { href: update.url, target: '_blank', rel: 'noopener', text: 'See what is new and download it' })] : []));
 }
 
 /* ---------- reader ---------- */
@@ -293,6 +301,7 @@ async function renderReader(id, focusSeq) {
   if (meeting.drive && meeting.drive.error) page.append(h('p', { class: 'facts is-live', text: `Google Drive upload failed: ${meeting.drive.error}` }));
   const recorded = v2.captionsNote(meeting); // v2 hook
   if (recorded) page.append(recorded);
+  if (entries.length && !live) page.append(minutesSection(id, meeting, data.title));
 
   if (entries.length) {
     const t0 = Date.parse(meeting.startedAt);
@@ -479,6 +488,15 @@ function typedSettings(saved) {
   return typed;
 }
 
+// What the last check for a newer version found, for the Settings page.
+function updateState() {
+  const u = state.updates;
+  if (!u || !u.enabled) return u ? `This is nottee ${u.current}.` : '';
+  if (u.error) return `This is nottee ${u.current}. The last check failed: ${u.error}.`;
+  if (u.available) return `This is nottee ${u.current}. Version ${u.available.version} is out.`;
+  return u.checkedAt ? `This is nottee ${u.current}, the newest version (checked ${ago(u.checkedAt)}).` : `This is nottee ${u.current}. Checking…`;
+}
+
 function renderSettings(saved) {
   const s = state.settings;
   const p = state.paths || {};
@@ -505,12 +523,17 @@ function renderSettings(saved) {
       mirrorDir: event.target.querySelector('#mirrorDir').value,
       dataDir: event.target.querySelector('#dataDir').value,
       staleMinutes: Number(event.target.querySelector('#stale').value),
+      checkUpdates: event.target.querySelector('#checkUpdates').checked,
     });
   } },
     field('myName', 'Your name', 'Meet labels your own captions “You”. nottee writes this name instead.', text('myName', s.myName)),
     field('mirrorDir', 'Also copy finished transcripts to', 'Optional. Point this at a Google Drive for desktop, OneDrive or Dropbox folder and every transcript syncs to the cloud with no further setup.', text('mirrorDir', s.mirrorDir, { placeholder: 'G:\\My Drive\\nottee' })),
     field('dataDir', 'Data folder', 'Where nottee keeps its records and Markdown transcripts.', text('dataDir', s.dataDir)),
     field('stale', 'Close a meeting after this many silent minutes', 'A safety net for when the browser crashes mid-meeting.', h('input', { id: 'stale', type: 'number', min: '1', max: '240', value: String(s.staleMinutes) })),
+    h('div', { class: 'field' },
+      h('label', { class: 'check' }, h('input', { id: 'checkUpdates', type: 'checkbox', checked: Boolean(s.updates && s.updates.check) }), 'Tell me when a newer nottee is out'),
+      h('small', { text: 'Asks GitHub once a day for the newest version number. Nothing about you or your meetings is sent, and nothing is downloaded or installed.' }),
+      h('small', { id: 'update-state', text: updateState() })),
     h('div', { class: 'formrow' }, h('button', { class: 'btn primary', type: 'submit', text: 'Save settings' })),
   );
 
@@ -725,6 +748,7 @@ async function loadSettings() {
   state.settings = data.settings;
   state.status = data.status;
   state.paths = data.paths;
+  state.updates = data.updates || null;
   state.browsers = data.browsers || [];
   state.paired = data.paired || [];
   renderHubLine();
@@ -744,6 +768,7 @@ async function route() {
   if (section !== 'm' && section) v2.leaveReader();
   if (section === 'setup') { state.currentId = ''; renderSetup(); }
   else if (section === 'settings') { state.currentId = ''; renderSettings(); }
+  else if (section === 'actions') { state.currentId = ''; await actions.renderActions(); }
   else if (section === 'people') { state.currentId = ''; await v2.renderPeople(); } // v2 hook
   else if (section === 'm' && id) await renderReader(id, seq != null && seq !== '' ? Number(seq) : null);
   else if (state.meetings.length && !state.query) { await renderReader(state.meetings[0].id); }
@@ -793,6 +818,7 @@ function scheduleRefresh(event) {
         else await renderReader(id);
       }
       else if (!section && !state.currentId) await route();
+      else if (section === 'actions' && showing('actions')) await actions.renderActions(true);
       else if (section === 'setup' && !v2.busy()) renderSetup();
     } catch { /* hub is restarting; the next event catches up */ }
   }, 350);
@@ -807,6 +833,10 @@ function listen() {
       // not reload the lists.
       if (typeof event.type === 'string' && event.type.startsWith('v2:')) v2.onEvent(event);
       else if (typeof event.type === 'string' && event.type.startsWith('backup:')) onBackupEvent(event);
+      else if (event.type === 'update') {
+        // The check for a newer version has an answer.
+        loadSettings().then(() => { const line = document.getElementById('update-state'); if (line) line.textContent = updateState(); }).catch(() => {});
+      }
       else if (event.type === 'paired') {
         // A browser was paired, a pairing was removed, or an unpaired one tried.
         const before = (state.paired || []).length;
@@ -831,12 +861,16 @@ function listen() {
 // has finished. That may be seconds later: it is done only when that page is
 // still the one on screen, so it never lands on top of another page.
 const showing = (page) => Boolean(main.querySelector(`[data-page="${page}"]`));
-v2.init({ h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, rerenderSettings: (saved) => { if (showing('settings')) renderSettings(saved); }, rerenderSetup: () => { if (showing('setup')) renderSetup(); } });
+const context = { h, api, toast, state, main, plural };
+actions.init(context);
+initMinutes(context);
+v2.init({ minutesSection, h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, rerenderSettings: (saved) => { if (showing('settings')) renderSettings(saved); }, rerenderSetup: () => { if (showing('setup')) renderSetup(); } });
 
 (async function start() {
   try {
     await Promise.all([loadList(), loadSettings()]);
-    await route();
+    // A page that cannot be drawn must not keep the live updates away.
+    await route().catch((err) => toast(err.message));
     listen();
   } catch (err) {
     main.replaceChildren(h('div', { class: 'page doc' }, h('h1', { text: 'nottee cannot reach its hub' }), h('p', { class: 'lede', text: err.message })));

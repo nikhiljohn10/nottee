@@ -554,6 +554,7 @@ function buildReader(view) {
 
   if (hasAudio) page.append(...wavePanel(view, seconds));
   if (view.clusters.length || lines.some((l) => l.track === 'mic')) page.append(speakerPanel(view));
+  if (view.whisper) page.append(ctx.minutesSection(id, view, view.title));
   // The highlighted lines; filled by fillHighlights(), and hidden while there are none.
   if (view.whisper) page.append(el('section', { class: 'hlpanel', id: 'hl-panel', 'aria-label': 'Highlights', hidden: true }));
 
@@ -779,7 +780,7 @@ function fillHighlights() {
         ? el('button', { class: 'tstamp', type: 'button', title: 'Play from here', text: stamp(mark.start), onclick: () => { seek(mark.start, true); if (mark.seq != null) jumpToLine(mark.seq, true); } })
         : el('time', { text: stamp(mark.start) }),
       el('span', { class: 'tag hl-tag', text: hlLabel(mark.kind) }),
-      el('span', { class: 'hl-text' }, mark.speaker && el('strong', { text: `${mark.speaker}: ` }), mark.text, mark.cut && el('span', { class: 'tag', text: 'trimmed' })),
+      el('span', { class: 'hl-text' }, mark.speaker && el('strong', { text: `${mark.speaker}: ` }), mark.text, mark.done && el('span', { class: 'tag', text: 'done' }), mark.cut && el('span', { class: 'tag', text: 'trimmed' })),
       mark.note && el('span', { class: 'hl-note', text: mark.note })))));
 }
 
@@ -1316,6 +1317,7 @@ function wavePanel(view, seconds) {
     el('span', { class: 'trim-group' },
       button('trim-undo', 'Undo', 'Undo the last trim change (Ctrl+Z)', undoTrim),
       button('trim-redo', 'Redo', 'Redo (Ctrl+Y)', redoTrim)),
+    el('span', { class: 'trim-group' }, exportMenu()),
     el('span', { class: 'trim-group trim-save' },
       button('trim-save', 'Save trim', 'Store the cuts with the meeting (Ctrl+S). The recording itself is not changed.', saveTrim, 'btn small primary'),
       button('trim-discard', 'Discard changes', 'Go back to the trim that is saved', discardTrim)),
@@ -1363,6 +1365,61 @@ function wavePanel(view, seconds) {
       el('div', { class: 'wave-now', id: 'wave-now', 'aria-live': 'off' }),
       keyHelp()),
   ];
+}
+
+/* ----- export as an audio file ----- */
+
+// What would be exported: the selection, or the whole meeting, without what
+// is cut. A selection that lies inside a cut is taken as it is.
+function exportSpans(what) {
+  const without = (from, to) => {
+    const kept = [];
+    let at = from;
+    for (const c of reader.cuts) {
+      if (c.end <= at || c.start >= to) continue;
+      if (c.start > at) kept.push({ start: at, end: c.start });
+      at = Math.max(at, c.end);
+    }
+    if (at < to) kept.push({ start: at, end: to });
+    // An edge that lies on a cut leaves a sliver of a few milliseconds.
+    return kept.filter((s) => s.end - s.start >= 0.05);
+  };
+  if (what === 'meeting') return without(0, totalSeconds());
+  const spans = joinSpans(picked());
+  const kept = spans.flatMap((s) => without(s.a, s.b));
+  return kept.length ? kept : spans.map((s) => ({ start: s.a, end: s.b }));
+}
+
+function exportMenu() {
+  const menu = el('select', { class: 'btn small', id: 'export-audio', 'aria-label': 'Export audio as a file', title: 'Saves a new audio file with what you hear: the tracks chosen next to Play, without the cuts. The recording is not changed.' },
+    el('option', { value: '', text: 'Export audio…' }),
+    el('option', { value: 'meeting mp3', text: 'Meeting without the cuts (MP3)' }),
+    el('option', { value: 'meeting flac', text: 'Meeting without the cuts (FLAC, lossless)' }),
+    el('option', { value: 'selection mp3', text: 'Selection (MP3)', disabled: true }),
+    el('option', { value: 'selection flac', text: 'Selection (FLAC, lossless)', disabled: true }));
+  menu.addEventListener('change', async () => {
+    const [what, kind] = menu.value.split(' ');
+    menu.value = '';
+    if (!what) return;
+    const id = reader.id;
+    const spans = exportSpans(what);
+    if (!spans.length) { ctx.toast(what === 'selection' ? 'Select a part of the waveform first.' : 'Everything is cut: there is nothing to export.'); return; }
+    menu.disabled = true;
+    ctx.toast('Making the audio file…');
+    try {
+      const made = await ctx.api(`/api/v2/meetings/${id}/clip`, { method: 'POST', body: { what, spans, track: reader.hear, format: kind } });
+      const link = el('a', { href: made.url, download: made.name });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      ctx.toast(`Exported ${lengthOf(made.seconds)}${reader.hear === 'both' ? '' : reader.hear === 'mic' ? ', only your track' : ', only the others'} (${made.bytes < 1e6 ? `${Math.max(1, Math.round(made.bytes / 1000))} kB` : megabytes(made.bytes)}).`);
+    } catch (err) {
+      ctx.toast(err.message);
+    } finally {
+      menu.disabled = false;
+    }
+  });
+  return menu;
 }
 
 // The keys and mouse moves of the reader, folded away until asked for.
@@ -1592,6 +1649,7 @@ function updateTrimBar() {
   set('zoom-fit', windowSpan() >= total);
   set('zoom-in', windowSpan() <= Math.min(MIN_SPAN, total));
   set('zoom-sel', !sel);
+  for (const option of document.querySelectorAll('#export-audio option[value^="selection"]')) option.disabled = !sel;
   set('trim-cut', !sel);
   set('trim-keep', !sel);
   set('trim-restore', !(sel ? reader.cuts.some((c) => spans.some((s) => c.end > s.a && c.start < s.b)) : cutAt(currentTime())));

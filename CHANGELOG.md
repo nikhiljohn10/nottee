@@ -8,6 +8,38 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.7.0 - 2026-12-27
+
+### Added
+- **Minutes, kept with the meeting.** Every meeting has a "Minutes" part.
+  Write them yourself, or ask Claude for a draft: Claude hands it to nottee
+  through the MCP server, and the meeting says "Draft minutes to check". A
+  draft is only seen in nottee. When you approve it, with your changes, it
+  is written at the top of the Markdown copy, and so goes to Drive and the
+  mirror folder if you use them. Claude cannot approve minutes, and cannot
+  replace a draft you edited: you discard that one first.
+- **Actions, a page for all meetings.** The lines you marked as an action
+  item, question, decision or highlight, from every recorded meeting on one
+  list. Action items and questions can be ticked off; the tick is kept when
+  the meeting is transcribed again, and the Markdown copy says "done".
+- **Export audio.** The trim toolbar saves the meeting without its cuts, or
+  only the selection, as a new MP3 or FLAC file, with both tracks or only
+  the one you chose to hear. The recording is not changed.
+- **Tell me when a newer nottee is out.** A switch in Settings, off by
+  default. When it is on, nottee asks GitHub once a day for the newest
+  version number and shows a link. Nothing is downloaded or installed.
+- **Claude can list your marks and hand in minutes.** Two new tools in the
+  MCP server: `list_highlights` and `save_minutes_draft`.
+
+### Fixed
+- A page that could not be drawn when nottee opened no longer keeps the
+  window from getting live updates.
+
+### Security
+- `npm start` while the port is taken gave the hub's key to whatever program
+  answered there. It now asks for the same proof as the Windows app, and
+  opens nothing when the program is not your nottee.
+
 ## 1.6.1 - 2026-12-25
 
 ### Added

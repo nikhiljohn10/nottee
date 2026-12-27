@@ -59,13 +59,18 @@ function toMarkdown(meeting, { myName = '' } = {}) {
   if (who.length) lines.push(`- **Speakers:** ${who.join(', ')}`);
   if (meeting.status === 'live') lines.push('- **Status:** still in progress');
   lines.push(`- **Source:** ${meeting.sourceLine || 'Google Meet live captions, captured by nottee'}`, '');
+  // Minutes the owner approved (a draft is never written here). Their
+  // headings are moved below this file's own.
+  if (meeting.minutes && typeof meeting.minutes.text === 'string' && meeting.minutes.text.trim()) {
+    lines.push('## Minutes', '', lowerHeadings(meeting.minutes.text.trim()), '');
+  }
   // Lines the owner highlighted in the reader (recorded meetings only).
   const marked = Array.isArray(meeting.highlightLines) ? meeting.highlightLines : [];
   if (marked.length) {
     const flat = (text) => String(text || '').replace(/\s+/g, ' ').trim();
     lines.push('## Highlights', '');
     for (const mark of marked) {
-      lines.push(`- **${mark.label || 'Highlight'}** (${clock(mark.at)}) ${flat(mark.speaker)}: ${flat(mark.text)}${flat(mark.note) ? ` Note: ${flat(mark.note)}` : ''}`);
+      lines.push(`- **${mark.label || 'Highlight'}${mark.done ? ', done' : ''}** (${clock(mark.at)}) ${flat(mark.speaker)}: ${flat(mark.text)}${flat(mark.note) ? ` Note: ${flat(mark.note)}` : ''}`);
     }
     lines.push('');
   }
@@ -77,6 +82,20 @@ function toMarkdown(meeting, { myName = '' } = {}) {
   }
   if (!(meeting.entries || []).length) lines.push(`_${meeting.emptyLine || 'No captions were captured for this meeting.'}_`, '');
   return lines.join('\n');
+}
+
+// Moves the headings of a text down, all by the same number of levels, so
+// that its highest one is a "###". Lines inside a code block are left alone.
+function lowerHeadings(text) {
+  let code = false;
+  const rows = text.split('\n').map((line) => {
+    const fence = /^\s*(```|~~~)/.test(line);
+    if (fence) code = !code;
+    const marks = !code && !fence && /^(#{1,6})\s/.exec(line);
+    return { line, level: marks ? marks[1].length : 0 };
+  });
+  const by = 3 - Math.min(3, ...rows.filter((r) => r.level).map((r) => r.level));
+  return rows.map(({ line, level }) => (level ? '#'.repeat(Math.min(6, level + by)) + line.slice(level) : line)).join('\n');
 }
 
 function toText(meeting, { myName = '' } = {}) {

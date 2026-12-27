@@ -93,13 +93,13 @@
     </div>
 
     <h2 id="claude">Claude</h2>
-    <p>nottee ships a small MCP server with three tools: <code>list_meetings</code>, <code>search_transcripts</code> and <code>get_transcript</code>. In the Claude desktop app open Settings, Developer, Edit Config and add the block that nottee's Settings page shows with your real path filled in:</p>
+    <p>nottee ships a small MCP server with five tools: <code>list_meetings</code>, <code>search_transcripts</code>, <code>get_transcript</code>, <code>list_highlights</code> and <code>save_minutes_draft</code>. In the Claude desktop app open Settings, Developer, Edit Config and add the block that nottee's Settings page shows with your real path filled in:</p>
 <pre><code>{
   "mcpServers": {
     "nottee": { "command": "node", "args": ["C:\\path\\to\\nottee\\mcp\\server.js"] }
   }
 }</code></pre>
-    <p>Restart Claude, then ask things like "what did we decide about the budget in yesterday's meeting?". The server reads the files directly, so nottee does not have to be running. What Claude reads is sent to Anthropic like anything else in that conversation.</p>
+    <p>Restart Claude, then ask things like "what did we decide about the budget in yesterday's meeting?". The server reads the files directly, so nottee does not have to be running. Only handing in a draft of <a href="meetings.html#minutes">minutes</a> needs nottee to run. What Claude reads is sent to Anthropic like anything else in that conversation.</p>
 
     <h2 id="backup">Backup and restore</h2>
     <p>Settings has a section <strong>Backup and restore</strong>. Enter a folder, best on another drive. Nothing is backed up or restored by itself: it happens only when you press a button.</p>

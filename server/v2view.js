@@ -223,6 +223,37 @@ function highlightMap(meeting) {
   return map;
 }
 
+// A highlight that can be settled: an action item is done, a question answered.
+const canBeDone = (kind) => kind === 'action' || kind === 'question';
+// What names a highlight within its meeting.
+const highlightKey = (h) => `${h.track}:${h.start}:${h.end}`;
+
+// The highlights of one meeting for a list. One whose line is gone (the
+// meeting was transcribed again and nothing fits) is still listed, with the
+// text it had. `lines` are the meeting's lines as lines() gives them.
+function highlightList(meeting, shown) {
+  return highlightsOf(meeting).map((h) => {
+    const seg = highlightLine(meeting.segments, h);
+    const line = seg ? shown.find((l) => l.seq === seg.id) : null;
+    return { key: highlightKey(h), seq: line ? line.seq : null, track: h.track, start: line ? line.start : h.start, end: line ? line.end : h.end, kind: h.kind, note: h.note || '', done: h.done || '', text: line ? line.text : h.text || '', speaker: line ? line.speaker : '', cut: line ? line.cut : false };
+  });
+}
+
+// The highlights of every meeting, newest meeting first. Lines that are
+// trimmed away are left out, as in the Markdown copy.
+function allHighlights(store, { myName = '' } = {}) {
+  const out = [];
+  for (const summary of store.list()) {
+    if (summary.source !== 'recording') continue;
+    const meeting = store.get(summary.id);
+    if (!meeting || !highlightsOf(meeting).length) continue;
+    for (const mark of highlightList(meeting, lines(meeting, { myName, dataDir: store.dataDir }))) {
+      if (!mark.cut) out.push({ ...mark, meeting: summary.id, title: summary.title, startedAt: summary.startedAt });
+    }
+  }
+  return out;
+}
+
 // `captions: true` also gives each line the text Meet showed for it. That
 // costs a pass over every caption, so only the reader asks for it.
 // Every line says whether it is trimmed away (`cut`); the reader shows those
@@ -251,7 +282,7 @@ function lines(meeting, { myName = '', dataDir = '', captions = false } = {}) {
       text: review ? review.text : seg.text, cluster: seg.cluster == null ? null : seg.cluster,
       speaker: who.name, speakerKey: who.key, personId: who.personId, labelSource: who.labelSource, confidence: who.confidence,
       cut: isCut(cuts, seg.start, seg.end),
-      highlight: marked.has(seg.id) ? { kind: marked.get(seg.id).kind, note: marked.get(seg.id).note || '' } : null,
+      highlight: marked.has(seg.id) ? { kind: marked.get(seg.id).kind, note: marked.get(seg.id).note || '', done: marked.get(seg.id).done || '' } : null,
     };
     if (captions) {
       line.whisperText = seg.text;
@@ -270,7 +301,7 @@ function asCaptionShape(meeting, options) {
   const kept = lines(meeting, options).filter((line) => !line.cut);
   const entries = kept.map((line) => ({ seq: line.seq, speaker: line.speaker, text: line.text, at: line.at, end: line.endAt }));
   // The highlighted lines, for the list at the top of the Markdown copy.
-  const highlightLines = kept.filter((line) => line.highlight).map((line) => ({ kind: line.highlight.kind, label: HIGHLIGHT_LABELS[line.highlight.kind], note: line.highlight.note, speaker: line.speaker, text: line.text, at: line.at }));
+  const highlightLines = kept.filter((line) => line.highlight).map((line) => ({ kind: line.highlight.kind, label: HIGHLIGHT_LABELS[line.highlight.kind], done: line.highlight.done, note: line.highlight.note, speaker: line.speaker, text: line.text, at: line.at }));
   const whisper = meeting.whisper || {};
   const english = whisper.task === 'translate' ? ', written in English' : '';
   return {
@@ -316,4 +347,4 @@ function captionHints(meeting) {
   return out;
 }
 
-module.exports = { loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, clusterNumbers, selfName, cleanCuts, cutsOf, cutSeconds, isCut, HIGHLIGHT_KINDS, HIGHLIGHT_LABELS, highlightsOf, highlightLine };
+module.exports = { loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, clusterNumbers, selfName, cleanCuts, cutsOf, cutSeconds, isCut, HIGHLIGHT_KINDS, HIGHLIGHT_LABELS, highlightsOf, highlightLine, highlightList, highlightKey, allHighlights, canBeDone };

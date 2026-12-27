@@ -97,8 +97,9 @@ either
 
 ### Claude
 
-nottee ships a small MCP server with three tools: `list_meetings`,
-`search_transcripts` and `get_transcript`. In the Claude desktop app open
+nottee ships a small MCP server with five tools: `list_meetings`,
+`search_transcripts`, `get_transcript`, `list_highlights` and
+`save_minutes_draft`. In the Claude desktop app open
 Settings → Developer → Edit Config and add (the Settings page of the web GUI
 shows this block with your real paths filled in):
 
@@ -112,7 +113,7 @@ shows this block with your real paths filled in):
 
 Restart Claude, then ask things like "what did we decide about the budget in
 yesterday's meeting?". The MCP server reads the files directly, so the hub does
-not have to be running.
+not have to be running. Only handing in a draft of minutes needs it.
 
 ## The web GUI
 
@@ -209,7 +210,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.6.1.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.7.0.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -424,6 +425,17 @@ of capture, Whisper and the speaker models and writes
   highlights are listed above the transcript, flagged on the waveform, and
   written at the top of the Markdown copy, so Drive and Claude get them too.
   They are kept when the meeting is transcribed again.
+- **Actions:** the page "Actions" lists the marked lines of all recorded
+  meetings, by kind. Action items and questions have a tick for done.
+- **Minutes:** every meeting has a "Minutes" part. Write them there, or press
+  **Copy a request for Claude** and paste it into Claude, which reads the
+  transcript and hands a draft to nottee. Check it, edit it, and **Approve**
+  it. Until then the draft is only seen in nottee; approved minutes are
+  written at the top of the Markdown copy.
+- **Export audio:** the list in the trim toolbar saves the meeting without
+  its cuts, or only the selection, as a new MP3 or FLAC file. It holds what
+  you chose to hear: both tracks, only yours or only the others. The
+  recording is not changed.
 - **Check line by line:** the button above the transcript plays the next
   line that is not checked yet, in a loop. W, M or E judges it and the next
   line starts; X leaves a line for later and Esc stops.

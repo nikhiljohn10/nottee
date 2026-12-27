@@ -493,6 +493,86 @@ v2test('a recording is trimmed by storing cuts: the audio and the lines stay, th
   assert.deepEqual(audioHashes(), hashes);
 });
 
+v2test('an action item is listed across meetings, ticked off, and stays done when its note changes', async () => {
+  const id = '20261220-0900-aaa-aaaa-aaa-act1';
+  await runMeeting(id);
+  const line = (await view(id)).lines[1];
+  const mark = (body) => call('POST', `/api/v2/meetings/${id}/segments/${line.seq}/highlight`, body);
+  await mark({ kind: 'action', note: 'Send the budget' });
+  const listed = async () => (await call('GET', '/api/v2/highlights')).json.highlights.filter((h) => h.meeting === id);
+  let [item] = await listed();
+  assert.equal(item.note, 'Send the budget');
+  assert.equal(item.text, line.text);
+  assert.equal(item.speaker, line.speaker);
+  assert.equal(item.done, '');
+
+  const tick = (body) => call('POST', `/api/v2/meetings/${id}/highlights/done`, body);
+  assert.equal((await tick({ key: 'mic:0:0', done: true })).status, 404);
+  assert.equal((await tick({ key: item.key, done: true })).status, 200);
+  assert.ok((await listed())[0].done);
+  assert.match((await call('GET', `/api/meetings/${id}/export?format=md`)).buffer.toString('utf8'), /\*\*Action item, done\*\*/);
+  await mark({ kind: 'action', note: 'Send the new budget' });
+  [item] = await listed();
+  assert.ok(item.done, 'a new note keeps it done');
+  await tick({ key: item.key, done: false });
+  assert.equal((await listed())[0].done, '');
+  // Another kind is another thing: it starts open, and a decision has nothing to tick.
+  await tick({ key: item.key, done: true });
+  await mark({ kind: 'decision', note: '' });
+  assert.equal((await listed())[0].done, '');
+  assert.equal((await tick({ key: item.key, done: true })).status, 400);
+  // A trimmed line leaves the list, as it leaves the Markdown copy.
+  await call('PUT', `/api/v2/meetings/${id}/cuts`, { cuts: [{ start: line.start, end: line.end }] });
+  assert.deepEqual(await listed(), []);
+});
+
+v2test('a recording is exported without its cuts, or only a selection, and the recording is not touched', async () => {
+  const id = '20261220-0905-aaa-aaaa-aaa-exp1';
+  const v = await runMeeting(id, { captions: false });
+  const total = v.audio.durationMs / 1000;
+  const dir = path.join(tmp, 'data', 'audio', id);
+  const sums = () => fs.readdirSync(dir).filter((f) => /\.flac$/.test(f)).map((f) => require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(dir, f))).digest('hex'));
+  const before = sums();
+  const make = (body) => call('POST', `/api/v2/meetings/${id}/clip`, { what: 'meeting', track: 'both', format: 'mp3', ...body });
+
+  const trimmed = await make({ spans: [{ start: 0, end: 10 }, { start: 20, end: 25 }] });
+  assert.equal(trimmed.status, 200, trimmed.buffer.toString());
+  assert.ok(Math.abs(trimmed.json.seconds - 15) < 0.05);
+  assert.match(trimmed.json.name, /\(trimmed\)\.mp3$/);
+  const file = await call('GET', trimmed.json.url);
+  assert.equal(file.status, 200);
+  assert.equal(file.headers.get('content-type'), 'audio/mpeg');
+  assert.match(file.headers.get('content-disposition'), /^attachment;/);
+  assert.equal(file.buffer.length, trimmed.json.bytes);
+
+  const lossless = await make({ what: 'selection', format: 'flac', track: 'system', spans: [{ start: 5, end: 8 }] });
+  assert.match(lossless.json.name, /\(selection\)\.flac$/);
+  assert.equal((await call('GET', lossless.json.url)).buffer.subarray(0, 4).toString(), 'fLaC');
+
+  // One at a time, and deleting the meeting takes its exports along.
+  const both = await Promise.all([make({ spans: [{ start: 0, end: 5 }] }), make({ spans: [{ start: 0, end: 5 }] })]);
+  assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]);
+  assert.equal((await make({ spans: [] })).status, 400);
+  assert.equal((await make({ spans: 'all' })).status, 400);
+  assert.equal((await make({ spans: [{ start: total + 5, end: total + 9 }] })).status, 400);
+  assert.equal((await make({ spans: [{ start: 0, end: 1 }], format: '../x' })).status, 400);
+  assert.equal((await make({ spans: [{ start: 0, end: 1 }], format: 'constructor' })).status, 400);
+  assert.equal((await make({ spans: [{ start: 0, end: 1 }], track: '../mic' })).status, 400);
+  assert.equal((await call('GET', '/api/v2/clips/..%2f..%2fconfig.json')).status, 404);
+  assert.equal((await fetch(`${BASE}${trimmed.json.url}`)).status, 401, 'an export needs the key like everything else');
+  assert.deepEqual(sums(), before);
+
+  const exportsDir = path.join(tmp, 'data', 'exports');
+  const left = `${'a'.repeat(32)}.mp3.tmp`;
+  fs.writeFileSync(path.join(exportsDir, left), 'left behind');
+  fs.writeFileSync(path.join(exportsDir, 'mine.mp3'), 'not from nottee');
+  assert.equal((await make({ spans: [{ start: 0, end: 1 }] })).status, 200);
+  assert.ok(!fs.existsSync(path.join(exportsDir, left)));
+  assert.equal((await call('DELETE', `/api/meetings/${id}`)).status, 200);
+  assert.deepEqual(fs.readdirSync(exportsDir), ['mine.mp3']);
+  fs.rmSync(path.join(exportsDir, 'mine.mp3'));
+});
+
 v2test('a line is highlighted with a kind and a note: the Markdown copy lists it, transcribing again keeps it, nothing else changes', async () => {
   const id = first.id;
   const md = () => fs.readFileSync(path.join(tmp, 'data', 'transcripts', stored(id).mdFile), 'utf8');
@@ -511,7 +591,7 @@ v2test('a line is highlighted with a kind and a note: the Markdown copy lists it
 
   const made = await mark(line.seq, { kind: 'decision', note: '  Ship   it on Friday ' });
   assert.equal(made.status, 200);
-  assert.deepEqual(made.json.line.highlight, { kind: 'decision', note: 'Ship it on Friday' });
+  assert.deepEqual(made.json.line.highlight, { kind: 'decision', note: 'Ship it on Friday', done: '' });
   assert.equal(made.json.highlights.length, 1);
   assert.equal(made.json.highlights[0].seq, line.seq);
   assert.equal(made.json.highlights[0].text, line.text);
@@ -523,7 +603,7 @@ v2test('a line is highlighted with a kind and a note: the Markdown copy lists it
   // A second mark on the same line replaces the first.
   const again = await mark(line.seq, { kind: 'action' });
   assert.equal(again.json.highlights.length, 1);
-  assert.deepEqual(again.json.line.highlight, { kind: 'action', note: '' });
+  assert.deepEqual(again.json.line.highlight, { kind: 'action', note: '', done: '' });
   assert.equal(stored(id).highlights.length, 1);
 
   // A highlighted line that is trimmed away leaves the Markdown copy.

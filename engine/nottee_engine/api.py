@@ -402,24 +402,19 @@ class Engine:
             # Where two people talk at once in a meeting that is already
             # transcribed. The work is done by a process of its own.
             folder = self.inside_data(body["dir"])
-            done = subprocess.run(
-                [sys.executable, "-m", "nottee_engine.overlap", str(folder)],
-                cwd=str(ENGINE_DIR),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=900,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                check=False,
-            )
-            try:
-                answer = json.loads(done.stdout.strip().splitlines()[-1])
-            except (IndexError, ValueError):
-                answer = {"ok": False, "error": f"The search ended with exit code {done.returncode} and no answer."}
-            if not answer.get("ok"):
-                raise ValueError(answer.get("error") or "The search for two voices failed.")
+            answer = _own_process("nottee_engine.overlap", [str(folder)], "The search for two voices")
             return {"overlaps": answer["overlaps"]}
+        if parts == ["clip"]:
+            # A piece of a recording as a file, for the owner to keep.
+            spec = {
+                "dir": str(self.inside_data(body["dir"])),
+                "out": str(self.inside_data(body["out"])),
+                "track": str(body["track"]),
+                "format": str(body["format"]),
+                "spans": body["spans"],
+            }
+            answer = _own_process("nottee_engine.clip", [], "The export", json.dumps(spec))
+            return {"seconds": answer["seconds"], "bytes": answer["bytes"]}
         if parts == ["compress"]:
             folder = self.inside_data(body["dir"])
             done = [r for r in (compress_track(folder, name) for name in ("mic", "system")) if r]
@@ -431,6 +426,30 @@ class Engine:
                 },
             }
         raise LookupError("Not found")
+
+
+def _own_process(module: str, args: list[str], what: str, stdin: str = "") -> dict:
+    """Run a module of the engine as a process of its own and return the JSON
+    of its last line. The work stays out of the process that records."""
+    done = subprocess.run(
+        [sys.executable, "-m", module, *args],
+        cwd=str(ENGINE_DIR),
+        input=stdin,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=900,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        check=False,
+    )
+    try:
+        answer = json.loads(done.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError):
+        answer = {"ok": False, "error": f"{what} ended with exit code {done.returncode} and no answer."}
+    if not answer.get("ok"):
+        raise ValueError(answer.get("error") or f"{what} failed.")
+    return answer
 
 
 class ExclusiveServer(ThreadingHTTPServer):

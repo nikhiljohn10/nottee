@@ -17,6 +17,7 @@ const { spawn } = require('node:child_process');
 const configFile = require('./config');
 const v2view = require('./v2view');
 const format = require('./format');
+const minutes = require('./minutes');
 const { Store } = require('./store');
 
 const RETENTION = new Set(['compress', 'lossless', '30d', '7d']);
@@ -98,12 +99,12 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   /* ---------- engine process ---------- */
 
-  async function call(method, pathname, body) {
+  async function call(method, pathname, body, timeout = method === 'GET' ? 8000 : 120000) {
     const res = await fetch(`http://127.0.0.1:${enginePort()}${pathname}`, {
       method,
       headers: { 'X-Nottee-Token': token, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(method === 'GET' ? 8000 : 120000),
+      signal: AbortSignal.timeout(timeout),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw fail(res.status === 404 ? 404 : res.status === 400 ? 400 : 502, data.error || `The engine answered ${res.status}`);
@@ -876,10 +877,13 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (kind !== 'none' && others.length >= 2000) throw fail(400, 'This meeting has too many highlights.');
     mutate(id, (m) => {
       const target = m.segments.find((s) => s.id === segmentId);
+      const before = v2view.highlightsOf(m).find((h) => v2view.highlightLine(m.segments, h) === target);
       const list = v2view.highlightsOf(m).filter((h) => v2view.highlightLine(m.segments, h) !== target);
       if (kind !== 'none') {
         const text = target.review && typeof target.review.text === 'string' ? target.review.text : target.text;
         list.push({ track: target.track, start: target.start, end: target.end, kind, note: words, text: String(text || '').slice(0, 4000), at: new Date().toISOString() });
+        // A new note leaves an action item that is done as it is.
+        if (before && before.done && before.kind === kind) list[list.length - 1].done = before.done;
         list.sort((a, b) => a.start - b.start);
       }
       if (list.length) m.highlights = list;
@@ -889,15 +893,102 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     onTranscribed(id);
   }
 
-  // The highlights as the reader lists them. One whose line is gone (the
-  // meeting was transcribed again and nothing fits) is still listed, with the
-  // text it had.
-  function highlightList(meeting, lines) {
-    return v2view.highlightsOf(meeting).map((h) => {
-      const seg = v2view.highlightLine(meeting.segments, h);
-      const line = seg ? lines.find((l) => l.seq === seg.id) : null;
-      return { seq: line ? line.seq : null, track: h.track, start: line ? line.start : h.start, end: line ? line.end : h.end, kind: h.kind, note: h.note || '', text: line ? line.text : h.text || '', speaker: line ? line.speaker : '', cut: line ? line.cut : false };
+  // An action item that is done, or a question that was answered.
+  function setHighlightDone(id, key, done) {
+    const mark = v2view.highlightsOf(store.get(id)).find((h) => v2view.highlightKey(h) === key);
+    if (!mark) throw fail(404, 'No such highlight');
+    if (!v2view.canBeDone(mark.kind)) throw fail(400, 'Only an action item or a question can be ticked off.');
+    mutate(id, (m) => {
+      const target = m.highlights.find((h) => h && v2view.highlightKey(h) === key);
+      if (done) target.done = target.done || new Date().toISOString();
+      else delete target.done;
     });
+    onTranscribed(id);
+  }
+
+  /* ---------- exported audio ---------- */
+
+  // A piece of a recording as a file to keep: the meeting without its cuts,
+  // or a selection. The engine writes it into data/exports, the window
+  // fetches it from there under a name nobody can guess, and it is removed a
+  // while later. The recording is only read.
+  const clips = new Map(); // token -> { id, file, name, timer }
+  let exporting = false;
+  const exportsDir = () => path.join(store.dataDir, 'exports');
+  // Longer than the engine gives its process (15 minutes), so that a file is
+  // never finished after the hub gave up on it.
+  const CLIP_TIMEOUT_MS = 16 * 60000;
+  const CLIP_TYPES = { mp3: 'audio/mpeg', flac: 'audio/flac' };
+  // Left behind by a hub that ended early. Only names this code gives.
+  function sweepClips() {
+    let names;
+    try { names = fs.readdirSync(exportsDir()); } catch { return; }
+    for (const name of names) {
+      const token = name.split('.')[0];
+      if (!/^[0-9a-f]{32}\.(mp3|flac)(\.tmp)?$/.test(name) || clips.has(token)) continue;
+      try { fs.rmSync(path.join(exportsDir(), name), { force: true }); } catch { /* still in use: the next sweep */ }
+    }
+  }
+  function dropClip(token) {
+    const clip = clips.get(token);
+    if (!clip) return;
+    clearTimeout(clip.timer);
+    clips.delete(token);
+    // On Windows a file that is still being sent cannot be removed; the next sweep does it.
+    try { fs.rmSync(clip.file, { force: true }); } catch { /* see above */ }
+  }
+
+  sweepClips();
+
+  async function makeClip(id, { spans, track, format: kind, what }) {
+    const meeting = store.get(id);
+    const audio = meeting && meeting.audio;
+    const total = audio && audio.durationMs ? audio.durationMs / 1000 : 0;
+    if (!total || audio.deletedAt || !(audio.mic || audio.system) || recording.id === id) throw fail(409, 'This meeting has no finished recording to export.');
+    // The export reads two whole tracks: not next to a running recording.
+    if (recording.id || recording.starting) throw fail(409, 'A meeting is being recorded. Export the audio after it.');
+    if (typeof kind !== 'string' || !Object.hasOwn(CLIP_TYPES, kind)) throw fail(400, 'Choose "mp3" or "flac".');
+    if (!['both', 'mic', 'system'].includes(track)) throw fail(400, 'Choose "both", "mic" or "system".');
+    let parts;
+    // The same checks as for a list of cuts: spans inside the recording, in order, joined.
+    try { parts = v2view.cleanCuts(spans, total); } catch { throw fail(400, 'Say which parts to export.'); }
+    if (!parts.length) throw fail(400, 'There is nothing to export: every part is cut.');
+    // Each export holds whole tracks in memory: one at a time.
+    if (exporting) throw fail(409, 'Another export is still being made. Try again when it has finished.');
+    exporting = true;
+    try { return await writeClip(id, meeting, { parts, total, track, kind, what }); } finally { exporting = false; }
+  }
+
+  async function writeClip(id, meeting, { parts, total, track, kind, what }) {
+    await ready();
+    fs.mkdirSync(exportsDir(), { recursive: true });
+    sweepClips();
+    const token = crypto.randomBytes(16).toString('hex');
+    const file = path.join(exportsDir(), `${token}.${kind}`);
+    const clip = { id, file, name: `${format.fileBaseName(meeting, what === 'selection' ? ' (selection)' : parts.length === 1 && parts[0].end - parts[0].start > total - 0.1 ? '' : ' (trimmed)')}.${kind}`, timer: null };
+    clips.set(token, clip); // before the engine runs, so a sweep leaves the file alone
+    try {
+      const made = await call('POST', '/clip', { dir: audioDir(id), out: file, spans: parts, track, format: kind }, CLIP_TIMEOUT_MS);
+      // Deleted meanwhile: its sound goes with it.
+      if (!store.get(id)) throw fail(404, 'Meeting not found');
+      clip.timer = setTimeout(() => dropClip(token), 15 * 60000);
+      clip.timer.unref();
+      return { url: `/api/v2/clips/${token}`, name: clip.name, seconds: made.seconds, bytes: made.bytes };
+    } catch (err) {
+      dropClip(token);
+      throw err;
+    }
+  }
+
+  function serveClip(res, token) {
+    const clip = clips.get(token);
+    if (!clip || !fs.existsSync(clip.file)) return send(res, 404, { error: 'That export is gone. Export it again.' });
+    res.writeHead(200, {
+      'Content-Type': CLIP_TYPES[path.extname(clip.file).slice(1)], 'Content-Length': fs.statSync(clip.file).size,
+      'Content-Disposition': `attachment; filename="${clip.name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(clip.name)}`,
+      'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+    });
+    return fs.createReadStream(clip.file).pipe(res);
   }
 
   // Trimming. The owner's cuts are stored as times on `meeting.cuts` and
@@ -1245,7 +1336,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       captionLines: !v2view.hasTranscript(meeting) ? [] : v2view.alignCaptions(meeting, config.myName || '')
         .map((c) => ({ seq: c.seq, start: c.start, end: c.end, self: c.self, line: c.line, text: c.text, speaker: format.speakerName(meeting, c.speaker, config.myName || ''), cut: v2view.isCut(v2view.cutsOf(meeting), c.start, c.end) })),
       review: reviewCounts(meeting),
-      highlights: highlightList(meeting, lines),
+      highlights: v2view.highlightList(meeting, lines),
+      ...minutes.view(meeting),
       people: [...library.people.values()].map((p) => ({ id: p.id, name: p.name, color: p.color })),
       drive: meeting.drive || null,
     };
@@ -1638,6 +1730,12 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       }
     }
 
+    // Every marked line of every meeting, for the Actions page.
+    if (parts[0] === 'highlights' && parts.length === 1 && method === 'GET') {
+      return send(res, 200, { highlights: v2view.allHighlights(store, { myName: getConfig().myName || '' }) });
+    }
+    if (parts[0] === 'clips' && parts.length === 2 && method === 'GET') return serveClip(res, parts[1]);
+
     if (parts[0] === 'meetings' && parts.length >= 2) {
       const id = parts[1];
       if (!Store.validId(id)) throw fail(400, 'Invalid meeting id');
@@ -1660,6 +1758,12 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       }
       if (parts[2] === 'cuts' && method === 'PUT') {
         return send(res, 200, { ok: true, ...setCuts(id, (await body()).cuts) });
+      }
+      if (parts[2] === 'clip' && method === 'POST') return send(res, 200, { ok: true, ...(await makeClip(id, await body())) });
+      if (parts[2] === 'highlights' && parts[3] === 'done' && method === 'POST') {
+        const b = await body();
+        setHighlightDone(id, String(b.key || ''), b.done !== false);
+        return send(res, 200, { ok: true });
       }
       if (parts[2] === 'transcribe' && parts[3] === 'stop' && method === 'POST') {
         await stopTranscription(id);
@@ -1739,6 +1843,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   store.on('change', (event) => {
     if (closed) return;
     if (event.type === 'deleted') {
+      for (const [token, clip] of clips) if (clip.id === event.id) dropClip(token);
       // The audio follows the meeting into the trash folder.
       // A meeting deleted while it is being recorded is closed first.
       // A program that still has a file open there (a transcription that is
@@ -1785,6 +1890,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (recording.id) await stopRecording(recording.id, { transcribe: false }).catch(() => {});
     await stopEngine();
     clearInterval(track.timer);
+    for (const token of [...clips.keys()]) dropClip(token);
   }
 
   // Why the data folder should be left alone right now, or ''. Backup and

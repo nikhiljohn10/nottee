@@ -11,6 +11,7 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const format = require('./format');
 const v2view = require('./v2view');
+const { stateOf: minutesState } = require('./minutes');
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{5,99}$/;
 
@@ -396,6 +397,7 @@ function summarize(meeting, myName = '', stored = meeting) {
     platform: stored.platform || 'google-meet',
     source: meeting === stored ? 'captions' : 'recording',
     v2: stored.v2 ? { state: stored.v2.state || '', error: stored.v2.error || '' } : null,
+    minutesState: minutesState(stored),
     hasAudio: Boolean(stored.audio && (stored.audio.mic || stored.audio.system)),
     drive: meeting.drive ? { link: meeting.drive.link || '', syncedAt: meeting.drive.syncedAt || '', error: meeting.drive.error || '' } : null,
   };

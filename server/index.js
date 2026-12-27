@@ -7,7 +7,6 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 
@@ -18,6 +17,8 @@ const { Drive } = require('./drive');
 const { createV2 } = require('./v2');
 const browsers = require('./browsers');
 const backup = require('./backup');
+const minutes = require('./minutes');
+const { createUpdates } = require('./updates');
 
 const VERSION = require('../package.json').version;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -180,6 +181,9 @@ function createHub() {
     });
   }
 
+  const updates = createUpdates({ getConfig, current: VERSION, onChange: () => broadcast({ type: 'update' }) });
+  updates.apply();
+
   const staleTimer = setInterval(() => {
     // A failed write here must not end the hub, and a recording with it.
     try {
@@ -274,10 +278,7 @@ function createHub() {
      a code that works one time (see /enter). What a browser
      extension may do (extensionMay) need no key: an extension has no way to
      read the file. Tests keep the key next to their own settings file. */
-  const keyFile = process.env.NOTTEE_KEY_FILE
-    || (process.env.NOTTEE_CONFIG ? path.join(path.dirname(path.resolve(process.env.NOTTEE_CONFIG)), 'hub.key')
-      : process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'nottee', `hub-${config.port}.key`)
-        : path.join(os.homedir(), '.nottee', `hub-${config.port}.key`));
+  const keyFile = configFile.keyFilePath(config.port);
   const key = (() => {
     const read = () => { try { const k = fs.readFileSync(keyFile, 'utf8').trim(); return /^[0-9a-f]{64}$/.test(k) ? k : ''; } catch { return ''; } };
     let found = read();
@@ -458,6 +459,7 @@ function createHub() {
       if (dir && !path.isAbsolute(dir)) errors.push('Write the backup folder as a full path with its drive letter, for example E:\\Backups.');
       else next.backup = { ...(next.backup || {}), dir: dir ? path.resolve(dir) : '' };
     }
+    if (typeof patch.checkUpdates === 'boolean') next.updates = { ...(next.updates || {}), check: patch.checkUpdates };
     let reopen = false;
     if (typeof patch.dataDir === 'string' && patch.dataDir.trim() && path.resolve(patch.dataDir.trim()) !== config.dataDir) {
       const dir = path.resolve(patch.dataDir.trim());
@@ -489,6 +491,7 @@ function createHub() {
     }
     if (errors.length) throw Object.assign(new Error(errors.join(' ')), { status: 400 });
     saveConfig(next);
+    if (typeof patch.checkUpdates === 'boolean') updates.apply();
     if (reopen) {
       store.open(next.dataDir);
       broadcast({ type: 'reloaded' });
@@ -617,14 +620,25 @@ function createHub() {
         store.remove(id);
         return send(res, 200, { ok: true, note: 'Moved to the trash folder inside the data folder.' });
       }
+      // Minutes: the owner approves a text, or a draft is stored for them.
+      if (parts[2] === 'minutes' && (parts.length === 3 || (parts.length === 4 && parts[3] === 'draft')) && method === 'PUT') {
+        const input = await readJson(req, 1024 * 1024);
+        if (parts[3] === 'draft') return send(res, 200, { ok: true, ...minutes.view(minutes.saveDraft(store, id, input)) });
+        const updated = minutes.approve(store, id, input);
+        if (updated.drive && updated.drive.fileId && drive.isConnected() && config.drive.enabled) scheduleUpload(id, 3000);
+        return send(res, 200, { ok: true, ...minutes.view(updated) });
+      }
       if (parts[2] === 'export' && method === 'GET') {
         const kind = url.searchParams.get('format') || 'md';
         const opts = { myName: config.myName };
         // Exports show the transcript when there is one; the raw data always holds both.
         const shown = store.effective(meeting);
+        // A draft of the minutes stays here until it is approved.
+        const raw = { ...meeting };
+        delete raw.minutesDraft;
         const out = kind === 'txt' ? [format.toText(shown, opts), 'text/plain', 'txt']
           : kind === 'srt' ? [format.toSrt(shown, opts), 'application/x-subrip', 'srt']
-          : kind === 'json' ? [JSON.stringify(meeting, null, 2), 'application/json', 'json']
+          : kind === 'json' ? [JSON.stringify(raw, null, 2), 'application/json', 'json']
           : [format.toMarkdown(shown, opts), 'text/markdown', 'md'];
         const name = `${format.fileBaseName(meeting)}.${out[2]}`;
         return send(res, 200, out[0], {
@@ -662,6 +676,7 @@ function createHub() {
       return send(res, 200, {
         settings: configFile.publicView(config),
         status: status(),
+        updates: updates.view(),
         browsers: browsers.publicList(Object.fromEntries(clients)),
         // Never the keys: who is paired, and since when.
         paired: paired.map(({ id, name, pairedAt, lastSeen }) => ({ id, name, pairedAt, lastSeen })),
@@ -773,6 +788,7 @@ function createHub() {
 
   const close = () => {
     clearInterval(staleTimer);
+    updates.stop();
     for (const timer of uploadTimers.values()) clearTimeout(timer);
     for (const res of streams) res.end();
     server.close();
@@ -812,9 +828,13 @@ if (require.main === module) {
     if (err.code === 'EADDRINUSE') {
       console.log(`nottee is already running at ${address} (port ${port} is in use).`);
       if (!process.argv.includes('--open')) process.exit(0);
-      // The hub that runs is this user's own: ask it for an address that
-      // lets the browser in.
-      fetch(`${address}/api/enter-code`, { method: 'POST', headers: { 'X-Nottee-Key': hub.key, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(4000) })
+      // Ask the hub that runs for an address that lets the browser in, but
+      // only after it proved that it is this user's own: another program on
+      // the port must not get the key.
+      configFile.hubHoldsKey(address, hub.key).catch(() => false).then((ours) => {
+        if (!ours) { console.log('It is not your nottee that answers there, so nothing was opened.'); process.exit(1); }
+        return fetch(`${address}/api/enter-code`, { method: 'POST', headers: { 'X-Nottee-Key': hub.key, 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(4000) });
+      })
         .then((res) => res.json()).then((answer) => openBrowser(/^http:\/\/127\.0\.0\.1:\d+\/enter\?code=[0-9a-f]+$/.test(answer.url || '') ? answer.url : address), () => openBrowser(address))
         .finally(() => setTimeout(() => process.exit(0), 300));
       return;

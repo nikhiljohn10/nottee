@@ -448,3 +448,35 @@ canvas.wave-over { display: block; width: 100%; height: 26px; background: var(--
 .keys dt { font-weight: 600; color: var(--ink); white-space: nowrap; }
 .keys dd { margin: 0; }
 .tag.two { color: var(--ink); border-color: var(--ink); border-style: dashed; }
+
+/* ---------- minutes ---------- */
+.minutes { margin-top: 1.5rem; }
+.minutes details { background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0.6rem 0.9rem; }
+.minutes summary { cursor: pointer; }
+.minutes summary h2 { display: inline; font: 700 var(--s3)/1.3 var(--ui); margin: 0 0.6rem 0 0.2rem; }
+.min-state { font-size: var(--s1); color: var(--muted); }
+.min-state.wait, .item-wait { color: var(--live); font-size: var(--s1); }
+.min-note { font-size: var(--s1); color: var(--muted); margin: 0.6rem 0; }
+.min-text { font: var(--s2)/1.55 var(--read); overflow-wrap: anywhere; max-width: 46rem; }
+.min-text h3 { font: 700 var(--s2)/1.3 var(--ui); margin: 1rem 0 0.3rem; }
+.min-text p { margin: 0 0 0.6rem; }
+.min-text ul, .min-text ol { margin: 0 0 0.6rem; padding-left: 1.3rem; }
+.min-edit { width: 100%; box-sizing: border-box; margin-top: 0.6rem; padding: 0.6rem; font: var(--s2)/1.5 var(--read); color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 4px; resize: vertical; }
+.min-row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.6rem 0 0.4rem; }
+.min-row small { color: var(--muted); }
+
+/* ---------- actions ---------- */
+.act-meeting { display: flex; flex-wrap: wrap; gap: 0.2rem 0.8rem; align-items: baseline; font: 700 var(--s3)/1.3 var(--ui); margin: 1.6rem 0 0.4rem; }
+.act-meeting a { color: var(--ink); }
+.act-meeting span { font-weight: 400; font-size: var(--s1); color: var(--muted); }
+.act-list { list-style: none; margin: 0; padding: 0; }
+.act-list li { display: grid; grid-template-columns: 1.3rem 1fr auto; gap: 0.7rem; align-items: start; padding: 0.55rem 0.7rem; border-left: 3px solid var(--hl); border-bottom: 1px solid var(--line); background: var(--surface); }
+.act-list li.done { opacity: 0.6; }
+.act-list li.done .act-note, .act-list li.done p:only-child { text-decoration: line-through; }
+.act-list p { margin: 0; font: var(--s2)/1.5 var(--read); overflow-wrap: anywhere; }
+.act-list .act-note { font: 600 var(--s2)/1.4 var(--ui); }
+.act-list .act-said { color: var(--muted); font-size: var(--s1); }
+.act-list .tstamp { text-decoration: none; }
+#export-audio { max-width: 10rem; }
+.update-line { margin-top: 0; }
+.update-line[hidden] { display: none; }

@@ -109,6 +109,17 @@
     <h2 id="highlights">Highlight what matters</h2>
     <p>The ☆ next to a line, or <kbd>H</kbd> while listening, marks the line as a <strong>highlight</strong>, a <strong>decision</strong>, an <strong>action item</strong> or a <strong>question</strong>, with a note if you want one. The highlights are listed above the transcript and flagged on the waveform. They are written at the top of the Markdown copy, so Drive and Claude get them too, and they are kept when the meeting is transcribed again.</p>
 
+    <h2 id="actions">See what is still open</h2>
+    <p>The page <strong>Actions</strong> lists the marked lines of all your recorded meetings: action items, questions, decisions and highlights. Tick an action item or a question when it is done. The time next to a line opens it in its meeting.</p>
+
+    <h2 id="minutes">Write the minutes</h2>
+    <p>Every meeting has a <strong>Minutes</strong> part. There are two ways to fill it:</p>
+    <ul>
+      <li><strong>Yourself:</strong> press <strong>Write minutes</strong>, type, and press <strong>Approve and save</strong>.</li>
+      <li><strong>With a draft from Claude:</strong> press <strong>Copy a request for Claude</strong> and paste it into Claude, which needs the <a href="files.html#claude">nottee connection</a>. Claude reads the transcript and hands a draft to nottee. The meeting then says "Draft minutes to check".</li>
+    </ul>
+    <p>Check a draft against the transcript, edit it, and press <strong>Approve</strong>. Until you do, it is only seen in nottee. Approved minutes are written at the top of the Markdown copy. Claude cannot approve minutes, and it cannot replace a draft you edited: press <strong>Discard draft</strong> first if you want a new one.</p>
+
     <h2 id="trim">Trim a meeting</h2>
     <p>The waveform works like the one in an audio editor.</p>
     <ul>
@@ -152,6 +163,7 @@
       <li><strong>Search</strong> looks through everything that was said, in every meeting.</li>
       <li>Click a meeting's <strong>title</strong> to rename it.</li>
       <li><strong>Copy transcript</strong>, or <strong>Download</strong> as Markdown, text, SRT or JSON.</li>
+      <li><strong>Export audio</strong>, in the trim toolbar, saves the meeting without its cuts, or only the selection, as a new MP3 or FLAC file. It holds the tracks you chose to hear. The recording is not changed.</li>
       <li><strong>Delete</strong> moves the meeting and its audio to the <code>trash</code> folder inside your data folder. Nothing is erased.</li>
       <li><strong>Transcribe again</strong> runs Whisper once more, for example after changing the language setting. The lines you checked are kept.</li>
     </ul>

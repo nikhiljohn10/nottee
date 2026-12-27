@@ -982,6 +982,33 @@ Checked: four unit tests that put failing and working stand-ins in place of
 the downloads (no real download), `npm test`. Not checked: a real download
 that fails in the middle, and the message on the Setup page after it.
 
+### Added on 27 December 2026: after the meeting (version 1.7.0)
+
+- **Minutes** (`server/minutes.js`, `server/public/minutes.js`). A draft and
+  an approved text lie on the meeting record. Claude hands in a draft with
+  the MCP tool `save_minutes_draft`; only the owner approves it, in the
+  window. Approved minutes are the first section of the Markdown copy. Their
+  headings are moved down there, so that the file keeps one outline.
+- **Actions** (`server/public/actions.js`, `GET /api/v2/highlights`). The
+  highlights of all meetings on one page. `done` is a time on an action item
+  or a question.
+- **Export audio** (`engine/nottee_engine/clip.py`). The hub sends the parts
+  to keep; the engine cuts them out, fades 10 ms at each join, mixes the
+  tracks and writes MP3 or FLAC in a process of its own. Undo and redo for
+  trimming were already there since 23 December 2026.
+- **Update check** (`server/updates.js`), off by default.
+- **Checked:** the hub, MCP and engine tests, among them: a draft is not in
+  the Markdown copy, an edited draft is not replaced, a program that took
+  the hub's port gets neither the key nor the minutes, no request before the
+  update check is switched on, an exported file has the length asked for and
+  the recording's checksums stay the same. The pages were driven in Chromium
+  on a simulated meeting, where both exported files were decoded and had the
+  right length. The update check was run once against the real GitHub.
+- **Not checked:** a draft written by Claude itself from a real meeting, an
+  export of a real recording, and listening to an exported file by ear.
+  Two hours of test noise on two tracks took 23 seconds as MP3 and 8 seconds
+  as FLAC (27 MB and 182 MB).
+
 ### Deferred to v3: training on the checked lines
 
 The owner's plan: listen to each line, choose whether Meet or Whisper was

@@ -560,6 +560,31 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(len(read_mono16k(self.out / "system.opus")) // RATE, before.frames // RATE)
 
 
+class ClipTests(unittest.TestCase):
+    """A piece of a recording as a file of its own."""
+
+    def test_spans_are_joined_in_order_and_faded_only_at_the_join(self):
+        from nottee_engine.clip import FADE, join
+
+        audio = np.ones(16000 * 4, dtype=np.float32)
+        out = join(audio, [{"start": 0, "end": 1}, {"start": 3, "end": 9}])
+        self.assertEqual(len(out), 32000)
+        self.assertEqual(out[0], 1.0)
+        self.assertEqual(out[-1], 1.0)
+        self.assertEqual(out[15999], 0.0)
+        self.assertEqual(out[16000], 0.0)
+        self.assertEqual(out[16000 + FADE], 1.0)
+        self.assertEqual(float(audio.min()), 1.0, "the recording in memory is not changed")
+
+    def test_two_loud_tracks_do_not_clip_and_the_longer_one_counts(self):
+        from nottee_engine.clip import mix
+
+        out = mix([np.full(10, 0.8, dtype=np.float32), np.full(20, 0.8, dtype=np.float32)])
+        self.assertEqual(len(out), 20)
+        self.assertAlmostEqual(float(out.max()), 0.98, places=5)
+        self.assertAlmostEqual(float(out[15]), 0.49, places=5)
+
+
 class OverlapTests(unittest.TestCase):
     """Where two people talk at once: the parts that need no model."""
 
