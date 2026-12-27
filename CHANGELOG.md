@@ -8,6 +8,15 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.8.1 - 2026-12-27
+
+### Changed
+- The Firefox extension (1.4.2) has a new add-on id,
+  `nottee-note-maker@nikz.in`. Mozilla does not give the old one out again
+  after a submission under it was deleted. In Firefox, one-click connection
+  needs this nottee and this extension together. Chrome and Edge are not
+  affected.
+
 ## 1.8.0 - 2026-12-27
 
 ### Added

@@ -4,6 +4,6 @@
   "path": "nottee-connector.cmd",
   "type": "stdio",
   "allowed_extensions": [
-    "nottee@nottee.local"
+    "nottee-note-maker@nikz.in"
   ]
 }

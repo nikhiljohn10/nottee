@@ -48,7 +48,7 @@ const CONNECT = {
   waiting: ['Waiting for you: press Connect in the nottee window.', 'Waiting ...'],
   refused: ['You chose "Not now" in nottee. Nothing was shared.', 'Connect'],
   unanswered: ['The question in nottee was not answered. Nothing was shared.', 'Ask again'],
-  'no-connector': ['This browser found no installed nottee. Install nottee 1.8.0 or newer. If you just did, close the browser completely and open it again.', 'Try again'],
+  'no-connector': ['This browser found no installed nottee. Install nottee 1.8.1 or newer. If you just did, close the browser completely and open it again.', 'Try again'],
   'not-running': ['nottee is not running. Start nottee and press Connect.', 'Connect'],
   'not-yours': ['Another program answers in the place of nottee. Nothing was shared.', 'Try again'],
   failed: ['Connecting did not work. Nothing was shared.', 'Try again'],

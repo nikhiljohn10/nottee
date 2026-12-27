@@ -142,9 +142,15 @@ offered on Android (the manifest has no `gecko_android`), so the warning did
 no harm. `strict_min_version` is now 142, which clears it. Firefox 140 and
 141 on the desktop can no longer install the extension. Nothing else changed.
 
-**Still to decide before the first Firefox upload:** the add-on id. The
-manifest says `nottee@nottee.local`. It is permanent once Mozilla has signed a
-file with it. It is left unchanged.
+### Version 1.4.2 (27 December 2026): a new Firefox id
+
+The add-on id is `nottee-note-maker@nikz.in` (a name on the owner's domain, not
+a mailbox). The id before it, `nottee@nottee.local`, is lost: a partial submission under
+it was deleted on addons.mozilla.org, and Mozilla never takes the id of a
+deleted add-on again ("Duplicate add-on ID found"), also not from the same
+developer. **So never delete a submission there:** upload a new version to it.
+nottee 1.8.1 or newer is needed, because the connector lets in only the id in
+`connector/firefox.json`; name that version in the notes to the reviewer.
 
 ## Texts for the Chrome Web Store
 
