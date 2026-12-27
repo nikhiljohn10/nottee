@@ -661,9 +661,9 @@ class Recorder:
                             "text": f"No sound has come from the {label} ({track.device}) for {minutes} "
                             f"minute{'' if minutes == 1 else 's'}."
                             + (
-                                " nottee keeps to the device chosen on the Setup page. If you changed the "
+                                " nottee keeps to the device chosen in Settings. If you changed the "
                                 "loudspeaker or headset in Windows during the meeting, stop the recording, "
-                                "choose the Windows default on the Setup page and start again."
+                                "choose the Windows default in Settings and start again."
                                 if self.wanted.get(name)
                                 else ""
                             ),

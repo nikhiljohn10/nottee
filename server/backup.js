@@ -238,14 +238,14 @@ function inspect(ctx, action) {
     const recorded = Number(manifest.counts && manifest.counts.recorded) || 0;
     if (!engine.installed) {
       say('dependencies', recorded ? 'warn' : 'ok', recorded
-        ? `The recording engine is not installed on this computer. The ${recorded} recorded meeting${recorded === 1 ? '' : 's'} can be restored, read and played, but not transcribed again or matched by voice until the engine is set up (Setup page).`
+        ? `The recording engine is not installed on this computer. The ${recorded} recorded meeting${recorded === 1 ? '' : 's'} can be restored, read and played, but not transcribed again or matched by voice until the engine is set up (Settings).`
         : 'The recording engine is not installed on this computer. The backup holds no recordings, so nothing is missing.');
     } else {
       say('dependencies', 'ok', 'The recording engine is installed on this computer.');
       const theirs = manifest.engine || {};
       if (theirs.version && engine.version && theirs.version !== engine.version) say('dependencies', 'ok', `The backup was made with engine ${theirs.version}; this computer has ${engine.version}. Recordings and voiceprints do not depend on that.`);
       if (theirs.requirements && ctx.requirements && theirs.requirements !== ctx.requirements) say('dependencies', 'ok', 'The engine\'s Python packages here are a different set than where the backup was made. Recordings are plain audio files and do not depend on them.');
-      if (engine.models && Object.values(engine.models).some((present) => !present)) say('dependencies', 'warn', 'Some models are missing on this computer (Setup page). Restored recordings cannot be transcribed again until they are there.');
+      if (engine.models && Object.values(engine.models).some((present) => !present)) say('dependencies', 'warn', 'Some models are missing on this computer (Settings). Restored recordings cannot be transcribed again until they are there.');
     }
   }
 

@@ -84,13 +84,13 @@ npm start</code></pre>
     <p>That opens the window in your browser at <code>http://127.0.0.1:4317</code>. Keep the terminal open during meetings. <code>start-nottee.cmd</code> does the same with a double-click.</p>
 
     <h2 id="extension">2. Load the browser extension</h2>
-    <p>The extension tells nottee when a Google Meet starts and ends, and hands over the captions Meet shows. It is not in the browser stores yet, so a browser will not install it by itself: the last clicks are yours. The <strong>Setup</strong> page in nottee lists the browsers it found, with a button that opens each one's extensions page and one that copies the folder to pick.</p>
+    <p>The extension tells nottee when a Google Meet starts and ends, and hands over the captions Meet shows. It is not in the browser stores yet, so a browser will not install it by itself: the last clicks are yours. In nottee, <strong>Open the extension folder</strong> on the first page, and in Settings under Browsers, shows you the folder the steps below ask for.</p>
 
     <h3>Chrome, Edge and Brave</h3>
     <ol>
       <li>Open <code>chrome://extensions</code> (Edge: <code>edge://extensions</code>, Brave: <code>brave://extensions</code>).</li>
       <li>Switch on <strong>Developer mode</strong>.</li>
-      <li>Press <strong>Load unpacked</strong> and pick the folder <code>extension\chromium</code> inside the nottee program folder. The Setup page shows the full path.</li>
+      <li>Press <strong>Load unpacked</strong> and pick the folder <code>extension\chromium</code> inside the nottee program folder. <strong>Open the extension folder</strong> in nottee takes you there.</li>
       <li>Pin nottee to the toolbar.</li>
     </ol>
 
@@ -110,7 +110,7 @@ npm start</code></pre>
       <li>After you add the extension, nottee asks "Connect Chrome to nottee?". Press <strong>Connect</strong>.</li>
       <li>If the question does not come, click the nottee button in the browser's toolbar and press <strong>Connect</strong> there. A browser that was open while you installed nottee may have to be closed completely and opened again.</li>
     </ol>
-    <p>If you choose <strong>Not now</strong>, nothing is shared and the browser does not ask again by itself. nottee started from its source folder uses a code: open <strong>Setup</strong>, press <strong>Use a pairing code instead</strong>, and paste the code into the extension's popup. It works once, for ten minutes.</p>
+    <p>If you choose <strong>Not now</strong>, nothing is shared and the browser does not ask again by itself. nottee started from its source folder uses a code: in Settings, under Browsers, open <strong>Use a pairing code instead</strong>, press <strong>Show a code</strong>, and paste the code into the extension's popup. It works once, for ten minutes.</p>
     <p>Until a browser is connected, its meetings stay in the browser and are not recorded. nottee's side bar, the tray icon, the extension's popup, its toolbar badge and a note in the Meet tab all say so, and the waiting meetings arrive once you connect it.</p>
 
     <h2 id="tray">The window and the tray icon</h2>
@@ -124,7 +124,7 @@ npm start</code></pre>
 
     <h2 id="update">Updating and removing</h2>
     <ul>
-      <li><strong>Update:</strong> when a new version is out, nottee downloads it and shows <strong>Update and restart</strong> in the side bar. Click it: nottee closes, updates and opens again. Your meetings, settings and the recording engine are kept. If the new version needs newer engine packages, only those are downloaded afterwards. Nothing is installed without your click, or during a recording. In an install for all users Windows asks for administrator permission.</li>
+      <li><strong>Update:</strong> when a new version is out, nottee downloads it and shows <strong>Update now</strong> in the side bar and at the bottom of Settings. Click it: nottee closes, updates and opens again. Your meetings, settings and the recording engine are kept. If the new version needs newer engine packages, only those are downloaded afterwards. Nothing is installed without your click, or during a recording. In an install for all users Windows asks for administrator permission.</li>
       <li><strong>Update by hand:</strong> quit nottee and run a newer installer. Versions before 1.9.0 are updated this way.</li>
       <li><strong>Remove:</strong> Windows Settings, Apps. The program folder, the engine and the start-at-login entry go. Your meetings folder is left exactly as it is.</li>
     </ul>

@@ -926,8 +926,14 @@ through everything after it. How it works is in `CLAUDE.md` under "Updates".
   engine of the second PC is seen as up to date (35 packages); an installed
   test copy updated itself from 1.8.9 to 1.9.0 in 15 seconds after the click,
   with its meeting and settings kept, and refused while a meeting was live.
+- **Changed the same day at the owner's wish:** the Setup page became part of
+  Settings, technical details went to `engine-setup.log`, and everything that
+  takes a while got a progress bar. The bar of the models was measured on a
+  real download (the first 200 MB, about 5 MB per second); every state of the
+  two buttons was looked at in Chromium with answers made up for the hub.
 - **Not verified:** GitHub itself as the source, an install for all users,
-  an update that brings new engine packages.
+  an update that brings new engine packages, a whole engine setup with the
+  new bar.
 
 ### Added on 27 December 2026: the browser is connected with one click (version 1.8.0, extension 1.4.0)
 

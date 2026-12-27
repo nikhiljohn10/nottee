@@ -133,6 +133,10 @@ goes to a program on the same computer. `data_collection_permissions` named
 Firefox shows these when the extension is added. Keep the list true when the
 extension reads something new.
 
+**For the next version of the extension:** its popup and two messages say
+"open Setup" or "Setup page" for the pairing code. Since nottee 1.9.0 the code
+is in Settings, under Browsers. Only people without the connector see that.
+
 ### Firefox 142 (27 December 2026)
 
 The upload page of addons.mozilla.org accepted version 1.3.0 with no errors
@@ -155,7 +159,7 @@ nottee 1.8.1 or newer is needed, because the connector lets in only the id in
 **Submitted to addons.mozilla.org by the owner on 27 December 2026,** as a
 public listing. Not published yet: Mozilla sends an email, within 24 hours or
 later when a person reviews it. Once it is out, the texts that say nottee is
-in no store have to change (README, the guide, the Setup page in
+in no store have to change (README, the guide, `addExtension()` in
 `server/public/app.js`).
 
 ## Texts for the Chrome Web Store
@@ -281,7 +285,7 @@ that handles user data. It must be on a public web page. Draft:
 
 These are not built. They need the extension id and the signed file.
 
-- **Setup page:** the button for Chrome and Brave opens the store page
+- **Settings, Browsers:** the button for Chrome and Brave opens the store page
   instead of the extensions page. One click on "Add to Chrome" installs it.
   No administrator rights.
 - **Firefox:** the installer ships the signed `.xpi` and the button opens it

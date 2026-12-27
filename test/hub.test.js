@@ -83,18 +83,11 @@ test.before(async () => {
     NOTTEE_ENGINE_PYTHON: path.join(tmp, 'no-engine', 'python.exe'),
     NOTTEE_ENGINE_PORT: '4395',
     NOTTEE_SETUP_CMD: path.join(tmp, 'folder with space', 'fake setup.cmd'),
-    NOTTEE_FAKE_BROWSERS: path.join(tmp, 'browsers.json'),
     NOTTEE_GOOGLE_AUTH_URL: `http://127.0.0.1:${gPort}/auth`,
     NOTTEE_GOOGLE_TOKEN_URL: `http://127.0.0.1:${gPort}/token`,
     NOTTEE_GOOGLE_DRIVE_URL: `http://127.0.0.1:${gPort}/drive`,
     NOTTEE_GOOGLE_UPLOAD_URL: `http://127.0.0.1:${gPort}/upload`,
   });
-  // Two stand-in browsers: "opening" one writes the address it was given to a file.
-  fs.writeFileSync(path.join(tmp, 'opened.js'), "require('fs').writeFileSync(process.argv[2], process.argv[3]);");
-  fs.writeFileSync(path.join(tmp, 'browsers.json'), JSON.stringify([
-    { id: 'chrome', name: 'Chrome', family: 'chromium', clients: ['chrome'], exe: process.execPath, args: [path.join(tmp, 'opened.js'), path.join(tmp, 'opened.txt')], page: 'chrome://extensions' },
-    { id: 'firefox', name: 'Firefox', family: 'firefox', clients: ['firefox'], exe: process.execPath, args: [path.join(tmp, 'opened.js'), path.join(tmp, 'opened.txt')], page: 'about:debugging#/runtime/this-firefox' },
-  ]));
   hub = require('../server/index.js').createHub();
   await listen(hub.server, PORT);
 });
@@ -333,7 +326,7 @@ test('a browser extension may hand over a meeting and nothing else', async () =>
   for (const [method, route, body] of [
     ['GET', '/api/meetings'], ['GET', '/api/meetings/extonly00001'], ['DELETE', '/api/meetings/extonly00001'],
     ['GET', '/api/settings'], ['PUT', '/api/settings', { myName: 'x' }], ['GET', '/api/v2/status'],
-    ['POST', '/api/v2/setup/start', { agreed: true }], ['POST', '/api/setup/browsers/chrome/open', {}],
+    ['POST', '/api/v2/setup/start', { agreed: true }], ['POST', '/api/open-folder', { what: 'logs' }],
   ]) {
     const res = await call(method, route, body, ext);
     assert.equal(res.status, 403, `${method} ${route} must be closed to extensions`);
@@ -341,8 +334,8 @@ test('a browser extension may hand over a meeting and nothing else', async () =>
   assert.equal((await call('GET', '/api/meetings/extonly00001')).status, 200, 'the meeting is still there');
 });
 
-// The engine setup and the browser list on the Setup page. A stand-in for
-// engine\setup.cmd and for the browsers: nothing is installed or opened.
+// The engine setup, started from Settings. A stand-in for engine\setup.cmd:
+// nothing is installed.
 test('the engine setup runs from the window, shows its output, and can fail or be stopped', { skip: process.platform === 'win32' ? false : 'Windows only' }, async () => {
   const script = path.join(tmp, 'folder with space', 'fake setup.cmd');
   fs.mkdirSync(path.dirname(script), { recursive: true });
@@ -355,6 +348,9 @@ test('the engine setup runs from the window, shows its output, and can fail or b
   let run = await ended();
   assert.equal(run.exitCode, 0);
   assert.deepEqual(run.lines, ['[1/6] args auto models', 'Setup finished.']);
+  // What it printed is in the log file, with its start and its end.
+  const logged = fs.readFileSync(path.join(tmp, 'logs', 'engine-setup.log'), 'utf8');
+  assert.match(logged, /=== Setup started, with models\r\n.* \[1\/6\] args auto models\r\n.* Setup finished\.\r\n.*=== Setup ended with code 0/);
   // No engine came out of the stand-in, and the hub says so.
   assert.equal((await call('GET', '/api/v2/status')).json.engine.state, 'missing');
 
@@ -363,6 +359,7 @@ test('the engine setup runs from the window, shows its output, and can fail or b
   run = await ended();
   assert.equal(run.exitCode, 1);
   assert.equal(run.error, 'no Python.');
+  assert.match(fs.readFileSync(path.join(tmp, 'logs', 'engine-setup.log'), 'utf8'), /ended with code 1: no Python\./);
   assert.equal(run.lines[0], '[1/6] args auto nomodels');
   fs.rmSync(path.join(path.dirname(script), 'fail.txt'));
 
@@ -393,6 +390,7 @@ test('a setup that is paused or cut off is not an installed engine: the window s
     'echo [4/6] About to download and install the pinned packages:',
     'echo       3 file(s), 1300 MB in all; 975 MB still to download.',
     'echo PROGRESS 325000000 1300000000',
+    'if exist "%~dp0models.txt" echo [6/6] Models', 'if exist "%~dp0models.txt" echo MODELS 782030384 1564060768',
     'if exist "%~dp0wait.txt" ping -n 30 127.0.0.1 >nul', 'echo [5/6] Checking the installation ...', 'del /q "%~dp0setup.unfinished"', 'echo Setup finished.', 'exit /b 0', ''].join('\r\n'));
   fs.writeFileSync(path.join(dir, 'requirements.txt'), '# pinned\r\nnumpy==1.0\r\nav==2.0\r\n');
   fs.writeFileSync(path.join(dir, 'requirements-gpu.txt'), 'nvidia-cudnn-cu12==9.10.2.21\r\n');
@@ -405,7 +403,7 @@ test('a setup that is paused or cut off is not an installed engine: the window s
   for (let i = 0; i < 50; i += 1) { seen = (await status()).setup.progress; if (seen && seen.step === 4 && /Downloading/.test(seen.text)) break; await new Promise((r) => setTimeout(r, 100)); }
   assert.equal(seen.step, 4, JSON.stringify(seen));
   assert.equal(seen.text, 'Downloading the packages: 325 MB of 1.30 GB');
-  assert.equal(seen.fraction, 0.213, 'a quarter of the download, which is 65% of the whole setup after the first 5%');
+  assert.deepEqual([seen.fraction, seen.moving], [0.148, false], 'a quarter of the packages, which are 47% of the whole after the first 3%');
   // The lines for the bar are not part of the text the page shows.
   assert.ok(!(await call('GET', '/api/v2/setup')).json.lines.some((line) => line.startsWith('PROGRESS')));
 
@@ -421,6 +419,15 @@ test('a setup that is paused or cut off is not an installed engine: the window s
   assert.match(now.engine.error, /setup of the recording engine is not finished/);
   assert.equal(now.setup.progress, null);
 
+  // The models are counted too, after the packages.
+  fs.writeFileSync(path.join(dir, 'models.txt'), '');
+  assert.equal((await call('POST', '/api/v2/setup/start', { agreed: true, models: true })).status, 200);
+  for (let i = 0; i < 50; i += 1) { seen = (await status()).setup.progress; if (seen && seen.step === 6 && !seen.moving) break; await new Promise((r) => setTimeout(r, 100)); }
+  assert.deepEqual([seen.text, seen.fraction], ['Downloading the models: 782 MB of 1.56 GB', 0.805]);
+  await call('POST', '/api/v2/setup/stop', {});
+  await ended();
+  fs.rmSync(path.join(dir, 'models.txt'));
+
   // Continued: it runs through and the mark is gone.
   fs.rmSync(path.join(dir, 'wait.txt'));
   assert.equal((await call('POST', '/api/v2/setup/start', { agreed: true })).status, 200);
@@ -433,18 +440,11 @@ test('a setup that is paused or cut off is not an installed engine: the window s
   fs.rmSync(path.join(dir, 'requirements-gpu.txt'));
 });
 
-test('the Setup page lists the browsers found and opens only their own extensions page', async () => {
-  const data = (await call('GET', '/api/settings')).json;
-  assert.deepEqual(data.browsers.map((b) => [b.id, b.family, b.page]), [['chrome', 'chromium', 'chrome://extensions'], ['firefox', 'firefox', 'about:debugging#/runtime/this-firefox']]);
-  assert.equal(JSON.stringify(data.browsers).includes('opened.js'), false, 'no program path reaches the page');
-  assert.equal(data.browsers[1].seen, null, 'no Firefox extension has checked in');
-  await call('GET', '/api/health', undefined, { 'X-Nottee-Client': 'firefox/1.2.3' });
-  assert.equal((await call('GET', '/api/settings')).json.browsers[1].seen.version, '1.2.3');
-  assert.equal((await call('POST', '/api/setup/browsers/opera/open', {})).status, 404);
-  assert.equal((await call('POST', '/api/setup/browsers/chrome/open', { page: 'https://example.com' })).status, 200);
-  const out = path.join(tmp, 'opened.txt');
-  for (let i = 0; i < 50 && !fs.existsSync(out); i += 1) await new Promise((r) => setTimeout(r, 100));
-  assert.equal(fs.readFileSync(out, 'utf8'), 'chrome://extensions');
+test('the window opens three folders of nottee, and no other', async () => {
+  // Read from the source: a test must not open windows on the owner's screen.
+  const source = fs.readFileSync(path.join(__dirname, '..', 'server', 'index.js'), 'utf8');
+  assert.match(source, /openFolder\(what === 'logs' \? configFile\.logDir\(config\.port\) : what === 'extension' \? path\.join\(configFile\.ROOT, 'extension'\) : store\.transcriptsDir\)/);
+  assert.equal(source.match(/openFolder\(/g).length, 2, 'its definition and that one use');
 });
 
 // Backup and restore, started by hand from the Settings page.
@@ -981,7 +981,7 @@ test('dependencies.json, the public list of what nottee downloads, says what the
   for (const file of list.pythonPackages.pinnedIn) assert.ok(setup.includes(path.basename(file)), `setup.cmd installs ${file}`);
   const mirror = list.pythonPackages.mirrors[0].url;
   assert.match(mirror, /^https:\/\/[A-Za-z0-9.-]+(\/[A-Za-z0-9._~-]+)*\/packages\/$/, 'the form engine/fetch_wheels.py accepts');
-  assert.ok(read('server/public/v2.js').includes(list.pythonPackages.mirrors[0].name), 'the Setup page names the same mirror');
+  assert.ok(read('server/public/v2.js').includes(list.pythonPackages.mirrors[0].name), 'the window names the same mirror');
   assert.ok(!read('server/v2.js').includes(mirror), 'the hub reads the mirror from the list, not from a copy');
 });
 
@@ -1319,6 +1319,7 @@ test('a newer version: asked for only as chosen, downloaded only from the projec
     assert.equal(updates.ready(), '99.1.2');
     assert.ok(asked.some(([url]) => url === '/files/v99.1.2/nottee-setup-99.1.2.exe'), 'the address is made from the version');
     assert.ok(fs.readFileSync(target).equals(file));
+    assert.equal(updates.percent(), -1, 'only while it downloads');
     // Not during a recording, and not when the file was changed since.
     await assert.rejects(updates.install(), /being recorded/);
     busy = '';

@@ -13,17 +13,32 @@ with what was measured and verified, are under "As built" in
 ### Added
 - **nottee updates itself with one click.** It looks for a new version when it
   starts, when you open its window and once a day, downloads it, checks it,
-  and shows **Update and restart**. Nothing is installed without that click,
+  and shows **Update now**. Nothing is installed without that click,
   and not while something is recorded or transcribed. This version itself
   still has to be installed by hand.
 - **The recording engine follows an update.** When a new version needs newer
   packages or models, nottee downloads only those after the update. Until now
   nothing said that the engine was behind.
 - **"Finish setting up nottee".** After the first install one card on the
-  Setup page leads through what is left: the recording engine with its
+  first page leads through what is left: the recording engine with its
   models, and connecting the browser.
 
+- **A progress bar for everything that takes a while:** the setup of the
+  engine, now with the models too (their bar used to stand still), the
+  download of an update, backup and restore, and the export of audio. The
+  bar is also in the side bar, on every page, and the tray icon names the
+  percentage. Where nobody knows how far something is, the bar moves without
+  a number.
+- **`engine-setup.log`** in the log folder holds what the setup of the engine
+  printed, with the graphics card, the driver and the packages.
+
 ### Changed
+- **One page for all settings.** The Setup page is gone. Microphone, sound
+  test, browsers and the recording engine are in Settings, and the engine
+  and the version of nottee each have a section with one button. Technical
+  details went to the log file. The list of browsers on this computer and
+  the steps for loading the extension are gone too: a button leads to the
+  guide, another opens the folder.
 - **nottee now asks GitHub for new versions unless you switch it off.** Until
   now that was off unless you ticked it. The setting "Tell me when a newer
   nottee is out" is replaced by three choices: download and offer to install

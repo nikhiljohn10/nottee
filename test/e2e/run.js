@@ -7,7 +7,7 @@
 //   node test/e2e/run.js
 //
 // Set CHROME_PATH to use a specific Chromium / Chrome for Testing binary.
-// NOTTEE_SHOTS=<folder> saves pictures of the popup and the Setup page there;
+// NOTTEE_SHOTS=<folder> saves pictures of the popup and of Settings there;
 // NOTTEE_KEEP_TMP=1 keeps the temporary hub folder afterwards.
 // (Regular Google Chrome no longer accepts --load-extension; use Chromium.)
 
@@ -262,15 +262,20 @@ function startHub(tmp) {
     if (SHOTS) await gui.screenshot({ path: path.join(SHOTS, 'gui-search.png') });
     step('web GUI shows the transcript and finds "budget"');
 
-    // The Setup page lists the paired browser and gives out a code for another.
+    // Settings lists the connected browser and gives out a code for another.
+    // The address of the old Setup page leads there.
     await gui.goto(`${HUB}/#/setup`);
-    await gui.waitForSelector('text=Connect the browser to nottee');
+    await gui.waitForURL(/#\/settings$/);
     await gui.waitForSelector('text=Disconnect');
-    await gui.click('text=Use a pairing code instead');
+    await gui.click('summary:has-text("Use a pairing code instead")');
+    // What is typed elsewhere stays while the parts of the page are redrawn.
+    await gui.fill('#myName', 'Typed, not saved');
+    await gui.click('button:has-text("Show a code")');
     await gui.waitForSelector('#pair-code');
     assert.match(await gui.locator('#pair-code').textContent(), /^[0-9a-f]{32}$/);
     if (SHOTS) { await gui.locator('#pair-code').scrollIntoViewIfNeeded(); await gui.screenshot({ path: path.join(SHOTS, 'gui-setup-pairing.png') }); }
-    step('the Setup page lists the connected browser and shows a code for another');
+    assert.equal(await gui.inputValue('#myName'), 'Typed, not saved');
+    step('Settings lists the connected browser, shows a code for another, and keeps what was typed');
 
     const popup = await context.newPage();
     await popup.setViewportSize({ width: 372, height: 560 });

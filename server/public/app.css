@@ -251,8 +251,16 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 .rec-actions { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
 .rec-hint, .hint { color: var(--muted); font-size: var(--s1); }
 .rec-job { display: grid; gap: 0.25rem; color: inherit; text-decoration: none; }
-.progress { display: block; height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
-.progress > span { display: block; height: 100%; background: var(--action); }
+/* The one progress bar (bar.js); .moving: nobody knows how far it is. */
+.progress { display: block; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.progress > span { display: block; height: 100%; background: var(--action); border-radius: 3px; transition: width 0.3s linear; }
+.progress.moving > span { background: repeating-linear-gradient(-45deg, var(--action) 0 10px, color-mix(in srgb, var(--action) 45%, var(--line)) 10px 20px); background-size: 28.28px 100%; animation: work-moves 0.9s linear infinite; }
+@keyframes work-moves { to { background-position: 28.28px 0; } }
+@media (prefers-reduced-motion: reduce) { .progress > span { transition: none; } .progress.moving > span { animation: none; } }
+.work { max-width: 34rem; margin: 0.4rem 0 0.8rem; }
+.work p { margin: 0 0 0.35rem; font-size: var(--s2); font-variant-numeric: tabular-nums; }
+.rail .work p { font-size: inherit; }
+.version { font-weight: 600; }
 
 .meter { display: grid; grid-template-columns: 3.6rem 1fr 2.6rem; align-items: center; gap: 0.5rem; font-size: var(--s1); }
 .meter-track { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
@@ -363,8 +371,6 @@ canvas.wave-over { display: block; width: 100%; height: 26px; background: var(--
 
 
 /* ---------- Setup: engine setup output, browsers ---------- */
-.setup-progress { display: block; width: 100%; max-width: 34rem; height: 0.9rem; margin-top: 0.75rem; accent-color: var(--action); }
-.setup-log { max-height: 18rem; overflow: auto; margin-top: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--s1); }
 .engine-setup { margin: 0.75rem 0; }
 .browsers { list-style: none; padding: 0; display: grid; gap: 1rem; }
 .browsers .formrow { margin-top: 0.4rem; }
@@ -372,7 +378,6 @@ canvas.wave-over { display: block; width: 100%; height: 26px; background: var(--
 
 /* ---------- Settings: backup and restore ---------- */
 .backup-box { display: grid; gap: 0.6rem; margin-top: 1rem; }
-.backup-box progress { width: 100%; }
 .backup-checks { border: 1px solid var(--line); border-radius: 6px; padding: 0.8rem 1rem; background: var(--surface); }
 .backup-checks h3 { margin: 0 0 0.4rem; }
 .backup-checks h4 { margin: 0.8rem 0 0.2rem; font-size: var(--s1); text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }

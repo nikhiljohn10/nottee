@@ -21,6 +21,7 @@ The parent then still has a report to write.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import hashlib
 import io
@@ -1027,9 +1028,11 @@ def download_file(url: str, target: Path, expected_size: int, expected_sha256: s
                 break
             handle.write(block)
             done += len(block)
-            sys.stdout.write(f"\r    {human_size(done)} of {human_size(expected_size)} ")
-            sys.stdout.flush()
-    sys.stdout.write("\n")
+            if sys.stdout.isatty():
+                sys.stdout.write(f"\r    {human_size(done)} of {human_size(expected_size)} ")
+                sys.stdout.flush()
+    if sys.stdout.isatty():
+        sys.stdout.write("\n")
     if part.stat().st_size != expected_size:
         raise RuntimeError(f"download incomplete: {part.stat().st_size} of {expected_size} bytes")
     if expected_sha256 and sha256_of(part) != expected_sha256:
@@ -1065,6 +1068,7 @@ def download_whisper() -> None:
         revision=WHISPER["revision"],
         local_dir=str(WHISPER["dir"]),
         allow_patterns=WHISPER["files"],
+        tqdm_class=ModelMeter.tqdm_class(),
     )
     model_bin = WHISPER["dir"] / "model.bin"
     if not model_bin.is_file() or model_bin.stat().st_size != WHISPER["model_bin_size"]:
@@ -1074,6 +1078,92 @@ def download_whisper() -> None:
         # Not left on disk: a file of the right size counts as the model.
         model_bin.unlink(missing_ok=True)
         raise RuntimeError("the checksum of model.bin does not match; the file was removed")
+
+
+class ModelMeter:
+    """While models are downloaded, prints "MODELS <bytes done> <bytes in all>"
+    once a second. The nottee window makes its progress bar from these lines.
+    They come from the library that downloads Whisper (see tqdm_class), which
+    writes the large file to disk only near the end, and for the other models
+    from the size on disk."""
+
+    # What the library reports for the download under way, by kind of bar.
+    reported: dict[str, int] = {}
+
+    def __init__(self, missing: list[dict]):
+        self.total = sum(spec["size"] for spec in missing)
+        self.finished = 0
+        self.folder: Path | None = None
+        self.before = 0
+        self.limit = 0
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    @classmethod
+    def tqdm_class(cls) -> type:
+        """A progress bar for huggingface_hub that draws nothing and notes how
+        many bytes are there. The library keeps one bar for the bytes that
+        arrive and one for the bytes written."""
+        from tqdm import tqdm
+
+        meter = cls
+
+        class Quiet(tqdm):
+            def __init__(self, *args: object, **kwargs: object):
+                kwargs["file"] = io.StringIO()
+                kwargs.pop("name", None)
+                self.kind = str(kwargs.get("desc")) if kwargs.get("unit") == "B" else ""
+                super().__init__(*args, **kwargs)
+
+            def update(self, n: float | None = 1) -> bool | None:
+                shown = super().update(n)
+                if self.kind:
+                    meter.reported[self.kind] = int(self.n)
+                return shown
+
+        return Quiet
+
+    @staticmethod
+    def _bytes(folder: Path) -> int:
+        size = 0
+        for file in folder.rglob("*"):
+            try:
+                if file.is_file():
+                    size += file.stat().st_size
+            except OSError:
+                pass  # moved to its place in this moment
+        return size
+
+    def begin(self, spec: dict) -> None:
+        self.folder = Path(spec.get("dir") or spec["path"].parent)
+        # A download that was cut off carries on: its bytes count as done.
+        self.before = 0 if "dir" in spec else self._bytes(self.folder)
+        self.limit = spec["size"]
+        self.reported.clear()
+
+    def end(self, spec: dict) -> None:
+        self.folder = None
+        self.finished += spec["size"]
+
+    def _show(self) -> None:
+        folder = self.folder
+        now = 0
+        if folder:
+            on_disk = self._bytes(folder) - self.before if folder.is_dir() else 0
+            now = max(0, min(self.limit, max([on_disk, *self.reported.values()])))
+        print(f"MODELS {self.finished + now} {self.total}", flush=True)
+
+    def _run(self) -> None:
+        while not self._stop.wait(1):
+            self._show()
+
+    def __enter__(self) -> ModelMeter:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5)
 
 
 def stage_models(report: Report, assume_yes: bool, want_whisper: bool, want_speakers: bool) -> dict:
@@ -1116,17 +1206,23 @@ def stage_models(report: Report, assume_yes: bool, want_whisper: bool, want_spea
             say("Downloading (--yes was given).")
         else:
             answer = ask_yes_no(f"Download {human_size(total)} now?", default="n")
-        for spec, _, fetch in missing:
-            if answer != "yes":
+        if answer != "yes":
+            for spec, _, _ in missing:
                 status[spec["name"]] = "not downloaded (you answered no)" if answer == "no" else "not downloaded"
-                continue
-            say(f"  Downloading {spec['name']} ...")
-            try:
-                fetch()
-                status[spec["name"]] = f"downloaded, {human_size(spec['size'])}"
-            except Exception as error:
-                status[spec["name"]] = f"DOWNLOAD FAILED: {type(error).__name__}: {error}"
-                say(f"  PROBLEM: {status[spec['name']]}")
+        else:
+            with ModelMeter([spec for spec, _, _ in missing]) if assume_yes else contextlib.nullcontext() as meter:
+                for spec, _, fetch in missing:
+                    say(f"  Downloading {spec['name']} ...")
+                    if meter:
+                        meter.begin(spec)
+                    try:
+                        fetch()
+                        status[spec["name"]] = f"downloaded, {human_size(spec['size'])}"
+                    except Exception as error:
+                        status[spec["name"]] = f"DOWNLOAD FAILED: {type(error).__name__}: {error}"
+                        say(f"  PROBLEM: {status[spec['name']]}")
+                    if meter:
+                        meter.end(spec)
         say()
     report.table(["Model", "Status"], [[spec["name"], status.get(spec["name"], "")] for spec, _, _ in items])
     return {

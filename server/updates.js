@@ -123,6 +123,12 @@ function createUpdates({ getConfig, current, dir, root, managed = false, busy = 
     return fetching;
   }
 
+  // "Download update" and "Try again": the owner's click, also with 'tell'.
+  function fetchNow() {
+    if (!installed() || !enabled() || !newer(state.latest, current)) throw Object.assign(new Error('There is nothing to download.'), { status: 409 });
+    download();
+  }
+
   async function fetchInstaller(signal) {
     if (!state.asset) throw new Error('the release names no installer with a checksum');
     const { size } = state.asset;
@@ -153,7 +159,7 @@ function createUpdates({ getConfig, current, dir, root, managed = false, busy = 
           if (done > size) throw new Error('the file is larger than GitHub said');
           await out.write(value);
           const percent = Math.floor((done / size) * 100);
-          if (percent >= state.percent + 5) { state.percent = percent; onChange(); }
+          if (percent > state.percent) { state.percent = percent; onChange(); }
         }
       } finally {
         clearTimeout(quiet);
@@ -257,10 +263,12 @@ function createUpdates({ getConfig, current, dir, root, managed = false, busy = 
       return true;
     } catch { return false; }
   }
+  // How far a download is, or -1: for the tray icon.
+  const percent = () => (state.stage === 'downloading' ? state.percent : -1);
   const forgetLast = () => { try { fs.rmSync(resultFile, { force: true }); } catch { /* shown once more */ } };
 
   tidy();
-  return { apply, check, checkIfOld, view, ready, install, forgetLast, takeFollowUp, stop: () => { clearInterval(timer); stopper.abort(); } };
+  return { apply, check, checkIfOld, view, ready, percent, install, fetchNow, forgetLast, takeFollowUp, stop: () => { clearInterval(timer); stopper.abort(); } };
 }
 
 // The hub ends with this code when an update waits for it: the app then

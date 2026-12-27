@@ -13,7 +13,7 @@ const ROOT = path.resolve(__dirname, '..');
 const PORT = 4394;
 const { version } = require('../package.json');
 
-test('after an update the engine gets the packages the new version needs, once, and only those that changed are named', { skip: process.platform === 'win32' ? false : 'Windows only' }, async () => {
+test('after an update the engine gets the packages the new version needs, once, and the log names those that changed', { skip: process.platform === 'win32' ? false : 'Windows only' }, async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nottee-setup-'));
   const write = (name, text = '') => { const file = path.join(tmp, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text); return file; };
   const python = write('env/Scripts/python.exe');
@@ -39,7 +39,7 @@ test('after an update the engine gets the packages the new version needs, once, 
   try {
     // An ordinary start: it is said, and nothing is downloaded by itself.
     start('--managed');
-    assert.deepEqual((await until(engine)).engine.outdated, ['numpy']);
+    assert.deepEqual((await until(engine)).engine.outdated, 1);
     await new Promise((r) => setTimeout(r, 2500));
     assert.deepEqual(runs(), []);
     await stop();
@@ -48,8 +48,10 @@ test('after an update the engine gets the packages the new version needs, once, 
     write('updates/last.json', JSON.stringify({ version, from: '1.0.0', text: '' }));
     start('--managed');
     await until(async () => runs().length && !(await engine()).setup.running);
-    assert.deepEqual((await engine()).engine.outdated, []);
+    assert.deepEqual((await engine()).engine.outdated, 0);
     assert.match(runs()[0], /^run auto models/);
+    // Which package it was is for the log, not for the page.
+    assert.match(fs.readFileSync(path.join(tmp, 'logs', 'engine-setup.log'), 'utf8'), /Packages to change: numpy 2\.4\.0 -> 2\.4\.6/);
     await stop();
     start('--managed');
     await until(engine);

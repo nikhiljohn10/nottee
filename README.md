@@ -37,24 +37,22 @@ You need [Node.js](https://nodejs.org) 20 or newer. There is nothing to `npm ins
 
 1. **Start the hub.** Double-click `start-nottee.cmd` (or run `npm start`). The
    web GUI opens at <http://127.0.0.1:4317>. Keep the window open during meetings.
-2. **Install the extension** in each browser you use for Meet. The Setup page
-   lists the browsers it found on this computer; each has a button that opens
-   that browser's extensions page and one that copies the folder to pick.
+2. **Install the extension** in each browser you use for Meet. Settings,
+   under Browsers, has a button that opens the folder to pick; the steps for
+   each browser are [below](#chrome-and-brave).
 3. **Connect the browser** to nottee, once. An installed nottee asks "Connect
    Chrome to nottee?" by itself after you added the extension: press
-   **Connect**. nottee started from its source folder uses a code: on the
-   Setup page press **Use a pairing code instead** and copy the code, click the
+   **Connect**. nottee started from its source folder uses a code: in
+   Settings, under Browsers, open **Use a pairing code instead**, press **Show
+   a code**, click the
    nottee button in the browser's toolbar and paste it under "Pairing code".
    Until then nothing from that browser is recorded.
-4. **Set up recording** once: press **Install the recording engine** on the
-   Setup page (see [Recording](#recording)).
+4. **Set up recording** once: press **Install engine** on the first page or
+   in Settings (see [Recording](#recording)).
 5. **Join a Google Meet.** nottee switches captions on, shows a short
    "nottee is capturing" note in the tab, and starts recording. The captions
    appear in the web GUI while people talk. When you leave, the recording is
    transcribed and the meeting is saved to `data/transcripts/`.
-
-The Setup page in the web GUI shows the exact folders to pick and whether each
-browser's extension has checked in.
 
 nottee cannot add its extension to a browser by itself. Chrome and Edge do
 that only for extensions published in their stores (through a registry entry
@@ -256,7 +254,7 @@ app\build-installer.cmd
 - **nottee updates itself with one click.** It asks GitHub for the newest
   version when it starts, when you open its window and once a day, downloads
   a newer installer, and checks it against the SHA-256 GitHub publishes. Then
-  the side bar shows **Update and restart**. Nothing is installed without
+  the side bar and the bottom of Settings show **Update now**. Nothing is installed without
   that click, and not during a recording or a transcription. If the new
   version needs newer packages or models for the recording engine, nottee
   downloads only those afterwards. In an install for all users Windows asks
@@ -277,10 +275,10 @@ app\build-installer.cmd
   folder is left exactly as it is.
 - **Recording** needs Python 3.11 (the page above can install it) and the
   one-time setup: press
-  **Install the recording engine** on the Setup page, or start "Set up
+  **Install engine** in Settings, or start "Set up
   recording" from the Start menu.
 - **The browser extension** is loaded from the program folder
-  (`extension\chromium`); the Setup page shows the path.
+  (`extension\chromium`); Settings has a button that opens it.
 - **The installer is not signed.** On the PC that built it Windows shows no
   warning. A copy downloaded from the internet on another PC gets the blue
   "Windows protected your PC" box (choose More info, then Run anyway); only a
@@ -313,7 +311,7 @@ What it does:
   Windows makes it the default, nottee moves the recording of the computer's
   sound to it and notes that on the meeting. A microphone that disappears is
   shown as a warning; when another one appears, nottee picks it up. A device
-  you chose by name on the Setup page is kept.
+  you chose by name in Settings is kept.
 - **Splits the others into speakers** ("Speaker 1", "Speaker 2") and shows
   them on a two-lane waveform: you on top, the others below, coloured by
   speaker. Click anywhere to listen.
@@ -329,7 +327,8 @@ You need Windows 10 or 11, an NVIDIA graphics card with a current driver, and
 Without a usable NVIDIA card it still works, but Whisper then runs on the
 processor and is much slower.
 
-1. Start nottee, open **Setup** and press **Install the recording engine**.
+1. Start nottee and press **Install engine** on its first page (later: in
+   Settings, under Recording engine).
    nottee tells you what will be downloaded and asks. It then creates a Python
    environment in `engine\.venv`, downloads the pinned packages (about 1.5 GB,
    about 3 GB on disk) and, if they are missing, the models (1.53 GB for
@@ -349,12 +348,11 @@ processor and is much slower.
 
    The same setup can be run by hand: double-click `engine\setup.cmd`. Run
    that way it waits for a key before the packages and asks before the models.
-2. The recording engine starts by itself when the setup has finished; the
-   Setup page shows whether it found the graphics card and the models. The
-   same button, then named **Repair or update the recording engine**, runs
-   the setup again and keeps what is already there.
-3. On the Setup page, pick your microphone and output device (or leave the
-   Windows defaults), press **Show live levels** and talk, and make a
+2. The recording engine starts by itself when the setup has finished, and
+   Settings says that it is up to date. The same button, then named **Repair
+   engine**, runs the setup again and keeps what is already there.
+3. In Settings, under Recording, pick your microphone and output device (or
+   leave the Windows defaults), press **Show live levels** and talk, and make a
    **Test recording** to hear both tracks.
 
 To check the PC in detail first, `engine\preflight.cmd` runs a one-time test

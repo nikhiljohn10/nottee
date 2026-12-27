@@ -64,21 +64,21 @@
 
     <h2 id="setup">Install the engine</h2>
     <ol>
-      <li>The first time nottee opens, it shows <strong>Finish setting up nottee</strong>. Press <strong>Install the recording engine</strong> there. You find the same card under <strong>Setup</strong>.</li>
+      <li>The first time nottee opens, it shows <strong>Finish setting up nottee</strong>. Press <strong>Install engine</strong> there. The same button is in <strong>Settings</strong>, under Recording engine.</li>
       <li>nottee shows what will be downloaded and how big it is, and asks. It downloads nothing before you say yes: about 1.5 GB of pinned Python packages, 1.53 GB for the Whisper model and 33 MB for the speaker models.</li>
-      <li>The page shows the setup's output with a progress bar, the megabytes, the speed and the time left.</li>
+      <li>A progress bar shows the megabytes and the time left, also in the side bar on every other page. The details are written to <code>engine-setup.log</code> in the log folder.</li>
     </ol>
     <ul>
       <li><strong>You can pause it</strong> and continue later. The download carries on where it was, also after nottee was closed or the connection dropped.</li>
-      <li><strong>If the package server is slow</strong> on your network, tick "Download the packages from a mirror" before you start or continue. Every file is still checked against the checksum the official site publishes.</li>
+      <li><strong>If the package server is slow</strong> on your network, open "Is the download slow?" and tick the mirror before you start or continue. Every file is still checked against the checksum the official site publishes.</li>
       <li><strong>If a model cannot be downloaded</strong>, the setup stops and says so. The packages stay installed, so nottee can already record; press <strong>Continue</strong> to try the models again.</li>
       <li>Nothing is recorded while the setup runs.</li>
     </ul>
-    <p>When it has finished, the engine starts by itself and the Setup page shows whether it found the graphics card and the models. The same button, then named <strong>Repair or update the recording engine</strong>, runs the setup again and keeps what is there.</p>
+    <p>When it has finished, the engine starts by itself and Settings says that it is up to date, or that no NVIDIA card answered. The same button is then named <strong>Repair engine</strong>: it runs the setup again and keeps what is there. When a new version of nottee needs a newer engine it is named <strong>Update engine</strong>.</p>
 
     <h2 id="devices">Choose and test your devices</h2>
     <ol>
-      <li>On the Setup page, pick your microphone and your output device, or leave the Windows defaults.</li>
+      <li>In Settings, under Recording, pick your microphone and your output device, or leave the Windows defaults.</li>
       <li>Press <strong>Show live levels</strong> and talk. Both meters should move: yours when you speak, the other when the computer plays something.</li>
       <li>Make a <strong>Test recording</strong> and listen to both tracks.</li>
     </ol>
@@ -90,7 +90,7 @@
     <ul>
       <li>If you plug in a headset during a call and Windows makes it the default, nottee moves the recording of the computer's sound to it and notes that on the meeting.</li>
       <li>A microphone that disappears is shown as a warning. When another one appears, nottee picks it up.</li>
-      <li>A device you chose by name on the Setup page is kept, whatever Windows changes.</li>
+      <li>A device you chose by name in Settings is kept, whatever Windows changes.</li>
       <li>A track that is missing, silent or lost is shown in red at once. nottee never passes over it.</li>
     </ul>
 

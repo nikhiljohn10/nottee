@@ -96,10 +96,10 @@
         <tr><td>The popup says nottee is not running</td><td>Start nottee. Waiting meetings are delivered by themselves.</td></tr>
         <tr><td>"Open this page through nottee"</td><td>You opened nottee's address by hand. Use the nottee window, or the tray icon's <strong>Open nottee</strong>.</td></tr>
         <tr><td>A meeting says "not recorded"</td><td>The line below it says why: the engine is not installed, a setup was running, or no sound source could be opened. The captions are kept.</td></tr>
-        <tr><td>A red warning about the microphone or the computer's sound</td><td>That source was missing, silent or lost. Check the devices on the Setup page with <strong>Show live levels</strong>.</td></tr>
+        <tr><td>A red warning about the microphone or the computer's sound</td><td>That source was missing, silent or lost. Check the devices in Settings, under Recording, with <strong>Show live levels</strong>.</td></tr>
         <tr><td>Yellow note "captions are off" in the Meet tab</td><td>Press <kbd>C</kbd> in Meet. nottee could not switch captions on by itself. The recording is not affected.</td></tr>
         <tr><td>The transcript shows "No progress for N minutes"</td><td>Press <strong>Restart transcription</strong>. The recording is kept.</td></tr>
-        <tr><td>"The transcription process ended unexpectedly"</td><td>nottee tries once more by itself. If that fails, the message says where it stopped; <code>transcribe.log</code> in the meeting's audio folder has the details. Update the NVIDIA driver and run <strong>Repair or update the recording engine</strong>.</td></tr>
+        <tr><td>"The transcription process ended unexpectedly"</td><td>nottee tries once more by itself. If that fails, the message says where it stopped; <code>transcribe.log</code> in the meeting's audio folder has the details. Update the NVIDIA driver and press <strong>Repair engine</strong> in Settings.</td></tr>
         <tr><td>The engine setup stopped</td><td>The page says why. Check the connection and the free disk space and press <strong>Continue</strong>: it carries on where it was.</td></tr>
         <tr><td>A speaker shows as "You"</td><td>Set your name in Settings.</td></tr>
         <tr><td>The same person appears as two speakers</td><td>Give both the same name, or join them under <strong>People</strong> with "Same person as".</td></tr>
@@ -109,7 +109,7 @@
     </table></div>
 
     <h2 id="logs">Logs, and asking for help</h2>
-    <p>Right-click the tray icon and choose <strong>Open the log folder</strong>. When you <a href="https://github.com/nikhiljohn10/nottee/issues">report a problem</a>, say what you did, what happened, the nottee version (the Setup page shows it) and the Windows version. Never attach a real recording, a transcript or <code>nottee.config.json</code>: the settings file can hold the access to your Google Drive.</p>
+    <p>Right-click the tray icon and choose <strong>Open the log folder</strong>. <code>app.log</code> and <code>hub.log</code> are nottee's own; <code>engine-setup.log</code> holds everything the setup of the recording engine printed, with the graphics card, the driver and the packages. When you <a href="https://github.com/nikhiljohn10/nottee/issues">report a problem</a>, say what you did, what happened, the nottee version (at the bottom of Settings) and the Windows version. Never attach a real recording, a transcript or <code>nottee.config.json</code>: the settings file can hold the access to your Google Drive.</p>
     <div class="pager">
       <a href="privacy.html"><small>Before</small><b>Privacy and security</b></a>
       

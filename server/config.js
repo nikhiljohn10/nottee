@@ -203,6 +203,11 @@ function keyFilePath(port) {
         : path.join(os.homedir(), '.nottee', `hub-${port}.key`));
 }
 
+// Where the app keeps app.log and hub.log, and the hub engine-setup.log.
+function logDir(port) {
+  return path.join(process.env.NOTTEE_APP_STATE_DIR || path.dirname(keyFilePath(port)), 'logs');
+}
+
 // Whether the program that answers at this address is a hub with the same
 // key: it signs a number made up here. Ask this before giving the key to
 // anything on the port. Throws when nothing answers.
@@ -213,4 +218,4 @@ async function hubHoldsKey(address, key) {
   return Boolean(health) && health.proof === crypto.createHmac('sha256', key).update(nonce).digest('hex');
 }
 
-module.exports = { hubHoldsKey, keyFilePath, ROOT, HOME, CONFIG_PATH, SETTINGS_VERSION, defaults, load, save, merge, migrate, publicView };
+module.exports = { hubHoldsKey, keyFilePath, logDir, ROOT, HOME, CONFIG_PATH, SETTINGS_VERSION, defaults, load, save, merge, migrate, publicView };

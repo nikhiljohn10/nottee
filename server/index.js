@@ -16,7 +16,6 @@ const format = require('./format');
 const { Store } = require('./store');
 const { Drive } = require('./drive');
 const { createV2 } = require('./v2');
-const browsers = require('./browsers');
 const backup = require('./backup');
 const minutes = require('./minutes');
 const { createUpdates, MODES, UPDATE_EXIT } = require('./updates');
@@ -510,6 +509,7 @@ function createHub() {
       pairedExtensions: paired.length,
       // The version that is downloaded and waits for the owner's click.
       updateReady: updates.ready(),
+      updatePercent: updates.percent(),
       unpairedPush: Date.now() - pairing.refusedAt < 600000 ? new Date(pairing.refusedAt).toISOString() : '',
     };
   }
@@ -605,7 +605,7 @@ function createHub() {
 
     if (parts[0] === 'health' && method === 'GET') {
       // Without the key: that the hub is there, not where its folders are.
-      const { transcriptsDir, mirrorError, pairedExtensions, unpairedPush, updateReady, ...open } = status();
+      const { transcriptsDir, mirrorError, pairedExtensions, unpairedPush, updateReady, updatePercent, ...open } = status();
       // Whoever holds the key can check that this is the hub that holds it
       // too, and not another program that took the port.
       const nonce = url.searchParams.get('nonce') || '';
@@ -617,7 +617,7 @@ function createHub() {
         open.paired = Boolean(entry);
         if (entry && /^[0-9a-f]{16,64}$/.test(nonce)) open.extProof = sign(entry.key, nonce);
       }
-      return send(res, 200, hasKey(req) ? { ...open, transcriptsDir, mirrorError, pairedExtensions, unpairedPush, updateReady } : open);
+      return send(res, 200, hasKey(req) ? { ...open, transcriptsDir, mirrorError, pairedExtensions, unpairedPush, updateReady, updatePercent } : open);
     }
     // The app asks for this to open nottee in the default browser, and a
     // paired extension for its "Open transcripts" button.
@@ -630,7 +630,7 @@ function createHub() {
     // out; everything else here is the window's and needs the key.
     if (parts[0] === 'pair' && parts.length === 1 && method === 'POST') {
       const answer = pairWith(await readJson(req, 4096));
-      return answer ? send(res, 200, answer) : send(res, 403, { error: 'That pairing code is not valid any more. Get a new one on the Setup page of nottee.' });
+      return answer ? send(res, 200, answer) : send(res, 403, { error: 'That pairing code is not valid any more. Get a new one in nottee, Settings, Browsers.' });
     }
     if (parts[0] === 'pair' && !hasKey(req)) return send(res, 401, { locked: true, error: 'This page was not opened by nottee.' });
     if (parts[0] === 'pair' && parts[1] === 'code' && method === 'POST') return send(res, 200, pairCode());
@@ -653,6 +653,7 @@ function createHub() {
       const input = await readJson(req, 4096);
       // The window came to the front ("soft"), or "Check now".
       if (parts[1] === 'check') { await (input.soft === true ? updates.checkIfOld() : updates.check()); return send(res, 200, { updates: updates.view() }); }
+      if (parts[1] === 'download') { updates.fetchNow(); return send(res, 202, { updates: updates.view() }); }
       if (parts[1] === 'seen') { updates.forgetLast(); return send(res, 200, { ok: true }); }
       if (parts[1] === 'install') {
         const answer = await updates.install();
@@ -694,7 +695,7 @@ function createHub() {
         const tell = Date.now() - pairing.refusedAt > 60000;
         pairing.refusedAt = Date.now();
         if (tell) broadcast({ type: 'paired' });
-        return send(res, 401, { pair: true, error: 'This browser extension is not paired with nottee. Open nottee, Setup, and pair it.' });
+        return send(res, 401, { pair: true, error: 'This browser extension is not paired with nottee. Click the nottee button in that browser and press Connect.' });
       }
       // New meetings: not without end, also from a paired extension.
       if (Store.validId(parts[1]) && !store.index.has(parts[1])) {
@@ -763,9 +764,6 @@ function createHub() {
       }
     }
 
-    if (parts[0] === 'setup' && parts[1] === 'browsers' && parts[3] === 'open' && method === 'POST') {
-      return send(res, 200, browsers.openExtensionsPage(String(parts[2] || '')));
-    }
     if (parts[0] === 'backup' && !parts[1] && method === 'GET') return send(res, 200, backupView());
     if (parts[0] === 'backup' && (parts[1] === 'check' || parts[1] === 'run') && method === 'POST') {
       const input = await readJson(req);
@@ -787,7 +785,6 @@ function createHub() {
         settings: configFile.publicView(config),
         status: status(),
         updates: updates.view(),
-        browsers: browsers.publicList(Object.fromEntries(clients)),
         // Never the keys: who is paired, and since when.
         paired: paired.map(({ id, name, pairedAt, lastSeen }) => ({ id, name, pairedAt, lastSeen })),
         paths: {
@@ -804,7 +801,10 @@ function createHub() {
     }
 
     if (parts[0] === 'open-folder' && method === 'POST') {
-      openFolder(store.transcriptsDir);
+      // One of three fixed folders; nothing from the request reaches a path.
+      const { what } = await readJson(req, 4096);
+      if (what === 'logs') fs.mkdirSync(configFile.logDir(config.port), { recursive: true });
+      openFolder(what === 'logs' ? configFile.logDir(config.port) : what === 'extension' ? path.join(configFile.ROOT, 'extension') : store.transcriptsDir);
       return send(res, 200, { ok: true });
     }
 

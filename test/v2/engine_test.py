@@ -1158,6 +1158,40 @@ class SetupModelsTests(unittest.TestCase):
             self.assertIn("DOWNLOAD FAILED", said)
             self.assertIn("Not downloaded:", said)
 
+    def test_the_bytes_of_the_models_are_counted_across_all_of_them(self):
+        """The lines the window makes its progress bar from."""
+        folder = Path(tempfile.mkdtemp(prefix="nottee-meter-"))
+        lines: list[str] = []
+        try:
+            whisper = {"size": 1000, "dir": folder / "whisper"}
+            speaker = {"size": 50, "path": folder / "speaker" / "a.onnx"}
+            (folder / "speaker").mkdir()
+            (folder / "speaker" / "there.onnx").write_bytes(b"x" * 500)
+            meter = preflight.ModelMeter([whisper, speaker])
+            with mock.patch("builtins.print", lambda text, **_: lines.append(text)):
+                meter.begin(whisper)
+                meter._show()
+                # The library reports bytes before they are on disk, and can
+                # name more than the model has.
+                bar = preflight.ModelMeter.tqdm_class()(total=0, unit="B", desc="Downloading bytes", name="x")
+                bar.update(400)
+                meter._show()
+                bar.update(4000)
+                meter._show()
+                files = preflight.ModelMeter.tqdm_class()(total=4, desc="Fetching files")
+                files.update(1)
+                meter.end(whisper)
+                meter.begin(speaker)
+                (folder / "speaker" / "a.onnx.part").write_bytes(b"x" * 20)
+                meter._show()
+                meter.end(speaker)
+                meter._show()
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertEqual(
+            lines, ["MODELS 0 1050", "MODELS 400 1050", "MODELS 1000 1050", "MODELS 1020 1050", "MODELS 1050 1050"]
+        )
+
     def test_saying_no_is_not_an_error(self):
         code, said = self.run_step(assume_yes=False, present=False, answer="no")
         self.assertEqual(code, 0)

@@ -2,13 +2,14 @@
 // Everything that came out of a meeting is inserted with textContent, never as HTML.
 //
 // This file is the frame: the list, search, the plain reader for a meeting
-// that has only Meet's captions, Setup and Settings. Everything for recording
+// that has only Meet's captions, and Settings. Everything for recording
 // is in v2.js and reaches this file only through the hooks marked "v2 hook".
 
 import * as v2 from './v2.js';
 import * as actions from './actions.js';
 import * as connect from './connect.js';
 import * as updates from './updates.js';
+import { makeBar, showWork, endWork } from './bar.js';
 import { init as initMinutes, minutesSection } from './minutes.js';
 
 const VOICE_COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];
@@ -97,13 +98,6 @@ const dayLabel = (iso) => {
   return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
 };
 const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
-const ago = (iso) => {
-  const mins = Math.round((Date.now() - Date.parse(iso)) / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${plural(mins, 'minute')} ago`;
-  if (mins < 1440) return `${plural(Math.round(mins / 60), 'hour')} ago`;
-  return `${plural(Math.round(mins / 1440), 'day')} ago`;
-};
 
 function highlight(text, query) {
   const q = (query || '').trim();
@@ -177,7 +171,7 @@ function renderHubLine() {
   // Never silently: a meeting that an unpaired extension tried to hand over
   // is not being recorded.
   else if (s.unpairedPush) hubLine.textContent = 'A browser that is not connected tried to hand over a meeting. That meeting is NOT recorded. Click the nottee button in that browser and press Connect.';
-  else if (!s.pairedExtensions) hubLine.textContent = 'No browser is connected to nottee yet, so no meeting is recorded. See the Setup page.';
+  else if (!s.pairedExtensions) hubLine.textContent = 'No browser is connected to nottee yet, so no meeting is recorded. See Settings.';
   else if (s.live) hubLine.textContent = `Capturing ${plural(s.live, 'meeting')} right now.`;
   else if (seen.length) hubLine.textContent = `Extension connected (${seen.map(([name]) => name).join(', ')}). Waiting for your next meeting.`;
   else hubLine.textContent = 'No browser extension has checked in yet.';
@@ -372,101 +366,81 @@ async function renameSpeaker(id, meeting, voice) {
   } catch (err) { toast(err.message); }
 }
 
-/* ---------- setup ---------- */
+/* ---------- the parts of Settings that change by themselves ---------- */
 
-function renderSetup() {
-  state.turn += 1;
-  const p = state.paths || {};
-  const seen = (state.status && state.status.extensions) || {};
-  const seenLine = (keys, label) => {
-    const hit = keys.map((k) => seen[k]).find(Boolean);
-    return h('p', { class: `seen${hit ? ' ok' : ''}`, text: hit ? `${label} extension checked in ${ago(hit.lastSeen)} (version ${hit.version}).` : `${label} extension has not checked in yet.` });
-  };
-  // The browsers found on this computer, each with a button that opens its
-  // extensions page. nottee cannot press "Load unpacked" for the owner.
-  const copy = async (text, what) => {
-    try { await navigator.clipboard.writeText(text); toast(`Copied the ${what}. Paste it into the folder box.`); } catch { toast('Copying is blocked here. Select the path below and copy it by hand.'); }
-  };
-  const found = state.browsers || [];
-  const browserItem = (b) => {
-    const firefox = b.family === 'firefox';
-    const pick = firefox ? (p.firefoxManifest || 'extension/firefox/manifest.json') : (p.chromium || 'extension/chromium');
-    const status = b.seen ? `connected, last heard from ${ago(b.seen.lastSeen)} (extension version ${b.seen.version})`
-      : b.tellsApart ? 'extension not connected yet' : 'installed; nottee cannot tell this browser apart from Chrome';
-    return h('li', { class: 'browser' },
-      h('p', {}, h('strong', { text: b.name }), ': ', h('span', { class: `seen${b.seen ? ' ok' : ''}`, text: status })),
-      h('div', { class: 'formrow' },
-        h('button', { class: 'btn', type: 'button', text: `Open ${b.name}'s extensions page`, onclick: async () => {
-          try { await api(`/api/setup/browsers/${b.id}/open`, { method: 'POST', body: {} }); toast(`${b.name} opens at ${b.page}`); } catch (err) { toast(err.message); }
-        } }),
-        h('button', { class: 'btn', type: 'button', text: firefox ? 'Copy the file to pick' : 'Copy the folder to pick', onclick: () => copy(pick, firefox ? 'file path' : 'folder path') })),
-      h('p', { class: 'facts' }, firefox
-        ? 'In the page that opens: Load Temporary Add-on, then paste the file path. Firefox forgets it when it closes.'
-        : 'In the page that opens: switch on Developer mode (top right), choose Load unpacked, and paste the folder path.'));
-  };
-  const browsersBlock = [
-    h('h2', { id: 'browsers-h', text: 'Browsers on this computer' }),
-    found.length ? h('ul', { class: 'browsers' }, found.map(browserItem)) : h('p', { class: 'seen', text: 'No browser was found in the usual places. The steps below work in any of them.' }),
-    h('p', { class: 'facts', text: 'nottee cannot add its extension to a browser by itself. Chrome, Edge and Firefox allow that only for extensions from their own stores, and nottee is not in them. The buttons open the right page; the last clicks are yours.' }),
-  ];
-  // nottee takes meetings only from an extension the owner connected (see
-  // "paired extensions" in server/index.js). The code is the way without the
-  // connector: nottee started from its source folder.
-  const pairedList = state.paired || [];
-  const pairBlock = [
-    h('h2', { text: 'Connect the browser to nottee' }),
-    h('p', { text: 'After you add the extension, nottee asks "Connect Chrome to nottee?". Press Connect, once for each browser. If the question does not come, click the nottee button in the browser and press Connect there. Until then the browser hands over nothing.' }),
-    pairedList.length
-      ? h('ul', { class: 'browsers' }, pairedList.map((item) => h('li', { class: 'browser' },
-        h('p', {}, h('strong', { text: connect.browserLabel(item.name) }), ': ', h('span', { class: 'seen ok', text: `connected on ${new Date(item.pairedAt).toLocaleDateString()}${item.lastSeen ? `, last meeting handed over on ${new Date(item.lastSeen).toLocaleDateString()}` : ''}` })),
+const GUIDE = 'https://nottee.nikz.in/guide/index.html#extension';
+
+// How to get the extension into a browser: the guide shows it with the steps
+// for each browser; the button opens the folder those steps ask for.
+const addExtension = () => h('div', { class: 'formrow' },
+  h('a', { class: 'btn', href: GUIDE, target: '_blank', rel: 'noopener', text: 'How to add the extension' }),
+  h('button', { class: 'btn', type: 'button', text: 'Open the extension folder', onclick: async () => {
+    try { await api('/api/open-folder', { method: 'POST', body: { what: 'extension' } }); } catch (err) { toast(err.message); }
+  } }));
+
+const finishNow = () => v2.finishCard({ // v2 hook
+  connected: (state.paired || []).length > 0,
+  browserStep: () => [h('p', { text: 'Add the nottee extension to the browser you use for Google Meet. nottee then asks whether to connect it; press Connect.' }), addExtension()],
+});
+
+// nottee takes meetings only from an extension the owner connected (see
+// "paired extensions" in server/index.js). The code is the way without the
+// connector: nottee started from its source folder.
+function browsersBody() {
+  const list = state.paired || [];
+  const code = state.pairCode && new Date(state.pairCode.expiresAt) > new Date() ? state.pairCode.code : '';
+  return [
+    list.length
+      ? h('ul', { class: 'browsers' }, list.map((item) => h('li', { class: 'browser' },
+        h('p', {}, h('strong', { text: connect.browserLabel(item.name) }), ': ', h('span', { class: 'seen ok', text: `connected on ${new Date(item.pairedAt).toLocaleDateString()}${item.lastSeen ? `, last meeting on ${new Date(item.lastSeen).toLocaleDateString()}` : ''}` })),
         h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'button', text: 'Disconnect', onclick: async () => {
           if (!window.confirm(`Disconnect ${connect.browserLabel(item.name)}? Meetings from that browser are no longer recorded until it is connected again.`)) return;
-          try { await api(`/api/pair/${item.id}`, { method: 'DELETE' }); await loadSettings(); renderSetup(); } catch (err) { toast(err.message); }
+          try { await api(`/api/pair/${item.id}`, { method: 'DELETE' }); await loadSettings(); redrawSettings(); } catch (err) { toast(err.message); }
         } })))))
-      : h('p', { class: 'banner warn', text: 'No browser is connected yet. Until one is, meetings are not recorded.' }),
-    h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'button', text: 'Use a pairing code instead', onclick: async () => {
-      try { state.pairCode = await api('/api/pair/code', { method: 'POST', body: {} }); renderSetup(); } catch (err) { toast(err.message); }
-    } })),
-    // (spread: the page builder takes lists one level deep)
-    ...(state.pairCode && new Date(state.pairCode.expiresAt) > new Date() ? [
-      h('p', { text: 'Copy this code. In the browser, click the nottee button in the toolbar and paste it under "Pairing code". It works once, for ten minutes.' }),
+      : h('p', { class: 'banner warn', text: 'No browser is connected. Until one is, Google Meet calls are not recorded.' }),
+    h('p', { text: 'To connect a browser, add the nottee extension to it. nottee then asks; press Connect. If the question does not come, click the nottee button in the browser.' }),
+    addExtension(),
+    h('details', { open: Boolean(code) }, h('summary', { text: 'Use a pairing code instead' }),
+      h('p', { class: 'hint', text: 'Only needed when nottee was started without its installer. In the browser, click the nottee button and paste the code there. It works once, for ten minutes.' }),
       h('div', { class: 'formrow' },
-        h('span', { class: 'path', id: 'pair-code', text: state.pairCode.code }),
-        h('button', { class: 'btn', type: 'button', text: 'Copy the code', onclick: () => copy(state.pairCode.code, 'pairing code') })),
-    ] : []),
-  ];
-  const finish = v2.finishCard({ connected: pairedList.length > 0, jump: () => document.getElementById('browsers-h').scrollIntoView({ behavior: 'smooth' }) }); // v2 hook
-  main.replaceChildren(h('div', { class: 'page doc', 'data-page': 'setup' },
-    h('a', { class: 'back', href: '#/', text: 'All meetings' }),
-    h('h1', { text: 'Setup' }),
-    h('p', { class: 'lede', text: 'nottee has three parts. This hub keeps your transcripts. A small browser extension tells it when a Google Meet starts and ends and hands over the live captions. The recording engine records the meeting and writes the transcript on this computer. Nothing leaves your computer unless you connect Google Drive.' }),
+        code && h('span', { class: 'path', id: 'pair-code', text: code }),
+        code && h('button', { class: 'btn', type: 'button', text: 'Copy', onclick: async () => { try { await navigator.clipboard.writeText(code); toast('Copied'); } catch { toast('Select the code and copy it by hand.'); } } }),
+        !code && h('button', { class: 'btn', type: 'button', text: 'Show a code', onclick: async () => {
+          try { state.pairCode = await api('/api/pair/code', { method: 'POST', body: {} }); redrawSettings(); } catch (err) { toast(err.message); }
+        } }))),
+  ].filter(Boolean);
+}
 
-    finish,
-    browsersBlock,
-    pairBlock,
+// These parts follow what the hub reports. They are drawn on their own, so
+// that nothing typed into a form of the page is lost, and the keyboard stays
+// where it is.
+function redrawSettings() {
+  const fill = (id, body) => {
+    const box = document.getElementById(id);
+    if (!box) return;
+    const held = box.contains(document.activeElement) ? document.activeElement : null;
+    if (held && held.tagName === 'SELECT') return;
+    box.replaceChildren(...body());
+    if (held) {
+      const again = held.id ? document.getElementById(held.id) : [...box.querySelectorAll('button, a, summary')].find((node) => node.textContent === held.textContent);
+      if (again) again.focus();
+    }
+  };
+  fill('finish-box', finishNow);
+  fill('devices-box', v2.deviceControls); // v2 hook
+  fill('browsers-box', browsersBody);
+  fill('engine-box', v2.engineControls); // v2 hook
+  updates.redraw();
+}
 
-    h('h2', { text: 'By hand: Chrome, Edge and Brave' }),
-    h('ol', {},
-      h('li', {}, 'Open ', h('code', { text: 'chrome://extensions' }), ' (in Edge: ', h('code', { text: 'edge://extensions' }), ', in Brave: ', h('code', { text: 'brave://extensions' }), ').'),
-      h('li', { text: 'Switch on Developer mode, top right.' }),
-      h('li', {}, 'Choose Load unpacked and pick this folder: ', h('span', { class: 'path', text: p.chromium || 'extension/chromium' })),
-      h('li', { text: 'Pin nottee to the toolbar so you can see its status.' }),
-    ),
-    seenLine(['chrome', 'brave', 'edge', 'chromium'], 'Chrome or Brave'),
-
-    h('h2', { text: 'By hand: Firefox' }),
-    h('ol', {},
-      h('li', {}, 'Open ', h('code', { text: 'about:debugging#/runtime/this-firefox' }), '.'),
-      h('li', {}, 'Choose Load Temporary Add-on and pick ', h('span', { class: 'path', text: p.firefoxManifest || 'extension/firefox/manifest.json' })),
-      h('li', { text: 'Click the nottee toolbar button once and grant access if it asks.' }),
-    ),
-    h('p', { text: 'Firefox forgets temporary add-ons when it restarts. The README explains how to make the install permanent.' }),
-    seenLine(['firefox'], 'Firefox'),
-
-    h('h2', { text: 'Then just join a meeting' }),
-    h('p', { text: 'When you join a Google Meet, nottee switches captions on, shows a small “nottee is capturing” note in the tab, and starts recording. The captions appear in this window while people talk. When you leave, the recording is transcribed and saved as a Markdown file.' }),
-    h('p', {}, 'Transcripts are stored in ', h('span', { class: 'path', text: (state.status && state.status.transcriptsDir) || '' })),
-    v2.setupSection(Boolean(finish)), // v2 hook
+// The home page while there is no meeting yet.
+function renderWelcome() {
+  state.turn += 1;
+  main.replaceChildren(h('div', { class: 'page doc', 'data-page': 'welcome' },
+    h('h1', { text: 'Welcome to nottee' }),
+    h('div', { id: 'finish-box' }, finishNow()),
+    h('p', { class: 'lede', text: 'Join a Google Meet call and nottee records it. The captions appear here while people talk, and the transcript follows when you leave.' }),
+    h('p', {}, 'For any other call press ', h('strong', { text: 'Record now' }), ' at the top left. Microphone, language and everything else is in ', h('a', { href: '#/settings', text: 'Settings' }), '.'),
   ));
 }
 
@@ -515,14 +489,12 @@ function renderSettings(saved) {
       mirrorDir: event.target.querySelector('#mirrorDir').value,
       dataDir: event.target.querySelector('#dataDir').value,
       staleMinutes: Number(event.target.querySelector('#stale').value),
-      updateMode: event.target.querySelector('#updateMode').value,
     });
   } },
     field('myName', 'Your name', 'Meet labels your own captions “You”. nottee writes this name instead.', text('myName', s.myName)),
     field('mirrorDir', 'Also copy finished transcripts to', 'Optional. Point this at a Google Drive for desktop, OneDrive or Dropbox folder and every transcript syncs to the cloud with no further setup.', text('mirrorDir', s.mirrorDir, { placeholder: 'G:\\My Drive\\nottee' })),
     field('dataDir', 'Data folder', 'Where nottee keeps its records and Markdown transcripts.', text('dataDir', s.dataDir)),
     field('stale', 'Close a meeting after this many silent minutes', 'A safety net for when the browser crashes mid-meeting.', h('input', { id: 'stale', type: 'number', min: '1', max: '240', value: String(s.staleMinutes) })),
-    updates.settingsField((s.updates && s.updates.mode) || 'install'),
     h('div', { class: 'formrow' }, h('button', { class: 'btn primary', type: 'submit', text: 'Save settings' })),
   );
 
@@ -566,15 +538,23 @@ function renderSettings(saved) {
   main.replaceChildren(h('div', { class: 'page doc', 'data-page': 'settings' },
     h('a', { class: 'back', href: '#/', text: 'All meetings' }),
     h('h1', { text: 'Settings' }),
+    h('div', { id: 'finish-box' }, finishNow()),
+    h('h2', { text: 'General' }),
     general,
+    h('h2', { text: 'Recording' }),
+    h('div', { id: 'devices-box' }, v2.deviceControls()), // v2 hook
+    v2.settingsSection(), // v2 hook
+    h('h2', { text: 'Browsers' }),
+    h('div', { id: 'browsers-box' }, browsersBody()),
     h('h2', { text: 'Google Drive' }),
     driveForm,
     h('h2', { text: 'Claude' }),
     h('p', { text: 'Let Claude list, search and read your transcripts. In the Claude desktop app open Settings, Developer, Edit Config, and add this block to claude_desktop_config.json, then restart Claude:' }),
     h('pre', { text: snippet }),
     h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'button', text: 'Copy config', onclick: async () => { try { await navigator.clipboard.writeText(snippet); toast('Copied config'); } catch { toast('Select the text and copy it by hand.'); } } })),
-    v2.settingsSection(), // v2 hook
     backupSection(),
+    v2.engineSection(), // v2 hook
+    updates.versionSection(),
   ));
   for (const [id, value] of typed) {
     const field = document.getElementById(id);
@@ -643,8 +623,7 @@ function backupBody() {
   const job = info.job;
   if (job.running) {
     const p = backupUi.progress || job.progress;
-    out.push(h('p', { class: 'banner', id: 'backup-progress', role: 'status', text: progressText(job.action, p) }),
-      h('progress', { id: 'backup-bar', max: '1', value: String(p && p.bytesTotal ? p.bytes / p.bytesTotal : 0) }));
+    out.push(makeBar('backup', backupState(job.action, p)), h('p', { class: 'hint', text: 'Leave nottee running until this has finished.' }));
     return out;
   }
   if (job.endedAt && !backupUi.check) {
@@ -697,11 +676,11 @@ function backupBody() {
   return out;
 }
 
-function progressText(action, p) {
+function backupState(action, p) {
   const verb = action === 'backup' ? 'Backing up' : 'Restoring';
-  if (!p) return `${verb}…`;
+  if (!p || !p.bytesTotal) return { text: verb, moving: true };
   const mb = (n) => `${Math.round(n / 1048576)} MB`;
-  return `${verb}: ${p.done} of ${plural(p.total, 'file')} (${mb(p.bytes)} of ${mb(p.bytesTotal)}). Leave nottee running until it has finished.`;
+  return { text: `${verb}: ${mb(p.bytes)} of ${mb(p.bytesTotal)}`, fraction: p.bytes / p.bytesTotal };
 }
 
 function resultLines(r) {
@@ -721,13 +700,11 @@ function resultLines(r) {
 function onBackupEvent(event) {
   if (event.type === 'backup:progress') {
     backupUi.progress = event;
-    const line = document.getElementById('backup-progress');
-    const bar = document.getElementById('backup-bar');
-    if (line) line.textContent = progressText(event.action, event);
-    if (bar) bar.value = event.bytesTotal ? event.bytes / event.bytesTotal : 0;
-    if (!line && backupUi.info && !backupUi.info.job.running) refreshBackup();
+    showWork('backup', backupState(event.action, event));
+    if (backupUi.info && !backupUi.info.job.running) refreshBackup();
   } else if (event.type === 'backup:done') {
     backupUi.progress = null;
+    endWork('backup');
     refreshBackup();
   }
 }
@@ -738,7 +715,6 @@ async function loadSettings() {
   state.status = data.status;
   state.paths = data.paths;
   state.updates = data.updates || null;
-  state.browsers = data.browsers || [];
   state.paired = data.paired || [];
   renderHubLine();
   await v2.refresh(); // v2 hook: the recording bar
@@ -755,13 +731,14 @@ async function route() {
     else link.removeAttribute('aria-current');
   }
   if (section !== 'm' && section) v2.leaveReader();
-  if (section === 'setup') { state.currentId = ''; renderSetup(); }
-  else if (section === 'settings') { state.currentId = ''; renderSettings(); }
+  // The Setup page is part of Settings since 1.9.0; old links still work.
+  if (section === 'setup') { window.location.replace('#/settings'); return; }
+  if (section === 'settings') { state.currentId = ''; renderSettings(); }
   else if (section === 'actions') { state.currentId = ''; await actions.renderActions(); }
   else if (section === 'people') { state.currentId = ''; await v2.renderPeople(); } // v2 hook
   else if (section === 'm' && id) await renderReader(id, seq != null && seq !== '' ? Number(seq) : null);
   else if (state.meetings.length && !state.query) { await renderReader(state.meetings[0].id); }
-  else { v2.leaveReader(); state.currentId = ''; renderSetup(); } // v2 hook: a recording that was playing stops with its reader
+  else { v2.leaveReader(); state.currentId = ''; renderWelcome(); } // v2 hook: a recording that was playing stops with its reader
   renderList();
 }
 
@@ -808,7 +785,7 @@ function scheduleRefresh(event) {
       }
       else if (!section && !state.currentId) await route();
       else if (section === 'actions' && showing('actions')) await actions.renderActions(true);
-      else if (section === 'setup' && !v2.busy()) renderSetup();
+      else redrawSettings();
     } catch { /* hub is restarting; the next event catches up */ }
   }, 350);
 }
@@ -824,7 +801,7 @@ function listen() {
       else if (typeof event.type === 'string' && event.type.startsWith('backup:')) onBackupEvent(event);
       else if (event.type === 'update') {
         // The check for a newer version has an answer.
-        loadSettings().then(() => updates.refreshState()).catch(() => {});
+        api('/api/settings').then((data) => { state.updates = data.updates || null; updates.changed(); }).catch(() => {});
       }
       else if (event.type === 'pair-request') connect.check();
       else if (event.type === 'paired') {
@@ -836,7 +813,7 @@ function listen() {
             state.pairCode = null;
             toast(`${connect.browserLabel(state.paired[state.paired.length - 1].name)} is connected.`);
           }
-          if (showing('setup')) renderSetup();
+          redrawSettings();
         }).catch(() => {});
       }
       else scheduleRefresh(event);
@@ -850,16 +827,16 @@ function listen() {
   source.onopen = () => { connect.check(); if (state.status) renderHubLine(); v2.onHub(true); /* v2 hook */ };
 }
 
-// v2 asks for Setup or Settings to be drawn again after something it started
+// v2 asks for Settings to be drawn again after something it started
 // has finished. That may be seconds later: it is done only when that page is
 // still the one on screen, so it never lands on top of another page.
 const showing = (page) => Boolean(main.querySelector(`[data-page="${page}"]`));
-const context = { h, api, toast, state, main, plural };
+const context = { h, api, toast, state, main, plural, reload: () => loadSettings() };
 actions.init(context);
 connect.init(context);
 updates.init(context);
 initMinutes(context);
-v2.init({ minutesSection, h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, rerenderSettings: (saved) => { if (showing('settings')) renderSettings(saved); }, rerenderSetup: () => { if (showing('setup')) renderSetup(); } });
+v2.init({ minutesSection, h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, rerenderSettings: (saved) => { if (showing('settings')) renderSettings(saved); }, redrawSettings });
 
 (async function start() {
   try {

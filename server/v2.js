@@ -15,6 +15,7 @@ const os = require('node:os');
 const { spawn } = require('node:child_process');
 
 const configFile = require('./config');
+const { createLog } = require('./log');
 const v2view = require('./v2view');
 const format = require('./format');
 const minutes = require('./minutes');
@@ -57,6 +58,9 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   let testing = false;
   // engine\setup.cmd started from the window (see "engine setup" below).
   const setupScript = process.env.NOTTEE_SETUP_CMD || path.join(root, 'engine', 'setup.cmd');
+  // Everything the setup prints, for whoever looks into a problem; the window
+  // shows only how far it is and why it stopped.
+  const setupLog = createLog(path.join(configFile.logDir(getConfig().port), 'engine-setup.log'));
   const setupRun = { running: false, child: null, lines: [], exitCode: null, startedAt: '', endedAt: '', error: '', stopped: false, progress: null };
   // setup.cmd leaves this file while it is under way and removes it once the
   // packages are installed and load. While it is there the engine counts as
@@ -66,7 +70,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   const python = process.env.NOTTEE_ENGINE_PYTHON || path.join(stateDir, '.venv', 'Scripts', 'python.exe');
   const setupMarker = path.join(stateDir, 'setup.unfinished');
   const unfinished = () => fs.existsSync(setupMarker);
-  const UNFINISHED = 'The setup of the recording engine is not finished. Continue it on the Setup page.';
+  const UNFINISHED = 'The setup of the recording engine is not finished. Continue it in Settings.';
 
   const engineConfig = () => ({ ...configFile.defaults().engine, ...(getConfig().engine || {}) });
   const enginePort = () => Number(process.env.NOTTEE_ENGINE_PORT) || Number(engineConfig().port) || 4318;
@@ -93,11 +97,13 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       let text;
       try { text = fs.readFileSync(path.join(path.dirname(setupScript), file), 'utf8'); } catch { continue; }
       for (const [, name, version] of text.matchAll(/^([A-Za-z0-9_.-]+)\s*==\s*([^\s;\\]+)/gm)) {
-        if (has.get(plainName(name)) !== version) behind.push(name);
+        const now = has.get(plainName(name));
+        if (now !== version) behind.push({ name, text: `${name} ${now || '(not there)'} -> ${version}` });
       }
     }
     return behind;
   }
+  const outdatedDetails = () => outdated().map((p) => p.text);
   const audioDir = (id) => {
     if (!Store.validId(id)) throw Object.assign(new Error('Invalid meeting id'), { status: 400 });
     return path.join(store.dataDir, 'audio', id);
@@ -1298,8 +1304,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       engine: {
         state: setupRun.running ? 'setup' : engine.state,
         installed: installed(),
-        // Names of packages this version needs in a newer version.
-        outdated: setupRun.running ? [] : outdated(),
+        // How many packages this version of nottee needs in another version.
+        outdated: setupRun.running ? 0 : outdated().length,
         error: engine.error,
         gpu: engine.health && engine.health.gpu,
         models: engine.health && engine.health.models,
@@ -1419,32 +1425,30 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   function setupLine(text) {
     const line = String(text).replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').replace(/\s+$/, '').slice(0, 400);
     // Lines for the progress bar are not part of what is shown as text.
-    const bytes = /^PROGRESS (\d+) (\d+) ?(.*)$/.exec(line);
+    const bytes = /^(PROGRESS|MODELS) (\d+) (\d+)/.exec(line);
     if (bytes) {
-      track.fetch = { done: Number(bytes[1]), total: Number(bytes[2]) };
-      // The speed over the last twelve seconds or so.
-      track.samples.push({ at: Date.now(), done: track.fetch.done });
-      while (track.samples.length > 2 && track.samples[0].at < Date.now() - 12000) track.samples.shift();
-      track.step = Math.max(track.step, 4);
+      if (bytes[1] === 'MODELS') { track.models = sampled(track.models, Number(bytes[2]), Number(bytes[3])); track.step = 6; }
+      else { track.fetch = sampled(track.fetch, Number(bytes[2]), Number(bytes[3])); track.step = Math.max(track.step, 4); }
       sendProgress();
       return;
     }
     setupRun.lines.push(line);
     if (setupRun.lines.length > 600) setupRun.lines.shift();
-    broadcast({ type: 'v2:setup', line });
+    setupLog.write(line);
     readProgress(line);
   }
 
   /* How far the setup is, worked out from what it prints.
-     The six steps of setup.cmd give the frame. Step 4 (the packages) takes
-     almost all of the time: fetch_wheels.py reports the bytes it has of
-     all the bytes there are. If the setup had to fall back to pip's own
-     download, pip names each package and the size of each file, and the
-     file being downloaded is watched as it grows on disk. */
-  const SETUP_STEPS = ['', 'Looking for Python 3.11', 'Looking for the NVIDIA driver', 'Preparing the environment', 'Downloading and installing the packages', 'Checking the installation', 'Models'];
+     Two downloads take almost all of the time: the packages (step 4,
+     fetch_wheels.py reports the bytes) and the models (step 6, preflight.py
+     does). If the setup had to fall back to pip's own download, pip names
+     each package and its size, and the file being downloaded is watched as
+     it grows on disk. Where nobody knows how far a step is, `moving` is
+     true and the window shows a bar without a number. */
   const PACKAGE_BYTES = 1450e6; // what the two requirement files download, about
   const MB = { kB: 1e3, MB: 1e6, GB: 1e9 };
-  const track = { step: 0, samples: [], fetch: null, wanted: 0, seen: new Set(), doneBytes: 0, file: '', fileBytes: 0, installing: 0, startedMs: 0, timer: null, sent: '' };
+  const STALLED_MS = 20000;
+  const track = { step: 0, samples: [], fetch: null, models: null, movedAt: 0, wanted: 0, seen: new Set(), doneBytes: 0, file: '', fileBytes: 0, installing: 0, startedMs: 0, timer: null, sent: '' };
 
   function pinnedCount() {
     let count = 0;
@@ -1457,10 +1461,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   }
 
   function resetProgress() {
-    Object.assign(track, { step: 0, samples: [], fetch: null, mode: '', wanted: pinnedCount(), seen: new Set(), doneBytes: 0, file: '', fileBytes: 0, installing: 0, startedMs: Date.now(), sent: '' });
-    setupRun.progress = { fraction: 0, step: 0, steps: 6, text: 'Starting' };
+    Object.assign(track, { step: 0, samples: [], fetch: null, models: null, movedAt: Date.now(), mode: '', wanted: pinnedCount(), seen: new Set(), doneBytes: 0, file: '', fileBytes: 0, installing: 0, startedMs: Date.now(), sent: '' });
+    setupRun.progress = { fraction: 0, moving: true, step: 0, text: 'Starting' };
     clearInterval(track.timer);
-    track.timer = setInterval(() => { if (track.file) sendProgress(); }, 1000);
+    track.timer = setInterval(sendProgress, 1000);   // also says when nothing arrives
     track.timer.unref();
   }
 
@@ -1484,43 +1488,62 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     return most;
   }
 
+  const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n >= 1e8 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e6).toFixed(1)} MB`);
+
+  // "325 MB of 1.30 GB, about 4 minutes left"
+  function amount({ done, total }) {
+    let text = `${size(done)} of ${size(total)}`;
+    if (done >= total) return text;
+    if (Date.now() - track.movedAt > STALLED_MS) return `${text}. Nothing is arriving at the moment; nottee keeps trying`;
+    const first = track.samples[0];
+    const last = track.samples[track.samples.length - 1];
+    const seconds = first && last ? (last.at - first.at) / 1000 : 0;
+    const speed = seconds >= 2 ? Math.max(0, last.done - first.done) / seconds : 0;
+    if (!speed) return text;
+    const left = (total - done) / speed;
+    text += left < 90 ? ', about a minute left' : left < 5400 ? `, about ${Math.round(left / 60)} minutes left` : `, about ${(left / 3600).toFixed(1)} hours left`;
+    return text;
+  }
+
+  function sampled(counter, done, total) {
+    if (!counter || counter.done !== done) track.movedAt = Date.now();
+    if (!counter || counter.total !== total) track.samples = [];
+    // The speed over the last twelve seconds or so.
+    track.samples.push({ at: Date.now(), done });
+    while (track.samples.length > 2 && track.samples[0].at < Date.now() - 12000) track.samples.shift();
+    return { done, total };
+  }
+
   function sendProgress() {
-    const megabytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : n >= 1e8 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e6).toFixed(1)} MB`);
-    let fraction = [0, 0.01, 0.02, 0.04, 0.05, 0.86, 0.88][track.step] || 0;
-    let text = SETUP_STEPS[track.step] || 'Starting';
+    let fraction = [0, 0.01, 0.01, 0.02, 0.03, 0.6, 0.62][track.step] || 0;
+    let text = ['Starting', 'Getting ready', 'Getting ready', 'Getting ready', 'Getting the packages', 'Checking the installation', 'Getting the models'][track.step];
+    let moving = true;
     if (track.step === 4 && track.fetch && !/own way/.test(track.mode || '')) {
       const { done, total } = track.fetch;
       if (done < total && !track.installing) {
-        fraction = 0.05 + 0.65 * (total ? done / total : 0);
-        text = `Downloading the packages: ${megabytes(done)} of ${megabytes(total)}`;
-        const first = track.samples[0];
-        const last = track.samples[track.samples.length - 1];
-        const seconds = first && last ? (last.at - first.at) / 1000 : 0;
-        if (seconds >= 2) {
-          const speed = Math.max(0, last.done - first.done) / seconds;
-          text += speed >= 1e6 ? `, ${(speed / 1e6).toFixed(1)} MB/s` : `, ${Math.round(speed / 1e3)} kB/s`;
-          const left = speed > 0 ? (total - done) / speed : Infinity;
-          if (left < 90) text += ', about a minute left';
-          else if (left < 5400) text += `, about ${Math.round(left / 60)} minutes left`;
-          else if (Number.isFinite(left)) text += `, about ${(left / 3600).toFixed(1)} hours left`;
-          else text += ', nothing is arriving at the moment';
-        }
+        fraction = 0.03 + 0.47 * (total ? done / total : 0);
+        text = `Downloading the packages: ${amount(track.fetch)}`;
+        moving = false;
       } else {
-        fraction = 0.7 + 0.07 * Math.min(2, track.installing);
+        fraction = 0.5 + 0.03 * Math.min(3, track.installing);
         text = 'Installing the packages';
       }
-    } else if (track.step === 4) {
+    } else if (track.step === 4 && (track.file || track.seen.size)) {
       const got = track.file ? Math.min(track.fileBytes, growingBytes()) : 0;
       const byBytes = Math.min(1, (track.doneBytes + got) / PACKAGE_BYTES);
       const byCount = track.wanted ? Math.min(1, track.seen.size / track.wanted) : 0;
       // Packages that are already there print no size: the count covers them.
-      fraction = 0.05 + 0.75 * Math.max(byBytes, byCount * 0.98) + 0.03 * Math.min(2, track.installing);
+      fraction = 0.03 + 0.47 * Math.max(byBytes, byCount * 0.98) + 0.03 * Math.min(3, track.installing);
       if (track.installing && !track.file) text = 'Installing the packages';
-      else if (track.file) text = `Downloading ${track.file} (${megabytes(got)} of ${megabytes(track.fileBytes)})`;
-      if (track.wanted) text += `, package ${Math.min(track.seen.size, track.wanted)} of ${track.wanted}`;
+      else { text = track.file ? `Downloading the packages: ${size(track.doneBytes + got)} so far` : 'Downloading the packages'; moving = false; }
+    } else if (track.step === 6 && track.models) {
+      const { done, total } = track.models;
+      fraction = 0.62 + 0.37 * (total ? done / total : 0);
+      moving = done >= total;
+      text = moving ? 'Checking the models' : `Downloading the models: ${amount(track.models)}`;
     }
-    const progress = { fraction: Math.round(Math.min(0.99, fraction) * 1000) / 1000, step: track.step, steps: 6, text };
-    const key = `${progress.fraction}|${progress.text}`;
+    const progress = { fraction: Math.round(Math.min(0.99, fraction) * 1000) / 1000, moving, step: track.step, text };
+    const key = `${progress.fraction}|${progress.moving}|${progress.text}`;
     if (key === track.sent) return;
     track.sent = key;
     setupRun.progress = progress;
@@ -1568,6 +1591,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (!fs.existsSync(setupScript)) throw fail(500, `The setup file is missing: ${setupScript}`);
     Object.assign(setupRun, { running: true, lines: [], exitCode: null, error: '', stopped: false, startedAt: new Date().toISOString(), endedAt: '' });
     resetProgress();
+    const behindNow = outdatedDetails();
+    setupLog.write(`=== Setup started${models ? ', with models' : ''}${mirror ? ', from the mirror' : ''}${behindNow.length ? `. Packages to change: ${behindNow.join(', ')}` : ''}`);
     monitor.on = false;
     try { await stopEngine(); } catch { /* it was not running */ }
     broadcast({ type: 'v2:status' });
@@ -1605,11 +1630,20 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       behind = null;
       const stopped = [...setupRun.lines].reverse().find((line) => line.startsWith('STOPPED:'));
       setupRun.error = code === 0 ? '' : setupRun.stopped ? 'The setup is paused.' : (message || (stopped ? stopped.replace(/^STOPPED:\s*/, '') : `The setup ended with code ${code}.`));
+      setupLog.write(`=== Setup ended with code ${code}${setupRun.error ? `: ${setupRun.error}` : ''}`);
       if (closed) return;
       engine.restarts = 0;
       // Start the engine again. If the setup did not get through, its mark
       // is still there and the engine counts as not installed.
-      startEngine().catch(() => {}).then(() => broadcast({ type: 'v2:status' }));
+      startEngine().catch(() => {}).then(() => {
+        const health = engine.health;
+        if (code === 0 && health) {
+          const gpu = health.gpu ? `${health.gpu.name}, driver ${health.gpu.driver}` : 'none that answers';
+          const names = Object.entries(health.models || {}).map(([name, there]) => `${name}: ${there ? 'there' : 'missing'}`).join(', ');
+          setupLog.write(`The engine runs. NVIDIA graphics card: ${gpu}. Models: ${names || 'unknown'}.`);
+        }
+        broadcast({ type: 'v2:status' });
+      });
       broadcast({ type: 'v2:status' });
     };
     child.on('error', (err) => finish(-1, `The setup could not be started: ${err.message}`));
@@ -1667,7 +1701,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       return send(res, 200, { ok: true, status: recording.status });
     }
 
-    // Setup page: a short recording from both sources to listen to. It is not
+    // Settings: a short recording from both sources to listen to. It is not
     // a meeting; it lives in audio/_test and is replaced by the next test.
     if (parts[0] === 'test' && parts.length === 1 && method === 'POST') {
       await ready();

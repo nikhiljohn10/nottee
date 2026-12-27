@@ -316,7 +316,9 @@ public sealed class Hub
                 if (Text(health.RootElement, "unpairedPush") != "")
                     return new HubStatus(HubKind.Problem, "A meeting is not recorded", "A browser that is not connected to nottee tried to hand over a meeting. Click the nottee button in that browser and press Connect.", false, "", true);
                 if (health.RootElement.TryGetProperty("pairedExtensions", out var count) && count.ValueKind == JsonValueKind.Number && count.GetInt32() == 0)
-                    return new HubStatus(HubKind.Problem, "No browser is connected", "Meetings are not recorded until a browser is connected to nottee. Open nottee, Setup.", false, "", true);
+                    return new HubStatus(HubKind.Problem, "No browser is connected", "Meetings are not recorded until a browser is connected to nottee. Open nottee, Settings.", false, "", true);
+                if (health.RootElement.TryGetProperty("updatePercent", out var got) && got.ValueKind == JsonValueKind.Number && got.GetInt32() >= 0)
+                    return status with { Headline = $"{status.Headline}. Downloading an update, {got.GetInt32()}%" };
             }
             return status;
         }
@@ -353,12 +355,19 @@ public sealed class Hub
         {
             var state = Text(engine, "state");
             if (state == "setup")
-                return new HubStatus(HubKind.Setup, "Setting up the recording engine", "Nothing is recorded until the setup has finished.", false, "", false);
+            {
+                // The same number as the bar in the window; none while nobody knows it.
+                var part = "";
+                if (v2.TryGetProperty("setup", out var setup) && setup.ValueKind == JsonValueKind.Object && setup.TryGetProperty("progress", out var at) && at.ValueKind == JsonValueKind.Object
+                    && at.TryGetProperty("fraction", out var share) && share.TryGetDouble(out var done))
+                    part = $", {(int)Math.Round(done * 100)}%";
+                return new HubStatus(HubKind.Setup, "Setting up the recording engine" + part, "Nothing is recorded until the setup has finished.", false, "", false);
+            }
             if (state == "failed" || state == "missing")
             {
                 var error = Text(engine, "error");
                 return new HubStatus(HubKind.Problem, "Nothing can be recorded",
-                    state == "missing" ? "The recording engine is not installed. Open nottee, Setup." : "The recording engine is not running. " + error, false, "", true);
+                    state == "missing" ? "The recording engine is not installed. Open nottee, Settings." : "The recording engine is not running. " + error, false, "", true);
             }
         }
 

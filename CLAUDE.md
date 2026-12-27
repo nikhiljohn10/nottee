@@ -51,9 +51,7 @@ engine\.venv\Scripts\python.exe -m unittest test.v2.engine_test   # engine unit 
   and the e2e runner do). Without that, a hub started by a test would start
   the real engine with the real models.
 - `NOTTEE_SETUP_CMD` replaces `engine\setup.cmd` for the setup the window
-  starts, and `NOTTEE_FAKE_BROWSERS` (a JSON file) replaces the browser
-  detection. `test/hub.test.js` sets both, so a test never installs anything
-  and never opens a real browser.
+  starts. `test/hub.test.js` sets it, so a test never installs anything.
 - v2 tests use `NOTTEE_ENGINE_PORT`, `NOTTEE_FAKE_AUDIO` (a folder with
   `mic.wav` and `system.wav` played as fake devices), `NOTTEE_FAKE_SPEED`,
   `NOTTEE_ENGINE_STUB=1` (stand-ins for Whisper and the speaker models),
@@ -86,7 +84,8 @@ mcp/server.js       stdio MCP server: list_meetings, search_transcripts, get_tra
 test/hub.test.js    node:test suite
 test/e2e/           Playwright runner and the simulated Meet page
 server/private.js   closes nottee's folder in the profile to other accounts
-server/browsers.js  finds the installed browsers and opens their extensions page
+server/log.js       a log file that starts again at 1 MB (engine-setup.log)
+server/public/bar.js   the one progress bar: makeBar, moveBars, showWork, endWork
 server/backup.js    backup and restore: the three checks, the copy, the manifest
 server/v2.js        v2 on the hub: engine process, recording, transcription queue,
                     labels, people, retention, /api/v2 routes
@@ -96,7 +95,8 @@ server/update-run.js   the helper that runs the installer after nottee has close
 server/public/updates.js   the update line in the side bar and its setting
 server/v2view.js    reads a recorded meeting in the shape v1 code expects; no engine needed
 server/public/minutes.js, actions.js   the minutes part of both readers; the Actions page
-server/public/v2.js v2 GUI: recording bar, waveform reader, People, Setup, Settings
+server/public/v2.js v2 GUI: recording bar, waveform reader, People, and the recording
+                    parts of Settings
 engine/nottee_engine/   the engine: api.py (loopback HTTP, token), recorder.py,
                     audio_io.py (WASAPI and fake devices), echo.py, transcriber.py,
                     speakers.py, people.py, pipeline.py (one process per transcription),
@@ -156,7 +156,7 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - **Pairing.** The hub takes a meeting only from the window (the hub's key)
   or from a paired extension (`signedBy()`: the headers `X-Nottee-Ext`,
   `-Time`, `-Sign`, a signature over method, address, time and body). The
-  pairing code from the Setup page is never sent; both sides derive the
+  pairing code from Settings is never sent; both sides derive the
   extension's key from it (`pairWith()` in `server/index.js`,
   `pairWithHub()` in `extension/src/background.js`). The extension pushes
   only after the hub signed a number it made up (`checkHub()`). The keys of
@@ -484,7 +484,7 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
 **Real calls. The owner put these off on 27 December 2026 and does them later.**
 - A real Google Meet call, recorded and transcribed from start to end: the
   extension has only run against the simulated page. First on the second PC,
-  with the computer's sound only (Setup, microphone: "Do not record this";
+  with the computer's sound only (Settings, microphone: "Do not record this";
   Windows has no microphone there, only "Stereo Mix", a copy of the
   computer's own sound). Ready for it: 1.8.0 is installed, Chrome is
   connected, the engine runs.
@@ -562,7 +562,9 @@ could read it before.
   refuses any request that carries an `Origin` header. It only accepts folders
   inside the data folder. Do not add a way around either check.
 - **Engine setup from the window.** `POST /api/v2/setup/start` runs
-  `engine\setup.cmd auto models` and sends its output to the Setup page. It
+  `engine\setup.cmd auto models` and writes its output to `engine-setup.log`
+  in the log folder; the window gets only the progress and the reason of a
+  failure. It
   must carry `agreed: true`, which the page sends only after showing the
   download sizes and getting a yes. While it runs the engine is stopped,
   `startEngine()` refuses, and a meeting that starts is marked as not
@@ -583,16 +585,26 @@ could read it before.
   script uses only the standard library and pip's own copy of `packaging`.
   pip's own download stays as the fallback. Pausing is ending the setup's
   processes; nothing is suspended.
-- **The package mirror is the owner's tick for one run.** The Setup page
+- **The package mirror is the owner's tick for one run.** The window
   sends `mirror: true` only when its box is ticked; the hub then sets
   `NOTTEE_PACKAGE_MIRROR` for that setup. Never switch it on by default or
   remember it. The checksum check against pypi.org must stay: it is what
   makes a mirror safe to use.
-- **Browsers.** `server/browsers.js` only finds browsers and opens each one's
-  own fixed extensions page; nothing from a request reaches the command line,
-  and no program path reaches the GUI. Do not add registry or policy writes
-  that install the extension: they work only for store-published extensions
-  and need administrator rights. The owner has not asked for that.
+- **Browsers.** nottee does not look for browsers and opens none (the owner
+  had that removed on 27 December 2026). It links to the guide and opens the
+  extension's folder. Do not add registry or policy writes that install the
+  extension: they work only for store-published extensions and need
+  administrator rights. The owner has not asked for that.
+- **One Settings page.** There is no Setup page (`#/setup` leads to
+  `#/settings`). It shows choices and plain status only: packages, drivers,
+  paths and output belong in the log file. The parts that change by themselves
+  are drawn on their own (`redrawSettings()` in `app.js`), never by drawing the
+  page again, so that nothing typed is lost.
+- **Progress.** Everything that takes a while uses `bar.js`, with a number only
+  when the number is real (`moving: true` otherwise), and is in the side bar
+  too. `fetch_wheels.py` prints `PROGRESS` and `preflight.py` prints `MODELS`
+  lines for it. Whisper's bytes come from huggingface_hub's progress class:
+  the file grows on disk only near the end.
 - **Recording parts.** `merge_parts()` in `recorder.py` removes nothing
   before its replacement is on disk, and stops the join of a track whose
   part cannot be read. The hub collects a recording that was not closed
@@ -627,7 +639,7 @@ could read it before.
   left out: it is quiet while the owner listens). A source that is absent, silent for the first
   minute or lost shows a warning in the recorder status, in the GUI and on the
   meeting (`audio.warnings`). "Off" is only for a source the owner switched
-  off on the Setup page.
+  off in Settings.
 - **Voiceprints** stay in `data/people`, are never uploaded (Drive gets the
   Markdown only; a backup the owner starts copies them to the folder the
   owner chose), and deleting a person removes the `.npz` and every
