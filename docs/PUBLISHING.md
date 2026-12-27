@@ -275,6 +275,11 @@ that handles user data. It must be on a public web page. Draft:
 - A public place to download the installer (for the reviewer and for the
   store description). **Prepared:** the release workflow puts the installer
   on the repository's Releases page when a version tag is pushed.
+- **The page on addons.mozilla.org** (2400x1800 pixels, simulated meetings with
+  made-up names): `extension/store/firefox-1-transcript.png`,
+  `firefox-2-popup.png` and `firefox-3-speakers.png`; icon
+  `extension/src/icons/icon-128.png`; tag `google`; homepage
+  `https://nottee.nikz.in/`; no contributions address.
 - At least one screenshot of 1280x800 pixels. **Made:**
   `extension/store/screenshot-1280x800.png`, the nottee window with a
   simulated meeting (Windows' built-in voices, made-up names). No real
