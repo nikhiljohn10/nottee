@@ -630,7 +630,7 @@ function createHub() {
     // out; everything else here is the window's and needs the key.
     if (parts[0] === 'pair' && parts.length === 1 && method === 'POST') {
       const answer = pairWith(await readJson(req, 4096));
-      return answer ? send(res, 200, answer) : send(res, 403, { error: 'That pairing code is not valid any more. Get a new one in nottee, Settings, Browsers.' });
+      return answer ? send(res, 200, answer) : send(res, 403, { error: 'That pairing code is not valid any more. Get a new one in nottee, Settings, Connections.' });
     }
     if (parts[0] === 'pair' && !hasKey(req)) return send(res, 401, { locked: true, error: 'This page was not opened by nottee.' });
     if (parts[0] === 'pair' && parts[1] === 'code' && method === 'POST') return send(res, 200, pairCode());

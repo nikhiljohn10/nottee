@@ -10,7 +10,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 4394;
+const PORT = 4389;   // its own: the test files run at the same time, and hub.test.js uses 4394 to 4396
 const { version } = require('../package.json');
 
 test('after an update the engine gets the packages the new version needs, once, and the log names those that changed', { skip: process.platform === 'win32' ? false : 'Windows only' }, async () => {
@@ -33,7 +33,9 @@ test('after an update the engine gets the packages the new version needs, once, 
   const stop = () => new Promise((resolve) => { hub.once('exit', resolve); hub.kill(); });
   const engine = async () => {
     const key = fs.readFileSync(path.join(tmp, 'hub.key'), 'utf8').trim();
-    return (await (await fetch(`http://127.0.0.1:${PORT}/api/v2/status`, { headers: { 'X-Nottee-Key': key } })).json());
+    const res = await fetch(`http://127.0.0.1:${PORT}/api/v2/status`, { headers: { 'X-Nottee-Key': key } });
+    if (!res.ok) throw new Error(`the hub answered ${res.status}`);
+    return res.json();
   };
   const until = async (look) => { for (let i = 0; i < 100; i += 1) { try { const found = await look(); if (found) return found; } catch { /* not up yet */ } await new Promise((r) => setTimeout(r, 100)); } throw new Error('waited too long'); };
   try {
