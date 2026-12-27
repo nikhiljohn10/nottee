@@ -350,6 +350,8 @@ public partial class App : Application
             case "show":
                 _window!.BringToFront();
                 return "visible=" + _window.AppWindow.IsVisible;
+            case "tiny":
+                return await _window!.TryTinyAsync();
             case "autostart-toggle":
                 ToggleAutostart();
                 return "enabled=" + Autostart.Enabled;

@@ -135,7 +135,7 @@ extension reads something new.
 
 **For the next version of the extension:** its popup and two messages say
 "open Setup" or "Setup page" for the pairing code. Since nottee 1.9.0 the code
-is in Settings, under Browsers. Only people without the connector see that.
+is in Settings, under Connections. Only people without the connector see that.
 
 ### Firefox 142 (27 December 2026)
 

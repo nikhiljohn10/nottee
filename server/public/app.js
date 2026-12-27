@@ -260,7 +260,7 @@ async function renderReader(id, focusSeq) {
     data = await api(`/api/meetings/${id}`);
   } catch (err) {
     if (turn !== state.turn) return;
-    main.replaceChildren(h('div', { class: 'page doc' }, h('a', { class: 'back', href: '#/', text: 'All meetings' }), h('h1', { text: 'This transcript is gone' }), h('p', { class: 'lede', text: err.message })));
+    main.replaceChildren(h('div', { class: 'page doc' }, h('h1', { text: 'This transcript is gone' }), h('p', { class: 'lede', text: err.message })));
     return;
   }
   if (turn !== state.turn) return; // another page was opened while this one loaded
@@ -289,7 +289,7 @@ async function renderReader(id, focusSeq) {
   const actions = h('div', { class: 'actions' },
     meetingActions(id, data.title, meeting, () => entries.map((e) => `${nameOf(e)}: ${e.text.trim()}`).join('\n\n'), () => renderReader(id)));
 
-  const page = h('div', { class: 'page' }, h('a', { class: 'back', href: '#/', text: 'All meetings' }), h('div', { class: 'title-row' }, title), facts, actions);
+  const page = h('div', { class: 'page' }, h('div', { class: 'title-row' }, title), facts, actions);
   if (meeting.drive && meeting.drive.error) page.append(h('p', { class: 'facts is-live', text: `Google Drive upload failed: ${meeting.drive.error}` }));
   const recorded = v2.captionsNote(meeting); // v2 hook
   if (recorded) page.append(recorded);
@@ -414,13 +414,20 @@ function browsersBody() {
 // These parts follow what the hub reports. They are drawn on their own, so
 // that nothing typed into a form of the page is lost, and the keyboard stays
 // where it is.
+// The folded parts that are open, by their title, so that drawing a part again
+// does not close what the owner opened.
+const openParts = (box) => [...box.querySelectorAll('details[open] > summary')].map((node) => node.textContent);
+const reopen = (box, titles) => { for (const node of box.querySelectorAll('details > summary')) if (titles.includes(node.textContent)) node.parentElement.open = true; };
+
 function redrawSettings() {
   const fill = (id, body) => {
     const box = document.getElementById(id);
     if (!box) return;
     const held = box.contains(document.activeElement) ? document.activeElement : null;
     if (held && held.tagName === 'SELECT') return;
+    const open = openParts(box);
     box.replaceChildren(...body());
+    reopen(box, open);
     if (held) {
       const again = held.id ? document.getElementById(held.id) : [...box.querySelectorAll('button, a, summary')].find((node) => node.textContent === held.textContent);
       if (again) again.focus();
@@ -431,6 +438,7 @@ function redrawSettings() {
   fill('browsers-box', browsersBody);
   fill('engine-box', v2.engineControls); // v2 hook
   updates.redraw();
+  markTabs();
 }
 
 // The home page while there is no meeting yet.
@@ -446,6 +454,61 @@ function renderWelcome() {
 
 /* ---------- settings ---------- */
 
+// Four tabs. All of them are on the page and only one is shown, so changing
+// tabs loses nothing that was typed. The address names the tab
+// (#/settings/files), so a link can lead to the right one.
+const TABS = [['recording', 'Recording'], ['connections', 'Connections'], ['files', 'Files and backup'], ['engine', 'Engine and updates']];
+let tab = 'recording';
+
+function showTab(next, focus) {
+  tab = TABS.some(([id]) => id === next) ? next : 'recording';
+  for (const [id] of TABS) {
+    const button = document.getElementById(`tab-${id}`);
+    if (!button) return;
+    button.setAttribute('aria-selected', String(id === tab));
+    button.tabIndex = id === tab ? 0 : -1;
+    document.getElementById(`panel-${id}`).hidden = id !== tab;
+    if (id === tab) {
+      if (focus) button.focus();
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+}
+
+// A click changes the address without a new entry in the history: Back
+// leaves Settings instead of walking through the tabs.
+function pickTab(id, focus) {
+  window.history.replaceState(null, '', `#/settings/${id}`);
+  showTab(id, focus);
+}
+
+function tabBar() {
+  const move = (event) => {
+    const at = TABS.findIndex(([id]) => id === tab);
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: TABS.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    pickTab(TABS[(to + TABS.length) % TABS.length][0], true);
+  };
+  return h('div', { class: 'tabs', role: 'tablist', 'aria-label': 'Settings', onkeydown: move }, TABS.map(([id, name]) => h('button', {
+    id: `tab-${id}`, class: 'tab', type: 'button', role: 'tab', 'aria-controls': `panel-${id}`, onclick: () => pickTab(id),
+  }, name, h('span', { class: 'tab-mark' }))));
+}
+
+// The mark on a tab: "!" when something in it waits for the owner, a dot when
+// something was typed there and not saved.
+function markTabs() {
+  if (!showing('settings')) return;
+  const waits = { connections: !(state.paired || []).length, engine: v2.engineNeedsYou() || updates.needsYou() }; // v2 hook
+  const typed = [...typedSettings().keys()];
+  for (const [id] of TABS) {
+    const mark = document.querySelector(`#tab-${id} .tab-mark`);
+    const unsaved = typed.some((field) => document.getElementById(field).closest(`#panel-${id}`));
+    mark.className = `tab-mark${waits[id] ? ' waits' : unsaved ? ' unsaved' : ''}`;
+    mark.replaceChildren(waits[id] ? '!' : '', h('span', { class: 'visually-hidden', text: `${waits[id] ? ' needs your attention' : ''}${unsaved ? ' not saved yet' : ''}` }));
+  }
+}
+
 // What was typed into the Settings page and not saved yet, by field id. The
 // page is built anew after every save; without this, saving one form would
 // throw away what was typed into the others. `saved` is the form that was
@@ -454,7 +517,7 @@ function typedSettings(saved) {
   const typed = new Map();
   const page = main.querySelector('[data-page="settings"]');
   if (!page) return typed;
-  for (const field of page.querySelectorAll('input[id], select[id]')) {
+  for (const field of page.querySelectorAll('form input[id], form select[id]')) {
     if (saved && saved.contains(field)) continue;
     if (field.type === 'checkbox') { if (field.checked !== field.defaultChecked) typed.set(field.id, field.checked); }
     else if (field.tagName === 'SELECT') { if ([...field.options].some((o) => o.selected !== o.defaultSelected)) typed.set(field.id, field.value); }
@@ -472,9 +535,11 @@ function renderSettings(saved) {
   const field = (id, label, hint, input) => h('div', { class: 'field' }, h('label', { for: id, text: label }), input, hint && h('small', { text: hint }));
   const text = (id, value, extra = {}) => h('input', { id, type: 'text', value: value || '', spellcheck: 'false', ...extra });
 
-  const save = async (form, body, message = 'Saved') => {
+  // `recording` goes to the recording part's own settings.
+  const save = async (form, body, message = 'Saved', recording = null) => {
     try {
       await api('/api/settings', { method: 'PUT', body });
+      if (recording) await v2.saveSettings(recording); // v2 hook
       await loadSettings();
       toast(message);
       // Only when the Settings page is still the page on screen.
@@ -482,20 +547,37 @@ function renderSettings(saved) {
     } catch (err) { toast(err.message); }
   };
 
-  const general = h('form', { onsubmit: (event) => {
+  // One form for each tab that has fields to save.
+  const spoken = v2.recordingFields(); // v2 hook
+  const recordingForm = h('form', { onsubmit: (event) => {
     event.preventDefault();
     save(event.target, {
       myName: event.target.querySelector('#myName').value,
+      staleMinutes: Number(event.target.querySelector('#stale').value),
+    }, 'Saved recording settings', spoken && spoken.values());
+  } },
+    h('div', { class: 'fields' },
+      field('myName', 'Your name', 'Written instead of “You”.', text('myName', s.myName)),
+      spoken && spoken.main),
+    h('details', {}, h('summary', { text: 'More choices' }),
+      spoken && spoken.more,
+      field('stale', 'Close a meeting after this many silent minutes', 'For when the browser crashes during a meeting.', h('input', { id: 'stale', type: 'number', min: '1', max: '240', value: String(s.staleMinutes) }))),
+    h('div', { class: 'formrow' }, h('button', { class: 'btn primary', type: 'submit', text: 'Save recording settings' })),
+  );
+
+  const audio = v2.audioFields(); // v2 hook
+  const filesForm = h('form', { onsubmit: (event) => {
+    event.preventDefault();
+    save(event.target, {
       mirrorDir: event.target.querySelector('#mirrorDir').value,
       dataDir: event.target.querySelector('#dataDir').value,
-      staleMinutes: Number(event.target.querySelector('#stale').value),
-    });
+    }, 'Saved file settings', audio && audio.values());
   } },
-    field('myName', 'Your name', 'Meet labels your own captions “You”. nottee writes this name instead.', text('myName', s.myName)),
-    field('mirrorDir', 'Also copy finished transcripts to', 'Optional. Point this at a Google Drive for desktop, OneDrive or Dropbox folder and every transcript syncs to the cloud with no further setup.', text('mirrorDir', s.mirrorDir, { placeholder: 'G:\\My Drive\\nottee' })),
-    field('dataDir', 'Data folder', 'Where nottee keeps its records and Markdown transcripts.', text('dataDir', s.dataDir)),
-    field('stale', 'Close a meeting after this many silent minutes', 'A safety net for when the browser crashes mid-meeting.', h('input', { id: 'stale', type: 'number', min: '1', max: '240', value: String(s.staleMinutes) })),
-    h('div', { class: 'formrow' }, h('button', { class: 'btn primary', type: 'submit', text: 'Save settings' })),
+    h('div', { class: 'fields' },
+      field('dataDir', 'Data folder', 'Your meetings, transcripts and recordings.', text('dataDir', s.dataDir)),
+      field('mirrorDir', 'Also copy finished transcripts to', 'Optional. For example a folder that Google Drive, OneDrive or Dropbox syncs.', text('mirrorDir', s.mirrorDir, { placeholder: 'G:\\My Drive\\nottee' }))),
+    audio && audio.main,
+    h('div', { class: 'formrow' }, h('button', { class: 'btn primary', type: 'submit', text: 'Save file settings' })),
   );
 
   const d = s.drive;
@@ -510,7 +592,6 @@ function renderSettings(saved) {
       autoUpload: f.querySelector('#autoUpload').checked,
     } }, 'Saved Google Drive settings');
   } },
-    h('p', { text: d.connected ? 'Connected. Finished transcripts are uploaded to your Drive.' : 'Not connected. This is optional: the mirror folder above is the easier route if you already run Google Drive for desktop.' }),
     h('ol', {},
       h('li', {}, 'In ', h('a', { href: 'https://console.cloud.google.com/apis/library/drive.googleapis.com', target: '_blank', rel: 'noopener', text: 'Google Cloud Console' }), ', create a project and enable the Google Drive API.'),
       h('li', { text: 'Under Credentials, create an OAuth client ID of type “Desktop app”. Add yourself as a test user on the consent screen.' }),
@@ -534,28 +615,36 @@ function renderSettings(saved) {
     ),
   );
 
+  const folded = (title, ...body) => h('details', { class: 'fold' }, h('summary', { class: 'btn', text: title }), h('div', {}, body));
+  const panel = (id, ...body) => h('section', { id: `panel-${id}`, class: 'tab-panel', role: 'tabpanel', 'aria-labelledby': `tab-${id}`, hidden: true }, body);
   const snippet = JSON.stringify({ mcpServers: { nottee: { command: p.node || 'node', args: [p.mcp || 'mcp/server.js'] } } }, null, 2);
-  main.replaceChildren(h('div', { class: 'page doc', 'data-page': 'settings' },
-    h('a', { class: 'back', href: '#/', text: 'All meetings' }),
+  const before = main.querySelector('[data-page="settings"]');
+  const open = before ? openParts(before) : [];
+  main.replaceChildren(h('div', { class: 'page doc', 'data-page': 'settings', oninput: markTabs, onchange: markTabs },
     h('h1', { text: 'Settings' }),
     h('div', { id: 'finish-box' }, finishNow()),
-    h('h2', { text: 'General' }),
-    general,
-    h('h2', { text: 'Recording' }),
-    h('div', { id: 'devices-box' }, v2.deviceControls()), // v2 hook
-    v2.settingsSection(), // v2 hook
-    h('h2', { text: 'Browsers' }),
-    h('div', { id: 'browsers-box' }, browsersBody()),
-    h('h2', { text: 'Google Drive' }),
-    driveForm,
-    h('h2', { text: 'Claude' }),
-    h('p', { text: 'Let Claude list, search and read your transcripts. In the Claude desktop app open Settings, Developer, Edit Config, and add this block to claude_desktop_config.json, then restart Claude:' }),
-    h('pre', { text: snippet }),
-    h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'button', text: 'Copy config', onclick: async () => { try { await navigator.clipboard.writeText(snippet); toast('Copied config'); } catch { toast('Select the text and copy it by hand.'); } } })),
-    backupSection(),
-    v2.engineSection(), // v2 hook
-    updates.versionSection(),
+    tabBar(),
+    panel('recording',
+      h('h2', { text: 'Sound' }),
+      h('div', { id: 'devices-box' }, v2.deviceControls()), // v2 hook
+      h('h2', { text: 'Transcript' }),
+      recordingForm),
+    panel('connections',
+      h('h2', { text: 'Browsers' }),
+      h('div', { id: 'browsers-box' }, browsersBody()),
+      h('h2', { text: 'Google Drive' }),
+      h('p', { class: d.connected ? 'seen ok' : 'seen', text: d.connected ? 'Connected. Finished transcripts are uploaded to your Drive.' : 'Not connected. Optional: a copy folder under “Files and backup” is easier if you use Google Drive for desktop.' }),
+      folded(d.connected ? 'Change Google Drive' : 'Set up Google Drive', driveForm),
+      h('h2', { text: 'Claude' }),
+      h('p', { class: 'seen', text: 'Optional. Lets Claude list, search and read your transcripts.' }),
+      folded('Set up Claude',
+        h('p', { text: 'In the Claude desktop app open Settings, Developer, Edit Config, add this block to claude_desktop_config.json, then restart Claude:' }),
+        h('pre', { text: snippet }),
+        h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'button', text: 'Copy config', onclick: async () => { try { await navigator.clipboard.writeText(snippet); toast('Copied config'); } catch { toast('Select the text and copy it by hand.'); } } })))),
+    panel('files', h('h2', { text: 'Files' }), filesForm, backupSection()),
+    panel('engine', v2.engineSection(), updates.versionSection()), // v2 hook
   ));
+  reopen(main, open);
   for (const [id, value] of typed) {
     const field = document.getElementById(id);
     if (!field || !main.contains(field)) continue;
@@ -564,6 +653,8 @@ function renderSettings(saved) {
     // The hint under a list follows its choice.
     if (field.tagName === 'SELECT') field.dispatchEvent(new Event('change'));
   }
+  showTab(tab);
+  markTabs();
   // What the backup folder holds is read on its own, so the page shows up at once.
   if (!backupUi.info && !backupUi.loading) refreshBackup();
 }
@@ -591,13 +682,15 @@ function drawBackup() {
 function backupSection() {
   return h('section', { class: 'backup', 'aria-label': 'Backup and restore' },
     h('h2', { text: 'Backup and restore' }),
-    h('p', { text: 'A backup copies your settings and everything in the data folder to a folder you choose: meetings, transcripts, recordings, and the people nottee knows with their voiceprints. Nothing is backed up or restored by itself; it happens only when you press a button here.' }),
-    h('p', { class: 'facts', text: 'The backup holds your voiceprints and, if you connected it, the access to your Google Drive. Keep it somewhere only you can reach. The models are not included; they can be downloaded again.' }),
-    h('form', { onsubmit: async (event) => {
+    h('p', { text: 'Runs only when you press a button here. The backup holds your voiceprints and, if you connected it, the access to your Google Drive: keep it somewhere only you can reach.' }),
+    h('form', { class: 'backup-folder', onsubmit: async (event) => {
       event.preventDefault();
       try {
         await api('/api/settings', { method: 'PUT', body: { backupDir: event.target.querySelector('#backupDir').value } });
         await loadSettings();
+        const kept = event.target.querySelector('#backupDir');
+        kept.defaultValue = kept.value;
+        markTabs();
         backupUi.check = null;
         toast('Saved the backup folder');
         await refreshBackup();
@@ -605,9 +698,11 @@ function backupSection() {
     } },
       h('div', { class: 'field' }, h('label', { for: 'backupDir', text: 'Backup folder' }),
         h('input', { id: 'backupDir', type: 'text', spellcheck: 'false', value: (state.settings.backup && state.settings.backup.dir) || '', placeholder: 'E:\\Backups' }),
-        h('small', { text: 'Best on another drive than the data folder. nottee makes a folder "nottee-backup" inside it.' })),
+        h('small', { text: 'Best on another drive than the data folder.' })),
       h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'submit', text: 'Save backup folder' }))),
-    h('div', { id: 'backup-box', class: 'backup-box' }, backupBody()));
+    h('div', { id: 'backup-box', class: 'backup-box' }, backupBody()),
+    h('details', {}, h('summary', { text: 'What is in a backup?' }),
+      h('p', { class: 'hint', text: 'Your settings and everything in the data folder: meetings, transcripts, recordings, and the people nottee knows with their voiceprints. It goes into a folder "nottee-backup" inside the one you choose. The models are not included; they can be downloaded again.' })));
 }
 
 function backupBody() {
@@ -733,7 +828,7 @@ async function route() {
   if (section !== 'm' && section) v2.leaveReader();
   // The Setup page is part of Settings since 1.9.0; old links still work.
   if (section === 'setup') { window.location.replace('#/settings'); return; }
-  if (section === 'settings') { state.currentId = ''; renderSettings(); }
+  if (section === 'settings') { state.currentId = ''; tab = id; renderSettings(); }
   else if (section === 'actions') { state.currentId = ''; await actions.renderActions(); }
   else if (section === 'people') { state.currentId = ''; await v2.renderPeople(); } // v2 hook
   else if (section === 'm' && id) await renderReader(id, seq != null && seq !== '' ? Number(seq) : null);
@@ -831,7 +926,7 @@ function listen() {
 // has finished. That may be seconds later: it is done only when that page is
 // still the one on screen, so it never lands on top of another page.
 const showing = (page) => Boolean(main.querySelector(`[data-page="${page}"]`));
-const context = { h, api, toast, state, main, plural, reload: () => loadSettings() };
+const context = { h, api, toast, state, main, plural, markTabs, reload: () => loadSettings() };
 actions.init(context);
 connect.init(context);
 updates.init(context);

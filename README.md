@@ -38,12 +38,12 @@ You need [Node.js](https://nodejs.org) 20 or newer. There is nothing to `npm ins
 1. **Start the hub.** Double-click `start-nottee.cmd` (or run `npm start`). The
    web GUI opens at <http://127.0.0.1:4317>. Keep the window open during meetings.
 2. **Install the extension** in each browser you use for Meet. Settings,
-   under Browsers, has a button that opens the folder to pick; the steps for
+   under Connections, has a button that opens the folder to pick; the steps for
    each browser are [below](#chrome-and-brave).
 3. **Connect the browser** to nottee, once. An installed nottee asks "Connect
    Chrome to nottee?" by itself after you added the extension: press
    **Connect**. nottee started from its source folder uses a code: in
-   Settings, under Browsers, open **Use a pairing code instead**, press **Show
+   Settings, under Connections, open **Use a pairing code instead**, press **Show
    a code**, click the
    nottee button in the browser's toolbar and paste it under "Pairing code".
    Until then nothing from that browser is recorded.
@@ -91,8 +91,8 @@ either
 | Destination | How |
 | --- | --- |
 | **This computer** | Always. `data/transcripts/<date> <time> <title>.md`, plus the raw record in `data/meetings/*.json`. Change the folder in Settings. |
-| **Google Drive, the easy way** | In Settings, set "Also copy finished transcripts to" to a folder inside Google Drive for desktop (for example `G:\My Drive\nottee`). Drive syncs it like any other file. Works the same with OneDrive or Dropbox. |
-| **Google Drive, via the API** | In Settings, under Google Drive: paste the client ID and secret of your own Google Cloud OAuth client (type "Desktop app", Drive API enabled), then Connect. nottee uploads each finished meeting as a Markdown file or a Google Doc. It asks only for the `drive.file` scope, so it can see nothing in your Drive except the files it created. |
+| **Google Drive, the easy way** | In Settings, under Files and backup, set "Also copy finished transcripts to" to a folder inside Google Drive for desktop (for example `G:\My Drive\nottee`). Drive syncs it like any other file. Works the same with OneDrive or Dropbox. |
+| **Google Drive, via the API** | In Settings, under Connections, press **Set up Google Drive**: paste the client ID and secret of your own Google Cloud OAuth client (type "Desktop app", Drive API enabled), then Connect. nottee uploads each finished meeting as a Markdown file or a Google Doc. It asks only for the `drive.file` scope, so it can see nothing in your Drive except the files it created. |
 | **Claude** | Add the MCP server (below), or let Claude read the Drive folder through its Google Drive connector. |
 
 ### Claude
@@ -100,7 +100,7 @@ either
 nottee ships a small MCP server with five tools: `list_meetings`,
 `search_transcripts`, `get_transcript`, `list_highlights` and
 `save_minutes_draft`. In the Claude desktop app open
-Settings → Developer → Edit Config and add (the Settings page of the web GUI
+Settings → Developer → Edit Config and add (in nottee, Settings, Connections, **Set up Claude**
 shows this block with your real paths filled in):
 
 ```json
@@ -127,7 +127,7 @@ not have to be running. Only handing in a draft of minutes needs it.
 
 ## Backup and restore
 
-Settings has a section "Backup and restore". Enter a folder, best on another
+Settings, Files and backup, has a section "Backup and restore". Enter a folder, best on another
 drive, and save it. Nothing is backed up or restored by itself: it happens
 only when you press a button there.
 
@@ -254,7 +254,7 @@ app\build-installer.cmd
 - **nottee updates itself with one click.** It asks GitHub for the newest
   version when it starts, when you open its window and once a day, downloads
   a newer installer, and checks it against the SHA-256 GitHub publishes. Then
-  the side bar and the bottom of Settings show **Update now**. Nothing is installed without
+  the side bar and Settings, under Engine and updates, show **Update now**. Nothing is installed without
   that click, and not during a recording or a transcription. If the new
   version needs newer packages or models for the recording engine, nottee
   downloads only those afterwards. In an install for all users Windows asks
@@ -328,17 +328,17 @@ Without a usable NVIDIA card it still works, but Whisper then runs on the
 processor and is much slower.
 
 1. Start nottee and press **Install engine** on its first page (later: in
-   Settings, under Recording engine).
+   Settings, under Engine and updates).
    nottee tells you what will be downloaded and asks. It then creates a Python
    environment in `engine\.venv`, downloads the pinned packages (about 1.5 GB,
    about 3 GB on disk) and, if they are missing, the models (1.53 GB for
-   Whisper medium, 33 MB for the speaker models) into `data\models`. The
-   output of the setup appears on the page while it runs, with a progress
-   bar, the megabytes downloaded, the speed and the time left. You can pause
+   Whisper medium, 33 MB for the speaker models) into `data\models`. A
+   progress bar shows the megabytes downloaded and the time left; what the
+   setup printed is in `engine-setup.log` in the log folder. You can pause
    it and continue later: the download carries on where it was, also after
    nottee was closed or the connection dropped. If the official package
-   server is slow on your network, tick "Download the packages from a
-   mirror" before you start or continue; every file is still checked against
+   server is slow on your network, open "Is the download slow?" and tick the
+   mirror before you start or continue; every file is still checked against
    the checksum the official site publishes. Until the setup has finished the
    engine counts as not installed. It stops with a message if Python 3.11 or
    the NVIDIA driver is missing.
@@ -571,7 +571,7 @@ marks each one as not recorded. `data\audio` holds your recordings and
 | Popup says the hub is not running | Start `start-nottee.cmd`. Waiting meetings are delivered automatically. |
 | Yellow note "captions are off" in the Meet tab | Press `C` in Meet. nottee could not switch captions on by itself. |
 | Meeting appears but stays empty | Captions are on but in the wrong language, or Meet changed its page (see above). |
-| Speaker shows as "You" | Set your name in Settings, or click the speaker in the legend to rename. |
+| Speaker shows as "You" | Set your name in Settings, under Recording, or click the speaker in the legend to rename. |
 | Nothing happens in Firefox | Open the popup and grant access; reload the Meet tab. |
 | Port 4317 is taken | Set `"port"` in `nottee.config.json` and the same address in the extension popup. |
 

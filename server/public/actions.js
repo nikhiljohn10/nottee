@@ -32,7 +32,6 @@ export async function renderActions(keepPosition = false) {
     return el('button', { class: `btn small${show.kind === kind ? ' on' : ''}`, type: 'button', 'aria-pressed': String(show.kind === kind), text: `${label} (${count})`, onclick: () => { show.kind = kind; redraw(); } });
   }));
   const page = el('div', { class: 'page', 'data-page': 'actions' },
-    el('a', { class: 'back', href: '#/', text: 'All meetings' }),
     el('h1', { text: 'Actions' }),
     el('p', { class: 'lede', text: 'The lines you marked, from all recorded meetings. Mark one with the ☆ next to it in a transcript, or press H while listening.' }),
     tabs);

@@ -85,9 +85,9 @@
 
     <h2 id="drive">Google Drive</h2>
     <h3>The easy way: a synced folder</h3>
-    <p>In Settings, set <strong>Also copy finished transcripts to</strong> to a folder inside Google Drive for desktop, for example <code>G:\My Drive\nottee</code>. Drive syncs it like any other file. OneDrive and Dropbox work the same way.</p>
+    <p>In Settings, under Files and backup, set <strong>Also copy finished transcripts to</strong> to a folder inside Google Drive for desktop, for example <code>G:\My Drive\nottee</code>. Drive syncs it like any other file. OneDrive and Dropbox work the same way.</p>
     <h3>Through Google's API</h3>
-    <p>In Settings, under Google Drive, paste the client ID and secret of your own Google Cloud OAuth client (type "Desktop app", Drive API enabled) and press <strong>Connect</strong>. nottee then uploads each finished meeting as a Markdown file or a Google Doc. It asks only for the <code>drive.file</code> permission, so it can see nothing in your Drive except the files it created.</p>
+    <p>In Settings, under Connections, press <strong>Set up Google Drive</strong>, paste the client ID and secret of your own Google Cloud OAuth client (type "Desktop app", Drive API enabled) and press <strong>Connect</strong>. nottee then uploads each finished meeting as a Markdown file or a Google Doc. It asks only for the <code>drive.file</code> permission, so it can see nothing in your Drive except the files it created.</p>
     <div class="note">
       <p><strong>Only the Markdown transcript is ever uploaded.</strong> Recordings and voiceprints are not. The upload has been tested against a local stand-in for Google, not against the real Drive yet.</p>
     </div>
@@ -102,7 +102,7 @@
     <p>Restart Claude, then ask things like "what did we decide about the budget in yesterday's meeting?". The server reads the files directly, so nottee does not have to be running. Only handing in a draft of <a href="meetings.html#minutes">minutes</a> needs nottee to run. What Claude reads is sent to Anthropic like anything else in that conversation.</p>
 
     <h2 id="backup">Backup and restore</h2>
-    <p>Settings has a section <strong>Backup and restore</strong>. Enter a folder, best on another drive. Nothing is backed up or restored by itself: it happens only when you press a button.</p>
+    <p>Settings, Files and backup, has a section <strong>Backup and restore</strong>. Enter a folder, best on another drive. Nothing is backed up or restored by itself: it happens only when you press a button.</p>
     <ul>
       <li><strong>Check and back up</strong> copies your settings and the whole data folder into <code>nottee-backup</code> there: meetings, transcripts, recordings and the people with their voiceprints. Later backups copy only what changed.</li>
       <li><strong>Check and restore</strong> copies the backup back and takes over its settings. Meetings that are only on this computer stay.</li>

@@ -33,6 +33,14 @@ with what was measured and verified, are under "As built" in
   printed, with the graphics card, the driver and the packages.
 
 ### Changed
+- **Settings has four tabs:** Recording, Connections, Files and backup, and
+  Engine and updates. Texts are shorter, the steps for Google Drive and Claude
+  open with a click, and a tab is marked when something in it needs you or is
+  not saved yet.
+- **The logo and the menu stay on screen in a narrow window,** and so does the
+  recording box. The window of the app cannot be made smaller than 840 x 560
+  (more with larger text or a scaled screen), so the list of meetings always
+  fits next to the page. The link "All meetings" above each page is gone.
 - **One page for all settings.** The Setup page is gone. Microphone, sound
   test, browsers and the recording engine are in Settings, and the engine
   and the version of nottee each have a section with one button. Technical

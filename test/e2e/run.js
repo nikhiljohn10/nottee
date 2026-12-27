@@ -266,16 +266,29 @@ function startHub(tmp) {
     // The address of the old Setup page leads there.
     await gui.goto(`${HUB}/#/setup`);
     await gui.waitForURL(/#\/settings$/);
+    // What is typed in one tab stays while another is used and redrawn.
+    await gui.fill('#myName', 'Typed, not saved');
+    await gui.waitForSelector('#tab-recording .tab-mark.unsaved');
+    await gui.press('#tab-recording', 'ArrowRight');
+    assert.equal(await gui.evaluate(() => window.location.hash), '#/settings/connections');
+    assert.equal(await gui.locator('[role=tabpanel]:visible').count(), 1, 'one tab is shown');
     await gui.waitForSelector('text=Disconnect');
     await gui.click('summary:has-text("Use a pairing code instead")');
-    // What is typed elsewhere stays while the parts of the page are redrawn.
-    await gui.fill('#myName', 'Typed, not saved');
     await gui.click('button:has-text("Show a code")');
     await gui.waitForSelector('#pair-code');
     assert.match(await gui.locator('#pair-code').textContent(), /^[0-9a-f]{32}$/);
     if (SHOTS) { await gui.locator('#pair-code').scrollIntoViewIfNeeded(); await gui.screenshot({ path: path.join(SHOTS, 'gui-setup-pairing.png') }); }
     assert.equal(await gui.inputValue('#myName'), 'Typed, not saved');
-    step('Settings lists the connected browser, shows a code for another, and keeps what was typed');
+    // In a narrow window the logo, the menu and the recording box stay.
+    const size = gui.viewportSize();
+    for (const width of [824, 420]) {
+      await gui.setViewportSize({ width, height: 640 });
+      for (const part of ['.wordmark', '[data-nav="settings"]', '#recbar', '#main']) assert.ok(await gui.locator(part).isVisible(), `${part} at ${width}`);
+      assert.equal(await gui.locator('#list').isVisible(), width === 824);
+      assert.equal(await gui.locator('.nav-home').isVisible(), width === 420);
+    }
+    await gui.setViewportSize(size);
+    step('Settings: tabs by keyboard, the connected browser, a code for another, and what was typed is kept');
 
     const popup = await context.newPage();
     await popup.setViewportSize({ width: 372, height: 560 });

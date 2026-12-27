@@ -822,7 +822,7 @@ function createHub() {
 
   async function oauthCallback(res, url) {
     const page = (title, text) => send(res, 200,
-      `<!doctype html><meta charset="utf-8"><title>nottee</title><body style="font:16px/1.5 system-ui;margin:15vh auto;max-width:32rem;padding:0 1.5rem"><h1 style="font-size:1.4rem">${title}</h1><p>${text}</p><p><a href="/#/settings">Back to nottee settings</a></p></body>`,
+      `<!doctype html><meta charset="utf-8"><title>nottee</title><body style="font:16px/1.5 system-ui;margin:15vh auto;max-width:32rem;padding:0 1.5rem"><h1 style="font-size:1.4rem">${title}</h1><p>${text}</p><p><a href="/#/settings/connections">Back to nottee settings</a></p></body>`,
       { 'Content-Type': 'text/html; charset=utf-8' });
     const error = url.searchParams.get('error');
     if (error) return page('Google Drive was not connected', `Google answered: ${escapeHtml(error)}.`);

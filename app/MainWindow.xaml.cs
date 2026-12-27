@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.Web.WebView2.Core;
 using Windows.Graphics;
@@ -29,7 +30,11 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         var icon = Path.Combine(AppContext.BaseDirectory, "nottee.ico");
         if (File.Exists(icon)) AppWindow.SetIcon(icon);
-        AppWindow.Resize(new SizeInt32(1320, 900));
+        var scale = KeepMinimumSize();
+        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        AppWindow.Resize(new SizeInt32(Math.Min((int)(1320 * scale), area.Width), Math.Min((int)(900 * scale), area.Height)));
+        _ui.TextScaleFactorChanged += (_, _) => DispatcherQueue.TryEnqueue(() => KeepMinimumSize());
+        AppWindow.Changed += (_, e) => { if (e.DidPositionChange) KeepMinimumSize(); };
         Closed += (_, e) =>
         {
             if (_closeForReal) return;
@@ -37,6 +42,44 @@ public sealed partial class MainWindow : Window
             AppWindow.Hide();
         };
         Apply(HubStatus.Starting);
+    }
+
+    // Below this size the page would have to hide its list of meetings. Windows
+    // counts in pixels of the screen, so the size follows the screen's scale,
+    // also when the window is moved to another screen, and the text size set in
+    // Windows (Accessibility), by which the web view enlarges the whole page.
+    // A small screen wins.
+    private const int MinWidth = 840, MinHeight = 560;
+    private readonly Windows.UI.ViewManagement.UISettings _ui = new();
+    private double _scale;
+
+    private double KeepMinimumSize()
+    {
+        var dpi = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var scale = dpi / 96.0 * _ui.TextScaleFactor;
+        if (scale == _scale || AppWindow.Presenter is not OverlappedPresenter presenter) return scale;
+        _scale = scale;
+        var screen = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        presenter.PreferredMinimumWidth = Math.Min((int)(MinWidth * scale), screen.Width);
+        presenter.PreferredMinimumHeight = Math.Min((int)(MinHeight * scale), screen.Height);
+        return scale;
+    }
+
+    // Self-test: tries to make the window tiny on every screen.
+    public async Task<string> TryTinyAsync()
+    {
+        var found = "";
+        var screens = DisplayArea.FindAll();
+        for (var i = 0; i < screens.Count; i++)
+        {
+            var at = screens[i].WorkArea;
+            AppWindow.Move(new PointInt32(at.X + 20, at.Y + 20));
+            await Task.Delay(700);
+            AppWindow.Resize(new SizeInt32(300, 200));
+            await Task.Delay(700);
+            found += $"screen {i}: {at.Width}x{at.Height} scale {_scale} window {AppWindow.Size.Width}x{AppWindow.Size.Height} page {await Web.CoreWebView2.ExecuteScriptAsync("innerWidth+'x'+innerHeight+' list '+(document.getElementById('list').offsetWidth>0)+' main '+(document.getElementById('main').offsetWidth>0)")}; ";
+        }
+        return found;
     }
 
     public void CloseForReal()
@@ -170,6 +213,9 @@ public sealed partial class MainWindow : Window
 
     // For the self-test: the same message the window's X button sends.
     public void PressCloseButton() => PostMessage(WinRT.Interop.WindowNative.GetWindowHandle(this), 0x0010, IntPtr.Zero, IntPtr.Zero);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hWnd);

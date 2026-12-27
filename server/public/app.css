@@ -64,6 +64,8 @@ button, input, select { font: inherit; color: inherit; }
 }
 .rail-nav { display: flex; gap: 1rem; font-size: var(--s1); }
 .rail-nav a { color: var(--muted); text-decoration: none; padding: 0.2rem 0; border-bottom: 2px solid transparent; }
+/* Only where the list of meetings does not fit next to the page. */
+.nav-home { display: none; }
 .rail-nav a:hover { color: var(--ink); }
 .rail-nav a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--marker); }
 
@@ -104,7 +106,6 @@ mark { background: var(--marker); color: var(--marker-ink); padding: 0 0.1em; bo
 /* ---------- reader ---------- */
 .main { overflow-y: auto; min-width: 0; outline: none; }
 .page { max-width: 46rem; margin: 0 auto; padding: 2.5rem 2rem 6rem; }
-.back { display: none; margin-bottom: 1rem; font-size: var(--s1); }
 
 .title-row { display: flex; gap: 0.75rem; align-items: flex-start; }
 h1.title {
@@ -227,11 +228,6 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 .toast.show { opacity: 1; }
 
 @media (max-width: 820px) {
-  .shell { grid-template-columns: 1fr; }
-  .main { display: none; }
-  body.reading .rail { display: none; }
-  body.reading .main { display: block; }
-  .back { display: inline-block; }
   .page { padding: 1.5rem 1.1rem 4rem; }
   .line { grid-template-columns: 1fr; }
   .line time { text-align: left; padding-top: 0; }
@@ -502,3 +498,51 @@ dialog.connect .formrow { margin-top: 1rem; }
 .update-line .formrow { margin-top: 0.4rem; }
 .mirror { margin-top: 0.6rem; }
 .mirror summary { cursor: pointer; color: var(--muted); font-size: var(--s2); }
+
+/* ---------- the tabs of Settings ---------- */
+.tabs { display: flex; gap: clamp(0.9rem, 2vw, 1.5rem); margin: 1.25rem 0 0; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin; }
+.tab { flex: none; display: flex; align-items: center; gap: 0.4rem; padding: 0.6rem 0.1rem; background: none; border: 0; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 600; white-space: nowrap; cursor: pointer; }
+.tab:hover { color: var(--ink); }
+.tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--action); }
+.tab:focus-visible { outline-offset: -2px; }
+.tab-mark.unsaved::before { content: ""; display: block; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--action); }
+.tab-mark.waits { display: grid; place-items: center; width: 1.1rem; height: 1.1rem; border-radius: 50%; background: var(--live); color: var(--paper); font-size: 0.75rem; line-height: 1; }
+.tab-panel h2 { margin-top: 2rem; }
+.tab-panel > h2:first-child, .tab-panel > section:first-child > h2 { margin-top: 1.5rem; }
+.tab-panel .field { margin: 0.7rem 0; align-content: start; }
+.tab-panel .formrow { margin-top: 0.9rem; }
+.tab-panel details { margin-top: 0.8rem; }
+.page[data-page="settings"] { padding-bottom: 2.5rem; }
+.backup-folder { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 0.6rem; }
+.backup-folder .field { flex: 1 1 17rem; }
+.backup-folder .formrow { margin-top: 2.25rem; }
+@media (max-width: 820px) { .backup-folder .formrow { margin-top: 0; } }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); gap: 0 1.5rem; }
+.fold > summary { display: inline-block; list-style: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.tab-panel .backup-box { margin-top: 0; }
+
+/* ---------- narrow windows ---------- */
+/* The logo, the menu and a running recording are on screen at every width.
+   The Windows app does not get narrower than 840 (MainWindow.xaml.cs), so it
+   always shows both columns; the last block is for a browser. */
+@media (max-width: 1080px) {
+  .shell { grid-template-columns: 18rem 1fr; }
+  .rail-head { padding: 1.25rem 1rem 0.75rem; }
+  .rail-nav { gap: 0.8rem; }
+  .recbar { margin-inline: 1rem; }
+  .search { padding-inline: 1rem; }
+  .hub-line { margin-inline: 1rem; }
+  .page { padding: 1.75rem 1.25rem 4rem; }
+}
+@media (max-width: 720px) {
+  .shell { grid-template-columns: 1fr; }
+  .rail { border-right: 0; }
+  .main { display: none; }
+  body.reading .shell { grid-template-rows: auto minmax(0, 1fr); }
+  body.reading .main { display: block; }
+  body.reading .rail { border-bottom: 1px solid var(--line); }
+  body.reading .rail :is(.search, .list, .rec-hint, .hub-line:not(.warn, .update-line, .work-line)) { display: none; }
+  .rail-head { padding-top: 0.9rem; }
+  body.reading .nav-home { display: inline; }
+}

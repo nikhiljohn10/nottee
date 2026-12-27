@@ -154,7 +154,7 @@ function renderRecbar() {
     return;
   }
   const kids = [];
-  const more = () => el('a', { href: '#/settings', text: 'See Settings.' });
+  const more = () => el('a', { href: '#/settings/engine', text: 'See Settings.' });
   if (engine.state === 'setup') {
     kids.push(makeBar('setup', setupState()), el('p', { class: 'rec-note warn' }, 'Nothing is recorded until this has finished. ', more()));
   } else if (status.setup && status.setup.unfinished) {
@@ -364,7 +364,7 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
   } catch (err) {
     if (turn !== ctx.state.turn) return;
     leaveReader(); // the reader leaves the screen, so its playback stops
-    ctx.main.replaceChildren(el('div', { class: 'page doc' }, el('a', { class: 'back', href: '#/', text: 'All meetings' }), el('h1', { text: 'This meeting is gone' }), el('p', { class: 'lede', text: err.message })));
+    ctx.main.replaceChildren(el('div', { class: 'page doc' }, el('h1', { text: 'This meeting is gone' }), el('p', { class: 'lede', text: err.message })));
     return;
   }
   if (turn !== ctx.state.turn) return;
@@ -496,7 +496,7 @@ function buildReader(view) {
     hasAudio && state !== 'recording' && state !== 'transcribing' && el('button', { class: 'btn', type: 'button', text: 'Transcribe again', onclick: () => { reader.editing = { kind: 'transcribe' }; renderReader(id, null, true); } }),
   );
 
-  const page = el('div', { class: 'page wide' }, el('a', { class: 'back', href: '#/', text: 'All meetings' }), el('div', { class: 'title-row' }, ctx.editableTitle(id, view.title)), facts, actions);
+  const page = el('div', { class: 'page wide' }, el('div', { class: 'title-row' }, ctx.editableTitle(id, view.title)), facts, actions);
 
   // What state the recording is in, and anything that went wrong.
   const notes = el('div', { class: 'notes' });
@@ -2747,7 +2747,6 @@ export async function renderPeople() {
   const auto = el('input', { id: 'auto-threshold', type: 'number', min: '0.3', max: '0.8', step: '0.01', value: String(data.autoThreshold) });
   const suggest = el('input', { id: 'suggest-threshold', type: 'number', min: '0.2', max: '0.8', step: '0.01', value: String(data.suggestThreshold) });
   ctx.main.replaceChildren(el('div', { class: 'page doc' },
-    el('a', { class: 'back', href: '#/', text: 'All meetings' }),
     el('h1', { text: 'People' }),
     el('p', { class: 'lede', text: 'Everyone nottee recognises by voice. A voiceprint is made from the samples of the meetings where you named this person. It stays on this computer, is never uploaded, and deleting a person removes all of it.' }),
     data.people.length ? rows : el('p', { text: 'Nobody yet. Open a recorded meeting, click a speaker and give them a name.' }),
@@ -2909,8 +2908,9 @@ export function deviceControls() {
     ctx.api('/api/v2/devices').then((devices) => { setup.devices = devices; ctx.redrawSettings(); }).catch((err) => ctx.toast(err.message));
   }
   section.append(
-    pick('mic', 'Your microphone', 'Recorded as your own track.'),
-    pick('system', 'What the computer plays', 'The output device whose sound is recorded: the other people in the call.'),
+    el('div', { class: 'fields' },
+      pick('mic', 'Your microphone', 'Your own track. Saved at once.'),
+      pick('system', 'What the computer plays', 'The other people. Saved at once.')),
     el('div', { class: 'formrow' },
       el('button', { class: 'btn', type: 'button', text: setup.meters ? 'Hide live levels' : 'Show live levels', disabled: Boolean(status.recording) || setup.testing, onclick: async () => { await setMeters(!setup.meters); ctx.redrawSettings(); } }),
       el('button', { class: 'btn', type: 'button', text: setup.testing ? 'Recording 5 seconds…' : 'Test recording (5 seconds)', disabled: Boolean(status.recording) || setup.testing, onclick: testRecording }),
@@ -2957,7 +2957,8 @@ async function testRecording() {
 
 /* ---------- Settings ---------- */
 
-export function settingsSection() {
+// The fields for the forms in app.js. `values()` is what saveSettings() stores.
+export function recordingFields() {
   if (!status) return null;
   const s = status.settings;
   const language = el('select', { id: 'v2-language' }, LANGUAGES.map(([value, label]) => el('option', { value, text: label, selected: value === s.language })));
@@ -2967,29 +2968,44 @@ export function settingsSection() {
   const keep = el('input', { id: 'v2-keep', type: 'checkbox', checked: Boolean(s.keepOriginal) });
   const hints = el('input', { id: 'v2-hints', type: 'text', maxlength: '1000', value: s.hints || '', placeholder: 'For example: Kozhikode, Thrissur, invoice numbers' });
   const nameHints = el('input', { id: 'v2-name-hints', type: 'checkbox', checked: s.nameHints !== false });
+  return {
+    main: [
+      el('div', { class: 'field' }, el('label', { for: 'v2-language', text: 'Language spoken in your meetings' }), language),
+      el('div', { class: 'field' }, el('label', { for: 'v2-task', text: 'Write the transcript' }), task),
+      el('div', { class: 'field' }, el('label', { for: 'v2-hints', text: 'Names and words Whisper should know' }), hints, el('small', { text: 'Separated by commas. Used from the next transcript on.' })),
+    ],
+    more: [
+      el('label', { class: 'check' }, nameHints, 'Also give Whisper the names in People and in the captions'),
+      el('label', { class: 'check' }, keep, 'Also keep the text as spoken (takes twice as long; weak at written Malayalam)'),
+    ],
+    values: () => ({ language: language.value, task: task.value, keepOriginal: keep.checked, hints: hints.value, nameHints: nameHints.checked }),
+  };
+}
+
+export function audioFields() {
+  if (!status) return null;
+  const s = status.settings;
   const retention = el('select', { id: 'v2-retention' }, RETENTION.map(([value, label]) => el('option', { value, text: label, selected: value === s.retention })));
   const retentionHint = el('small', { text: (RETENTION.find(([value]) => value === s.retention) || RETENTION[0])[2] });
   retention.addEventListener('change', () => { retentionHint.textContent = RETENTION.find(([value]) => value === retention.value)[2]; });
-  const storage = el('p', { class: 'hint', text: '' });
+  const storage = el('small', { text: '' });
   ctx.api('/api/v2/storage').then((info) => { storage.textContent = `Recordings use ${megabytes(info.audioBytes)} on this computer right now.`; }).catch(() => {});
-  return el('div', {},
-    el('form', { onsubmit: async (event) => {
-      event.preventDefault();
-      try {
-        await ctx.api('/api/v2/settings', { method: 'PUT', body: { language: language.value, task: task.value, keepOriginal: keep.checked, retention: retention.value, hints: hints.value, nameHints: nameHints.checked } });
-        await refresh();
-        ctx.toast('Saved recording settings');
-        // The other forms keep what was typed into them (renderSettings in app.js).
-        if (event.target.isConnected) ctx.rerenderSettings(event.target);
-      } catch (err) { ctx.toast(err.message); }
-    } },
-      el('div', { class: 'field' }, el('label', { for: 'v2-language', text: 'Language spoken in your meetings' }), language, el('small', { text: 'With automatic detection the language is worked out again for every sentence, which is what meetings in mixed English and Malayalam need.' })),
-      el('div', { class: 'field' }, el('label', { for: 'v2-task', text: 'Write the transcript' }), task, el('small', { text: 'In English: Whisper translates while it listens, so the whole transcript is English whatever was spoken.' })),
-      el('label', { class: 'check' }, keep, 'Also keep the text as spoken (takes twice as long; Whisper medium is weak at written Malayalam)'),
-      el('div', { class: 'field' }, el('label', { for: 'v2-hints', text: 'Names and words Whisper should know' }), hints, el('small', { text: 'Separated by commas. Whisper then prefers these spellings when it hears them. Used the next time a meeting is transcribed.' })),
-      el('label', { class: 'check' }, nameHints, 'Also give Whisper the names in People and the names Meet showed in the captions'),
-      el('div', { class: 'field' }, el('label', { for: 'v2-retention', text: 'Audio of labelled meetings' }), retention, retentionHint, el('small', { text: 'Until you mark a meeting as labelled, its audio is kept lossless and nothing is removed.' })),
-      storage,
-      el('div', { class: 'formrow' }, el('button', { class: 'btn primary', type: 'submit', text: 'Save recording settings' }))),
-  );
+  return {
+    main: [el('div', { class: 'field' }, el('label', { for: 'v2-retention', text: 'Audio of labelled meetings' }), retention, retentionHint,
+      el('small', { text: 'Until you mark a meeting as labelled, its audio is kept lossless.' }), storage)],
+    values: () => ({ retention: retention.value }),
+  };
+}
+
+export async function saveSettings(values) {
+  await ctx.api('/api/v2/settings', { method: 'PUT', body: values });
+  await refresh();
+}
+
+// True when the recording engine waits for the owner (the mark on its tab).
+export function engineNeedsYou() {
+  if (!status) return true;
+  const { engine } = status;
+  const run = status.setup || {};
+  return !run.running && Boolean(!engine.installed || run.unfinished || engine.outdated || engine.state === 'failed' || (engine.state === 'ready' && missingModels(engine)));
 }

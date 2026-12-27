@@ -1,5 +1,5 @@
 // Newer versions of nottee: the line in the side bar, and "nottee version" at
-// the bottom of Settings with its one button. The hub downloads and checks
+// the bottom of Settings, Engine and updates, with its one button. The hub downloads and checks
 // the installer (server/updates.js); nothing is installed without the click
 // here.
 
@@ -51,7 +51,7 @@ export function renderLine() {
   if (a && a.stage === 'ready') {
     parts.push(`nottee ${a.version} is ready. `, outside(a.url, 'What is new'), h('div', { class: 'formrow' }, h('button', { class: 'btn primary', type: 'button', text: 'Update now', onclick: () => install(a.version) })));
   } else if (a && a.stage === 'downloading') parts.push(makeBar('update', barState(a)));
-  else if (a) parts.push(`nottee ${a.version} is out. `, h('a', { href: '#/settings', text: 'See Settings' }));
+  else if (a) parts.push(`nottee ${a.version} is out. `, h('a', { href: '#/settings/engine', text: 'See Settings' }));
   line.hidden = !parts.length;
   line.replaceChildren(...parts);
 }
@@ -99,8 +99,14 @@ function body() {
     } catch (err) { ctx.toast(err.message); }
   } }, option('install', 'Download them, and let me install with one click'), option('tell', 'Only tell me'), option('off', 'Do not check'));
   out.push(h('div', { class: 'field' }, h('label', { for: 'updateMode', text: 'New versions' }), choice,
-    h('small', { text: 'nottee asks GitHub when it starts, when you open its window, and once a day. Nothing about you or your meetings is sent. An update is installed only when you click, never during a recording.' })));
+    h('small', { text: 'nottee asks GitHub at its start, when you open its window, and once a day. It sends nothing about you or your meetings, and installs only when you click.' })));
   return out;
+}
+
+// True when a version waits for the owner's click (the mark on the tab).
+export function needsYou() {
+  const u = view();
+  return Boolean(u && ((u.available && u.available.stage !== 'downloading') || (u.last && !u.last.ok)));
 }
 
 export function versionSection() {
@@ -122,4 +128,5 @@ export function changed() {
   shownStage = stage;
   renderLine();
   redraw();
+  ctx.markTabs();
 }

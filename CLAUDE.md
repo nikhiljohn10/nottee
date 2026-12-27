@@ -370,6 +370,11 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - Never record silently also holds with the window closed: the tray icon, its
   tooltip and a notification show a recording, a missing source and an engine
   that is not running. Keep that when changing `App.xaml.cs` or `Hub.cs`.
+- The window has a smallest size (`KeepMinimumSize()` in `MainWindow.xaml.cs`:
+  840 x 560, times the screen's scale, times Windows' text size). It and the
+  720 pixel rule in `app.css` belong together: the app always shows the list
+  next to the page. The logo, the menu and the recording box are never hidden,
+  at any width (the e2e checks it).
 - Closing the window hides it. Only "Quit" in the tray menu ends nottee.
 - The window shows only the hub's own address. Any other address opens in the
   default browser (`MainWindow.xaml.cs`).
@@ -600,6 +605,12 @@ could read it before.
   paths and output belong in the log file. The parts that change by themselves
   are drawn on their own (`redrawSettings()` in `app.js`), never by drawing the
   page again, so that nothing typed is lost.
+- **Settings has four tabs** (`TABS` in `app.js`): Recording, Connections, Files
+  and backup, Engine and updates; `#/settings/<tab>` leads to one. All four are
+  on the page and three are hidden, so changing tabs keeps what was typed. A
+  tab is marked when something in it waits for the owner or is not saved
+  (`markTabs()`). Keep each tab short: steps that are followed once are folded
+  away; a warning about private data is never folded away.
 - **Progress.** Everything that takes a while uses `bar.js`, with a number only
   when the number is real (`moving: true` otherwise), and is in the side bar
   too. `fetch_wheels.py` prints `PROGRESS` and `preflight.py` prints `MODELS`
