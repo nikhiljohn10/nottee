@@ -4,6 +4,7 @@
   "path": "nottee-connector.cmd",
   "type": "stdio",
   "allowed_origins": [
-    "chrome-extension://phapbajagkjojggifemhlcpfldhbjeab/"
+    "chrome-extension://phapbajagkjojggifemhlcpfldhbjeab/",
+    "chrome-extension://blobjoldhbdfnabdhljghmmimnhnkglk/"
   ]
 }

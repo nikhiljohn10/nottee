@@ -186,7 +186,8 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   nottee without an installer.
 - **The extension's ids are in `connector/chromium.json` and
   `firefox.json`** and must match the manifests (`key`, `gecko.id`); a hub
-  test checks it. A store that gives its own id needs that id added there.
+  test checks it. A store that gives its own id needs that id added there. The
+  Chrome Web Store's is `blobjoldhbdfnabdhljghmmimnhnkglk` (added in 1.9.2).
 - The installer registers the connector under `NativeMessagingHosts` for
   Chrome, Edge and Firefox, and removes it. The owner agreed to these entries
   on 27 December 2026. They install no extension and set no policy.
@@ -499,7 +500,7 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - Write for a reader who was not in the session: plain sentences, no
   shorthand, units on numbers.
 
-## Not yet verified (as of 27 December 2026)
+## Not yet verified (as of 28 December 2026)
 
 The list of pending tests. Take an item off only after it was really done, and
 do not describe any of these as working. "Second PC" is the owner's PC with
@@ -525,9 +526,8 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
   page, as a temporary add-on.
 
 **Can be done without a call.**
-- A one-click update from GitHub itself, and of an install for all users (the
-  administrator prompt, and refusing it). On 27 December 2026 a test copy for
-  one user updated itself from a stand-in for GitHub, 1.8.9 to 1.9.0.
+- Refusing the administrator prompt of an update: nottee must open again
+  unchanged, with the reason. (The update itself was done, see below.)
 - The engine really updated after an update of nottee (stand-in setup only).
 - The Firefox extension from addons.mozilla.org: submitted on 27 December 2026
   (1.4.2), waiting for Mozilla. Then: install it from there in Firefox and
@@ -544,6 +544,11 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
 - Minutes, Actions, highlights, audio export and a backup, on a real
   recording. They ran on simulated meetings only.
 - The full list for v2 is under "Not verified" in `docs/PLAN-v2.md`.
+
+**Done on the second PC on 28 December 2026:** the first one-click update from
+GitHub itself, 1.9.0 to 1.9.1, on an install for all users. 17 seconds from the
+click until the page was drawn again; the settings, the engine and the
+connection to Chrome were kept, and the downloaded installer was removed.
 
 **Done on the second PC on 27 December 2026:** the installer downloaded and
 run by the owner, for all users; the update from 1.7.0 to 1.8.0; the engine

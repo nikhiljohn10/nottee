@@ -8,6 +8,13 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.9.2 - 2026-12-28
+
+### Added
+- **nottee knows the extension from the Chrome Web Store.** The store gives it an
+  id of its own; with this version it is connected with one click like the copy
+  loaded by hand. The page in the store is not public yet.
+
 ## 1.9.1 - 2026-12-28
 
 ### Fixed

@@ -933,7 +933,10 @@ through everything after it. How it works is in `CLAUDE.md` under "Updates".
   two buttons was looked at in Chromium with answers made up for the hub.
   The one page was too long, so it got four tabs; each was looked at in
   windows of 1366 x 768, 1100 x 900 and 420 x 800 pixels.
-- **Not verified:** GitHub itself as the source, an install for all users,
+- **Verified on 28 December 2026 on the second PC:** GitHub itself as the
+  source and an install for all users, 1.9.0 to 1.9.1, 17 seconds from the
+  click until the page was drawn again.
+- **Not verified:** refusing the administrator prompt,
   an update that brings new engine packages, a whole engine setup with the
   new bar.
 

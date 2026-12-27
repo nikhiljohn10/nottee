@@ -111,6 +111,10 @@ key. The code of version 1.3.0 stays for a nottee without an installer.
   `allowed_origins` in `connector/chromium.json` and release a nottee with
   it before the listing goes live. Better: once the store shows the item's
   public key, put that in `key`, so both copies have one id.
+  **Done for Chrome in 1.9.2:** the owner made the item on 28 December 2026, its
+  id is `blobjoldhbdfnabdhljghmmimnhnkglk`. nottee takes both ids. Submit the item for
+  review only after 1.9.2 is published. Not checked: the store's own copy with
+  nottee.
 - **The Firefox id must not change any more** once a nottee with a
   connector is out, or both have to be listed.
 - Checked with `npm run test:e2e` in Chromium and in Edge 159 (16 checks).
@@ -186,14 +190,29 @@ Nothing is sent to a server.
 > - reads the captions Meet shows, with the speaker names, and
 > - hands them to the nottee app on the same computer (address 127.0.0.1).
 >
-> What it does not do: it sends nothing to any server, it has no account, no
-> analytics and no advertising, and it does not record audio. If the nottee
-> app is not running, the captions wait in the browser and are handed over
-> later.
+> What the nottee app does: while you are in the call it records the sound of
+> the call on your computer and writes the transcript there. Tell the people
+> you meet with; in many places the law requires it.
+>
+> What the extension does not do: it sends nothing to any server, it has no
+> account, no analytics and no advertising, and it does not record audio
+> itself. If the nottee app is not running, the captions wait in the browser
+> and are handed over later.
+>
+> The nottee app is free and open source:
+> https://github.com/nikhiljohn10/nottee/releases
 >
 > A small note in the Meet tab shows whenever nottee is capturing.
 
 **Category:** Workflow & Planning (or Tools).
+
+**Pictures** (in `extension/store/`, simulated meetings with made-up names):
+`chrome-1-transcript.png`, `chrome-2-popup.png`, `chrome-3-speakers.png`
+(1280x800), `chrome-tile-small.png` (440x280), `chrome-tile-marquee.png`
+(1400x560).
+
+**Homepage:** https://nottee.nikz.in/ **Support:**
+https://github.com/nikhiljohn10/nottee/issues
 
 **Single purpose:**
 Hand the live captions of the user's own Google Meet calls to the nottee app
@@ -213,15 +232,16 @@ running on the same computer, so a transcript is kept locally.
 **Remote code:** No. All code is in the package; nothing is loaded from the
 network and there is no `eval`.
 
-**Data usage:** tick "Personal communications" (the captions are what people
-said in a meeting) and "Website content". Certify all three statements: not
+**Data usage:** tick "Personally identifiable information" (the names of the
+speakers), "Personal communications" (the captions are what people said in a
+meeting) and "Website content", the same three as in the Firefox manifest. Certify all three statements: not
 sold, not used for purposes unrelated to the single purpose, not used for
 creditworthiness or lending.
 
 **Notes for the reviewer (the "Test instructions" field):**
 
 > The extension needs the nottee app on the same computer. To test: install
-> nottee for Windows from <link to the installer>, start it, press Connect
+> nottee for Windows from https://github.com/nikhiljohn10/nottee/releases, start it, press Connect
 > when nottee asks "Connect Chrome to nottee?", then join any
 > Google Meet call. A note "nottee is capturing" appears in the tab and the
 > captions appear in the nottee window. Without the app the popup shows that

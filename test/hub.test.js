@@ -805,10 +805,12 @@ test('the connector: answers only nottee\'s own extension, and hands over the ke
   const chromium = manifest('extension/manifest.chromium.json');
   const hash = crypto.createHash('sha256').update(Buffer.from(chromium.key, 'base64')).digest('hex').slice(0, 32);
   const origin = `chrome-extension://${[...hash].map((c) => 'abcdefghijklmnop'[parseInt(c, 16)]).join('')}/`;
-  assert.ok(manifest('connector/chromium.json').allowed_origins.includes(origin));
+  // The second is the id the Chrome Web Store gave the extension.
+  const fromStore = 'chrome-extension://blobjoldhbdfnabdhljghmmimnhnkglk/';
+  assert.deepEqual(manifest('connector/chromium.json').allowed_origins, [origin, fromStore]);
   const firefoxId = manifest('extension/manifest.firefox.json').browser_specific_settings.gecko.id;
   assert.deepEqual(manifest('connector/firefox.json').allowed_extensions, [firefoxId]);
-  assert.deepEqual(allowedCallers(), [origin, firefoxId]);
+  assert.deepEqual(allowedCallers(), [origin, fromStore, firefoxId]);
   const background = fs.readFileSync(path.join(__dirname, '..', 'extension', 'src', 'background.js'), 'utf8');
   for (const file of ['connector/chromium.json', 'connector/firefox.json']) assert.ok(background.includes(`CONNECTOR = '${manifest(file).name}'`));
 
@@ -855,8 +857,9 @@ test('the connector: answers only nottee\'s own extension, and hands over the ke
   assert.equal(health.extProof, crypto.createHmac('sha256', last.key).update(nonce).digest('hex'));
   await call('DELETE', `/api/pair/${message.id}`);
 
-  // The browser closes: the question goes away.
-  const closed = run([origin, '--parent-window=0'], message);
+  // The copy from the Chrome Web Store asks too. The browser closes: the
+  // question goes away.
+  const closed = run([fromStore, '--parent-window=0'], message);
   await waitFor(open);
   closed.child.stdin.end();
   await closed.done;
