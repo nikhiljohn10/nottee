@@ -565,7 +565,7 @@ dialog.connect .formrow { margin-top: 1rem; }
 }
 
 /* ---------- the page as the top of the app's window (frame.js) ---------- */
-.own-bar .rail-head { min-height: var(--bar); align-items: center; padding-block: 0.3rem; margin-bottom: 0.6rem; }
+.own-bar .rail-head { align-items: center; padding-block: 0.85rem 1rem; }
 .own-bar .wordmark { font-size: 1.2rem; }
 .own-bar .main { margin-top: var(--bar); }
 .own-bar .page { padding-top: 1rem; }
