@@ -487,3 +487,13 @@ dialog.connect::backdrop { background: rgb(18 21 28 / 0.5); }
 dialog.connect h2 { margin: 0 0 0.6rem; outline: none; }
 dialog.connect p { margin: 0 0 0.8rem; }
 dialog.connect .formrow { margin-top: 1rem; }
+
+/* "Finish setting up nottee" at the top of Setup (v2.js), and the update line */
+.finish { margin: 1.2rem 0 2rem; padding: 1.1rem 1.3rem 1.3rem; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--marker); border-radius: 8px; }
+.finish h2 { margin-top: 0; }
+.finish ol { display: grid; gap: 1.1rem; margin: 0; }
+.finish h3 { margin: 0 0 0.4rem; font-size: 1rem; }
+.finish-step.done { color: var(--muted); }
+.update-line .formrow { margin-top: 0.4rem; }
+.mirror { margin-top: 0.6rem; }
+.mirror summary { cursor: pointer; color: var(--muted); font-size: var(--s2); }

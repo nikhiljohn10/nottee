@@ -59,6 +59,8 @@ public partial class App : Application
         _window = new MainWindow(this, _paths);
         var tray = StartTray();
         Hub.Changed += status => _ui.TryEnqueue(() => OnStatus(status));
+        Hub.UpdateWaits += () => _ui.TryEnqueue(Quit);
+        Hub.UpdateReady += version => _ui.TryEnqueue(() => Notify("nottee " + version + " is ready", "Open nottee and press Update and restart.", false));
         Hub.Start();
         // Without a tray icon (at a login Windows may not be ready for one)
         // nottee would run with nothing to see: the window is shown instead,

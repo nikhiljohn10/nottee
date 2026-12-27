@@ -502,7 +502,7 @@ test('backup: three checks first, then settings and the whole data folder are co
   assert.equal(done.copied, first.summary.copyFiles);
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'backup.json'), 'utf8'));
   assert.deepEqual(manifest.format, { version: 1, minReader: 1 });
-  assert.equal(manifest.settingsVersion, 2);
+  assert.equal(manifest.settingsVersion, 3);
   assert.equal(manifest.counts.recorded, 1);
   assert.ok(manifest.files.every((f) => /^[0-9a-f]{64}$/.test(f.sha256)));
   assert.ok(fs.existsSync(path.join(root, 'data', 'meetings', `${id}.json`)));
@@ -1005,7 +1005,7 @@ test('backups of older and newer versions: older settings are brought up, unknow
   assert.ok(older.checks.some((c) => c.group === 'settings' && /older format \(1\)/.test(c.text)));
   await runBackupJob('restore');
   assert.equal(hub.getConfig().myName, 'From Version One');
-  assert.equal(hub.getConfig().settingsVersion, 2);
+  assert.equal(hub.getConfig().settingsVersion, 3);
   assert.equal('mode' in hub.getConfig(), false);
   assert.equal(hub.getConfig().backup.dir, path.join(tmp, 'backups'));
 
@@ -1238,36 +1238,131 @@ test('a program that took the hub\'s port gets neither the key nor the minutes',
 
 /* ---------- a newer version ---------- */
 
-test('the check for a newer version asks nobody until it is switched on, and only ever links to the project', async () => {
-  const { newer } = require('../server/updates');
+test('a newer version: asked for only as chosen, downloaded only from the project, and used only when it is the published file', async () => {
+  const crypto = require('node:crypto');
+  const { createUpdates, newer } = require('../server/updates');
   assert.ok(newer('1.10.0', '1.9.9') && newer('v2.0.0', '1.9.9'));
   assert.ok(!newer('1.7.0', '1.7.0') && !newer('1.6.9', '1.7.0') && !newer('9.9.9-beta', '1.7.0') && !newer('javascript:1', '1.7.0'));
 
+  // The hub of the tests has settings of its own and asks GitHub nothing.
+  const seen = async () => (await call('GET', '/api/settings')).json.updates;
+  assert.deepEqual([(await seen()).mode, (await seen()).checkedAt], ['install', '']);
+
+  const file = Buffer.from('MZ stand-in for an installer '.repeat(5000));
+  const digest = `sha256:${crypto.createHash('sha256').update(file).digest('hex')}`;
   const asked = [];
-  let answer = { tag_name: 'v99.1.2', html_url: 'https://evil.example/' };
-  const releases = http.createServer((req, res) => { asked.push(req.headers); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); });
-  const port = await listen(releases, 0);
+  let answer = { tag_name: 'v99.1.2', html_url: 'https://evil.example/', assets: [{ name: 'nottee-setup-99.1.2.exe', size: file.length, digest, browser_download_url: 'https://evil.example/x.exe' }] };
+  let served = file;
+  const github = http.createServer((req, res) => {
+    asked.push([req.url, req.headers['user-agent']]);
+    if (req.url === '/latest') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(answer)); }
+    res.writeHead(200); return res.end(served);
+  });
+  const port = await listen(github, 0);
   process.env.NOTTEE_RELEASES_URL = `http://127.0.0.1:${port}/latest`;
-  const updates = async () => (await call('GET', '/api/settings')).json.updates;
-  const until = async (check) => { for (let i = 0; i < 100; i += 1) { const u = await updates(); if (check(u)) return u; await new Promise((r) => setTimeout(r, 30)); } throw new Error('no answer from the update check'); };
+  process.env.NOTTEE_RELEASE_FILES_URL = `http://127.0.0.1:${port}/files/`;
+  const until = async (look) => { for (let i = 0; i < 150; i += 1) { const u = await look(); if (u) return u; await new Promise((r) => setTimeout(r, 30)); } throw new Error('waited too long'); };
   try {
-    assert.equal((await updates()).enabled, false);
-    await call('PUT', '/api/settings', { myName: '' });
+    // Not an installed copy: it says that there is one, and links to the project.
+    await call('PUT', '/api/settings', { updateMode: 'nonsense' });
     assert.equal(asked.length, 0);
-    await call('PUT', '/api/settings', { checkUpdates: true });
-    const found = await until((u) => u.checkedAt);
-    assert.deepEqual(found.available, { version: '99.1.2', url: 'https://github.com/nikhiljohn10/nottee/releases/tag/v99.1.2' });
-    assert.equal(asked.length, 1);
-    assert.equal(asked[0]['user-agent'], 'nottee');
-    answer = { tag_name: '<img src=x>' };
-    await call('PUT', '/api/settings', { checkUpdates: false });
-    assert.equal((await updates()).available, null);
-    await call('PUT', '/api/settings', { checkUpdates: true });
-    assert.match((await until((u) => u.checkedAt)).error, /no version/);
-    assert.equal((await updates()).available, null);
+    await call('PUT', '/api/settings', { updateMode: 'tell' });
+    const found = (await until(async () => { const u = await seen(); return u.checkedAt && u; })).available;
+    assert.deepEqual([found.version, found.url, found.stage], ['99.1.2', 'https://github.com/nikhiljohn10/nottee/releases/tag/v99.1.2', '']);
+    assert.deepEqual(asked, [['/latest', 'nottee']]);
+    assert.equal((await call('POST', '/api/update/install', {})).status, 409);
+    await call('POST', '/api/update/check', { soft: true });
+    assert.equal(asked.length, 1, 'opening the window again does not ask within the hour');
+    answer = { ...answer, tag_name: '<img src=x>' };
+    assert.match((await call('POST', '/api/update/check', {})).json.updates.error, /no version/);
+    await call('PUT', '/api/settings', { updateMode: 'off' });
+    const before = asked.length;
+    await call('POST', '/api/update/check', {});
+    assert.equal(asked.length, before, 'switched off: nobody is asked');
+    answer = { ...answer, tag_name: 'v99.1.2' };
+
+    if (process.platform !== 'win32') return;
+    // An installed copy, as the app runs it.
+    const root = path.join(tmp, 'program');
+    const dir = path.join(tmp, 'updates');
+    fs.mkdirSync(path.join(root, 'app'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'app', 'nottee.exe'), '');
+    fs.writeFileSync(path.join(root, 'unins000.exe'), '');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'nottee-setup-1.0.0.exe'), 'old');
+    fs.writeFileSync(path.join(dir, 'mine.txt'), 'x');
+    let mode = 'install';
+    let busy = 'A meeting is being recorded.';
+    const updates = createUpdates({ getConfig: () => ({ updates: { mode } }), current: '1.8.1', dir, root, managed: true, busy: () => busy });
+    assert.deepEqual(fs.readdirSync(dir), ['mine.txt'], 'an installer that has done its work is removed, nothing else');
+    const target = path.join(dir, 'nottee-setup-99.1.2.exe');
+    const stage = (want) => until(async () => { const a = updates.view().available; return a && a.stage === want && a; });
+
+    // A file that is not the published one is thrown away.
+    served = Buffer.concat([file.subarray(0, file.length - 1), Buffer.from('X')]);
+    await updates.check();
+    assert.match((await stage('failed')).error, /checksum differs/);
+    assert.ok(!fs.existsSync(target) && updates.ready() === '');
+    served = Buffer.concat([file, file]);
+    await updates.check();
+    assert.match((await until(async () => { const a = updates.view().available; return a.stage === 'failed' && /larger/.test(a.error) && a; })).error, /larger/);
+    // A release that names no checksum is not downloaded.
+    const { assets } = answer;
+    answer = { ...answer, assets: [{ ...assets[0], digest: null }] };
+    await updates.check();
+    assert.match((await until(async () => { const a = updates.view().available; return a.stage === 'failed' && /names no installer/.test(a.error) && a; })).error, /checksum/);
+    answer = { ...answer, assets };
+
+    served = file;
+    await updates.check();
+    await stage('ready');
+    assert.equal(updates.ready(), '99.1.2');
+    assert.ok(asked.some(([url]) => url === '/files/v99.1.2/nottee-setup-99.1.2.exe'), 'the address is made from the version');
+    assert.ok(fs.readFileSync(target).equals(file));
+    // Not during a recording, and not when the file was changed since.
+    await assert.rejects(updates.install(), /being recorded/);
+    busy = '';
+    fs.writeFileSync(target, 'changed');
+    await assert.rejects(updates.install(), /changed or is gone/);
+    await stage('ready');
+    assert.ok(fs.readFileSync(target).equals(file), 'it was downloaded again');
+
+    // How an update ended is said once, and the engine follows once.
+    const result = path.join(dir, 'last.json');
+    fs.writeFileSync(result, JSON.stringify({ version: '1.8.1', text: '' }));
+    assert.equal(updates.view().last.ok, true);
+    assert.deepEqual([updates.takeFollowUp(), updates.takeFollowUp()], [true, false]);
+    fs.writeFileSync(result, JSON.stringify({ version: '99.1.2', text: 'The installer stopped.' }));
+    assert.deepEqual([updates.view().last.ok, updates.view().last.text, updates.takeFollowUp()], [false, 'The installer stopped.', false]);
+    updates.forgetLast();
+    assert.equal(updates.view().last, null);
+    mode = 'off';
+    updates.apply();
+    assert.equal(updates.view().available, null);
+    updates.stop();
+
+    // The helper that runs the installer: a changed file never runs, and an
+    // installer that gives up is reported.
+    const { run } = require('../server/update-run');
+    const program = path.join(dir, 'tool.exe');
+    fs.copyFileSync(path.join(process.env.SystemRoot, 'System32', 'where.exe'), program);
+    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(program)).digest('hex');
+    assert.match((await run({ file: program, sha256: '0'.repeat(64), wait: [] })).text, /was changed/);
+    assert.match((await run({ file: program, sha256, wait: [] })).text, /stopped before it was finished \(code \d+\)/);
   } finally {
-    await call('PUT', '/api/settings', { checkUpdates: false });
+    await call('PUT', '/api/settings', { updateMode: 'off' });
     delete process.env.NOTTEE_RELEASES_URL;
-    releases.close();
+    delete process.env.NOTTEE_RELEASE_FILES_URL;
+    github.close();
   }
+});
+
+test('settings from before: the old update tick is replaced by the choice, whatever it said', () => {
+  const { migrate, merge, defaults } = require('../server/config');
+  for (const check of [true, false]) {
+    const { config } = migrate({ settingsVersion: 2, myName: 'A', updates: { check } });
+    assert.deepEqual(merge(defaults(), config).updates, { mode: 'install' });
+    assert.equal(config.settingsVersion, 3);
+  }
+  assert.equal(migrate({ settingsVersion: 3, updates: { mode: 'off' } }).config.updates.mode, 'off');
 });

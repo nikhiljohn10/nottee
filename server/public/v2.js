@@ -2799,8 +2799,9 @@ function showSetupProgress(progress) {
 // `asked`: the owner has already agreed to these downloads in this window
 // (the setup was paused or stopped on an error), so it is not asked again.
 async function startEngineSetup(asked) {
-  const yes = asked === true || window.confirm('Set up the recording engine now?\n\n'
-    + 'This downloads about 1.5 GB of Python packages into the nottee program folder (about 3 GB on disk). '
+  const behind = (status && status.engine.outdated) || [];
+  const yes = asked === true || window.confirm(behind.length ? `Update the recording engine now?\n\nThis downloads ${ctx.plural(behind.length, 'package')} (${behind.join(', ')}) and models that are missing. Nothing is recorded while it runs.` : 'Set up the recording engine now?\n\n'
+    + 'This downloads about 1.5 GB of Python packages (about 3 GB on disk). '
     + 'If the models are not on this computer yet, it also downloads about 1.6 GB (Whisper medium and the speaker models) into your nottee data folder.\n\n'
     + 'It needs Python 3.11 and takes several minutes. Nothing is recorded while it runs.');
   if (!yes) return;
@@ -2841,8 +2842,8 @@ function engineSetupBox(engine) {
     }
     const again = paused || failed;
     const buttons = el('div', { class: 'formrow' },
-      el('button', { class: run.unfinished || failed ? 'btn primary' : 'btn', type: 'button', disabled: Boolean(status.recording),
-        text: run.unfinished || failed ? 'Continue the setup' : engine.installed ? 'Repair or update the recording engine' : 'Install the recording engine',
+      el('button', { class: run.unfinished || failed || !engine.installed || (engine.outdated || []).length ? 'btn primary' : 'btn', type: 'button', disabled: Boolean(status.recording),
+        text: run.unfinished || failed ? 'Continue the setup' : (engine.outdated || []).length ? 'Update the recording engine' : engine.installed ? 'Repair or update the recording engine' : 'Install the recording engine',
         onclick: () => startEngineSetup(again) }));
     if (engine.installed && engine.state === 'failed') {
       buttons.append(el('button', { class: 'btn', type: 'button', text: 'Start the engine again', onclick: async () => {
@@ -2851,12 +2852,12 @@ function engineSetupBox(engine) {
         ctx.rerenderSetup();
       } }));
     }
-    box.append(buttons,
+    box.append(buttons, el('details', { class: 'mirror', open: setup.mirror === true }, el('summary', { text: 'The download is slow?' }),
       el('p', {},
         el('label', {},
           el('input', { type: 'checkbox', checked: setup.mirror === true, onchange: (event) => { setup.mirror = event.target.checked; } }),
           el('span', { text: ' Download the packages from a mirror (Tsinghua University, China)' }))),
-      el('p', { class: 'hint', text: 'Tick this when the download is slow: on some networks the official server gives well under 1 MB per second however fast the line is. Every file is still checked against the checksum the official site (pypi.org) publishes, so a mirror cannot change a file unnoticed. The mirror sees this computer\'s internet address and which packages it fetches. What is already downloaded is kept either way.' }));
+      el('p', { class: 'hint', text: 'Tick this when the download is slow: on some networks the official server gives well under 1 MB per second however fast the line is. Every file is still checked against the checksum the official site (pypi.org) publishes, so a mirror cannot change a file unnoticed. The mirror sees this computer\'s internet address and which packages it fetches. What is already downloaded is kept either way.' })));
   }
   if (setup.log.length && (run.running || run.endedAt)) {
     const log = el('pre', { id: 'setup-log', class: 'setup-log', tabindex: '0', 'aria-label': 'Output of the setup', text: setup.log.join('\n') });
@@ -2866,7 +2867,34 @@ function engineSetupBox(engine) {
   return box;
 }
 
-export function setupSection() {
+const missingModels = (engine) => (engine.standIn ? [] : Object.entries(engine.models || {}).filter(([, ok]) => !ok).map(([name]) => name));
+
+// "Finish setting up nottee": what is still to do before a meeting can be
+// recorded, in order, at the top of Setup. Shown after the first install and
+// again when an update needs something; null when all is done.
+export function finishCard({ connected, jump }) {
+  if (!status) return null;
+  const { engine } = status;
+  const behind = engine.outdated || [];
+  const models = missingModels(engine);
+  const engineDone = engine.installed && engine.state !== 'setup' && !behind.length && !models.length;
+  if (engineDone && connected) return null;
+  const step = (done, title, ...body) => el('li', { class: `finish-step${done ? ' done' : ''}` }, el('h3', { text: `${done ? '✓ ' : ''}${title}` }), done ? null : body);
+  const why = engine.state === 'setup' ? ''
+    : behind.length ? `This version of nottee needs ${ctx.plural(behind.length, 'package')} in another version: ${behind.join(', ')}. Only what changed is downloaded.`
+      : engine.installed && models.length ? `Missing: ${models.join(', ')}.`
+        : 'It records your calls and writes the transcripts on this computer. About 1.5 GB of packages and 1.6 GB of models are downloaded, once. You can pause and continue, also after a restart. It needs Python 3.11, which nottee\'s installer can put on this computer.';
+  return el('section', { class: 'finish', 'aria-labelledby': 'finish-h' },
+    el('h2', { id: 'finish-h', text: behind.length ? 'Finish the update' : 'Finish setting up nottee' }),
+    el('ol', {},
+      step(engineDone, behind.length ? 'Update the recording engine' : 'Install the recording engine and its models', why && el('p', { text: why }), engineSetupBox(engine)),
+      step(connected, 'Connect your browser',
+        el('p', { text: 'Add the nottee extension to the browser you use for Google Meet. nottee then asks whether to connect it; press Connect.' }),
+        el('div', { class: 'formrow' }, el('button', { class: 'btn', type: 'button', text: 'Show me the browsers', onclick: jump })))));
+}
+
+// `boxShown`: the setup's button and progress are in the card at the top.
+export function setupSection(boxShown = false) {
   const section = el('div', { class: 'v2-setup' }, el('h2', { text: 'Recording' }));
   if (!status) {
     section.append(el('p', { text: 'The recording part of nottee did not answer. Reload this page; if it stays like this, restart nottee.' }));
@@ -2878,7 +2906,7 @@ export function setupSection() {
     section.append(el('p', { class: 'seen', text: engine.state === 'setup' ? 'The recording engine is being installed.'
       : status.setup && status.setup.unfinished ? 'The recording engine is only partly installed. Until the setup has finished, nottee keeps only the captions Meet shows.'
         : 'The recording engine is not installed yet. Until it is, nottee keeps only the captions Meet shows.' }),
-      engineSetupBox(engine),
+      boxShown ? '' : engineSetupBox(engine),
       el('p', { class: 'facts' }, 'It needs Python 3.11 (64-bit) and an NVIDIA graphics driver. The same setup can be run by hand: ', el('code', { text: 'engine\\setup.cmd' }), ' in the nottee folder.'));
     return section;
   }
@@ -2890,7 +2918,7 @@ export function setupSection() {
     if (!engine.standIn) facts.append(el('li', { class: missing.length ? 'seen' : 'seen ok', text: missing.length ? `Missing models: ${missing.join(', ')}. Run engine\\setup.cmd.` : 'Whisper and the speaker models are installed.' }));
   }
   section.append(facts);
-  if (engine.state !== 'ready') { section.append(engineSetupBox(engine)); return section; }
+  if (engine.state !== 'ready') { if (!boxShown) section.append(engineSetupBox(engine)); return section; }
 
   const pick = (kind, label, hint) => {
     const options = (setup.devices && setup.devices[kind]) || [];
@@ -2936,7 +2964,7 @@ export function setupSection() {
       el('p', { class: 'hint', text: 'Play both. If the computer\'s sound is silent, make sure something was playing during the test.' })));
   }
   setTimeout(updateSetupMeters, 0);
-  section.append(el('h3', { text: 'The engine itself' }), el('p', { class: 'facts', text: 'Run the setup again if a package or a model is missing or broken. It keeps what is already there.' }), engineSetupBox(engine));
+  section.append(el('h3', { text: 'The engine itself' }), el('p', { class: 'facts', text: 'Run the setup again if a package or a model is missing or broken. It keeps what is already there.' }), boxShown ? '' : engineSetupBox(engine));
   return section;
 }
 

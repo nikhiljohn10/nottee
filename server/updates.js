@@ -1,12 +1,32 @@
 'use strict';
-// "A newer version is out": asked of GitHub once a day, and only when the
-// owner has ticked it in Settings. Nothing about this PC or its meetings is
-// sent; GitHub sees the request itself, like for any web page. Nothing is
-// downloaded or installed: the window shows a link.
+// Newer versions of nottee: asked of GitHub at every start, when the window
+// is opened again, and once a day while nottee runs. The owner chooses in
+// Settings (config.updates.mode):
+//   'install'  download a newer version, and offer "Update and restart"
+//   'tell'     only say that there is one
+//   'off'      ask nobody
+// Nothing about this PC or its meetings is sent; GitHub sees the request
+// itself, like for any web page.
+//
+// An update is never installed without the owner's click, and not while
+// something is recorded or transcribed. The installer comes from the
+// project's own releases (the address is made here from the version number,
+// never taken from the answer) and is used only when its size and SHA-256 are
+// those GitHub published. It is kept in a folder other accounts cannot reach
+// (see private.js), and update-run.js checks it once more before it runs.
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
 
 const RELEASES_URL = 'https://api.github.com/repos/nikhiljohn10/nottee/releases/latest';
 const PAGE = 'https://github.com/nikhiljohn10/nottee/releases/tag/';
+const FILES = 'https://github.com/nikhiljohn10/nottee/releases/download/';
 const DAY = 24 * 3600 * 1000;
+const HOUR = 3600 * 1000;
+const MAX_SIZE = 500 * 1024 * 1024;
+const MODES = ['install', 'tell', 'off'];
 
 function parse(version) {
   const m = /^v?(\d{1,5})\.(\d{1,5})\.(\d{1,5})$/.exec(String(version || '').trim());
@@ -21,11 +41,32 @@ function newer(candidate, current) {
   return false;
 }
 
-function createUpdates({ getConfig, current, onChange = () => {} }) {
-  const state = { latest: '', checkedAt: '', error: '' };
+const fileName = (version) => `nottee-setup-${version}.exe`;
+
+function hashFile(file) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    fs.createReadStream(file).on('error', reject).on('data', (chunk) => hash.update(chunk)).on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+// `dir` is where installers are kept. `root` is the program folder, `managed`
+// whether the Windows app runs this hub: only then can an update be installed
+// from here. `busy` returns why nottee must not be restarted now, or ''.
+function createUpdates({ getConfig, current, dir, root, managed = false, busy = () => '', onChange = () => {} }) {
+  const state = { latest: '', checkedAt: '', error: '', asset: null, stage: '', percent: 0, downloadError: '' };
   let timer = null;
   let running = null;
-  const enabled = () => Boolean((getConfig().updates || {}).check);
+  let fetching = null;
+  let stopper = new AbortController();
+  // A hub with settings of its own is a test: it asks GitHub nothing.
+  const silent = () => Boolean(process.env.NOTTEE_CONFIG) && !process.env.NOTTEE_RELEASES_URL;
+  const mode = () => { const m = (getConfig().updates || {}).mode; return MODES.includes(m) ? m : 'install'; };
+  const enabled = () => mode() !== 'off';
+  const installed = () => managed && process.platform === 'win32'
+    && fs.existsSync(path.join(root, 'app', 'nottee.exe')) && fs.existsSync(path.join(root, 'unins000.exe'));
+  const target = () => path.join(dir, fileName(state.latest));
+  const resultFile = path.join(dir, 'last.json');
 
   async function ask() {
     try {
@@ -34,43 +75,196 @@ function createUpdates({ getConfig, current, onChange = () => {} }) {
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-      const version = parse((await res.json()).tag_name);
-      if (!version) throw new Error('GitHub named no version');
-      state.latest = version.join('.');
+      const answer = await res.json();
+      const parsed = parse(answer.tag_name);
+      if (!parsed) throw new Error('GitHub named no version');
+      const version = parsed.join('.');
+      if (version !== state.latest) Object.assign(state, { stage: '', percent: 0, downloadError: '' });
+      state.latest = version;
+      const asset = (Array.isArray(answer.assets) ? answer.assets : []).find((a) => a && a.name === fileName(version));
+      const sha256 = (/^sha256:([0-9a-f]{64})$/.exec(String((asset && asset.digest) || '')) || [])[1];
+      state.asset = sha256 && Number.isInteger(asset.size) && asset.size > 0 && asset.size <= MAX_SIZE ? { size: asset.size, sha256 } : null;
       state.error = '';
     } catch (err) {
       state.error = err.message;
     }
     state.checkedAt = new Date().toISOString();
     onChange();
+    if (!state.error && enabled() && newer(state.latest, current) && mode() === 'install' && installed()) download();
   }
 
   function check() {
-    if (!enabled()) return Promise.resolve();
+    if (!enabled() || silent()) return Promise.resolve();
     if (!running) running = ask().finally(() => { running = null; });
     return running;
+  }
+
+  // The window was opened again: worth a question when the last is an hour old.
+  function checkIfOld() {
+    if (Date.now() - (Date.parse(state.checkedAt) || 0) > HOUR) return check();
+    return Promise.resolve();
+  }
+
+  async function good(file) {
+    try {
+      return Boolean(state.asset) && fs.statSync(file).size === state.asset.size && await hashFile(file) === state.asset.sha256;
+    } catch { return false; }
+  }
+
+  function download() {
+    if (!fetching) {
+      const { signal } = stopper;
+      fetching = fetchInstaller(signal).catch((err) => {
+        if (signal.aborted) return;
+        Object.assign(state, { stage: 'failed', downloadError: err.message });
+        onChange();
+      }).finally(() => { fetching = null; });
+    }
+    return fetching;
+  }
+
+  async function fetchInstaller(signal) {
+    if (!state.asset) throw new Error('the release names no installer with a checksum');
+    const { size } = state.asset;
+    const { latest } = state;
+    const file = target();
+    fs.mkdirSync(dir, { recursive: true });
+    if (await good(file)) { Object.assign(state, { stage: 'ready', percent: 100 }); onChange(); return; }
+    Object.assign(state, { stage: 'downloading', percent: 0, downloadError: '' });
+    onChange();
+    const part = `${file}.part`;
+    const base = process.env.NOTTEE_RELEASE_FILES_URL || FILES;
+    const res = await fetch(`${base}v${latest}/${fileName(latest)}`, { headers: { 'User-Agent': 'nottee' }, signal });
+    if (!res.ok || !res.body) throw new Error(`GitHub answered ${res.status}`);
+    const out = await fs.promises.open(part, 'w');
+    try {
+      let done = 0;
+      let quiet;
+      const silence = new AbortController();
+      const wait = () => { clearTimeout(quiet); quiet = setTimeout(() => silence.abort(), 60000); };
+      const stalled = new Promise((resolve, reject) => { silence.signal.addEventListener('abort', () => reject(new Error('the download stopped'))); });
+      const reader = res.body.getReader();
+      try {
+        for (;;) {
+          wait();
+          const { value, done: end } = await Promise.race([reader.read(), stalled]);
+          if (end) break;
+          done += value.length;
+          if (done > size) throw new Error('the file is larger than GitHub said');
+          await out.write(value);
+          const percent = Math.floor((done / size) * 100);
+          if (percent >= state.percent + 5) { state.percent = percent; onChange(); }
+        }
+      } finally {
+        clearTimeout(quiet);
+        reader.cancel().catch(() => {});
+      }
+    } finally { await out.close(); }
+    if (signal.aborted) return;
+    if (!await good(part)) {
+      fs.rmSync(part, { force: true });
+      throw new Error('the file is not the one GitHub published (its checksum differs)');
+    }
+    fs.renameSync(part, file);
+    Object.assign(state, { stage: 'ready', percent: 100 });
+    onChange();
+  }
+
+  // Starts the helper that waits for nottee to end, runs the installer and
+  // starts nottee again. The caller then ends the hub with the exit code the
+  // app knows (UPDATE_EXIT). Throws, with the reason, when it may not.
+  async function install() {
+    const no = (text) => Object.assign(new Error(text), { status: 409 });
+    if (!installed()) throw no('This copy of nottee was not installed with the installer, or its app does not run. Download the new version by hand.');
+    if (state.stage !== 'ready' || !newer(state.latest, current)) throw no('No update is ready.');
+    const reason = busy();
+    if (reason) throw no(reason);
+    const file = target();
+    if (!await good(file)) {
+      Object.assign(state, { stage: '', percent: 0 });
+      download();
+      throw no('The downloaded file was changed or is gone. It is downloaded again.');
+    }
+    const late = busy();   // checking the file took a moment
+    if (late) throw no(late);
+    const job = {
+      file, sha256: state.asset.sha256, version: state.latest, from: current,
+      app: path.join(root, 'app', 'nottee.exe'),
+      everyone: fs.existsSync(path.join(root, 'engine', 'per-user')),
+      wait: [process.pid, process.ppid],
+      result: resultFile,
+    };
+    // Not in the program folder: the installer replaces that.
+    const child = spawn(process.execPath, [path.join(__dirname, 'update-run.js'), JSON.stringify(job)], { cwd: dir, detached: true, stdio: 'ignore', windowsHide: true });
+    await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+    child.unref();
+    return { version: state.latest };
+  }
+
+  // How the last update ended, as update-run.js wrote it.
+  function last() {
+    try {
+      const r = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
+      if (!parse(r.version)) return null;
+      const ok = parse(r.version).join('.') === current;
+      return { version: parse(r.version).join('.'), ok, at: String(r.at || ''), text: ok ? '' : String(r.text || '').slice(0, 300) };
+    } catch { return null; }
+  }
+
+  // Installers of this version and older ones have done their work.
+  function tidy() {
+    let names;
+    try { names = fs.readdirSync(dir); } catch { return; }
+    for (const name of names) {
+      const m = /^nottee-setup-(\d+\.\d+\.\d+)\.exe(\.part)?$/.exec(name);
+      if (m && (m[2] || !newer(m[1], current))) { try { fs.rmSync(path.join(dir, name)); } catch { /* still in use: next time */ } }
+    }
   }
 
   // Follow the setting: at the start of the hub and after it was changed.
   function apply() {
     clearInterval(timer);
     timer = null;
-    if (!enabled()) { Object.assign(state, { latest: '', checkedAt: '', error: '' }); return; }
+    if (mode() !== 'install') { stopper.abort(); stopper = new AbortController(); Object.assign(state, { stage: '', percent: 0, downloadError: '' }); }
+    if (!enabled()) { Object.assign(state, { latest: '', checkedAt: '', error: '', asset: null }); return; }
     timer = setInterval(check, DAY);
     timer.unref();
     check();
   }
 
-  // The address is made here from the version number, never taken from the answer.
   const view = () => ({
+    mode: mode(),
     enabled: enabled(),
     current,
     checkedAt: state.checkedAt,
     error: state.error,
-    available: enabled() && newer(state.latest, current) ? { version: state.latest, url: `${PAGE}v${state.latest}` } : null,
+    canInstall: installed(),
+    // Windows asks for administrator rights at an update of such an install.
+    everyone: fs.existsSync(path.join(root, 'engine', 'per-user')),
+    last: last(),
+    available: enabled() && newer(state.latest, current)
+      ? { version: state.latest, url: `${PAGE}v${state.latest}`, stage: state.stage, percent: state.percent, error: state.downloadError } : null,
   });
+  const ready = () => (enabled() && state.stage === 'ready' && newer(state.latest, current) ? state.latest : '');
+  // True once, at the first start after an update that went through.
+  function takeFollowUp() {
+    const r = last();
+    if (!r || !r.ok) return false;
+    try {
+      const all = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
+      if (all.followed) return false;
+      fs.writeFileSync(resultFile, JSON.stringify({ ...all, followed: true }));
+      return true;
+    } catch { return false; }
+  }
+  const forgetLast = () => { try { fs.rmSync(resultFile, { force: true }); } catch { /* shown once more */ } };
 
-  return { apply, check, view, stop: () => clearInterval(timer) };
+  tidy();
+  return { apply, check, checkIfOld, view, ready, install, forgetLast, takeFollowUp, stop: () => { clearInterval(timer); stopper.abort(); } };
 }
 
-module.exports = { createUpdates, newer };
+// The hub ends with this code when an update waits for it: the app then
+// quits instead of starting the hub again (app/Hub.cs).
+const UPDATE_EXIT = 75;
+
+module.exports = { createUpdates, newer, hashFile, MODES, UPDATE_EXIT };

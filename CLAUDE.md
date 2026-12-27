@@ -91,7 +91,9 @@ server/backup.js    backup and restore: the three checks, the copy, the manifest
 server/v2.js        v2 on the hub: engine process, recording, transcription queue,
                     labels, people, retention, /api/v2 routes
 server/minutes.js   minutes of a meeting: the draft, the approval
-server/updates.js   the check for a newer version (off by default)
+server/updates.js   newer versions: the check, the download, the start of an update
+server/update-run.js   the helper that runs the installer after nottee has closed
+server/public/updates.js   the update line in the side bar and its setting
 server/v2view.js    reads a recorded meeting in the shape v1 code expects; no engine needed
 server/public/minutes.js, actions.js   the minutes part of both readers; the Actions page
 server/public/v2.js v2 GUI: recording bar, waveform reader, People, Setup, Settings
@@ -270,13 +272,31 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   itself (`hubHoldsKey()` in `server/config.js`; `--open` does the same).
 - Too long minutes are refused, never cut.
 
-### Update check
-- `config.updates.check` is off by default and only the owner's tick in
-  Settings switches it on. While it is off no request is made.
-- It sends nothing but the request, downloads and installs nothing, and the
-  link it shows is built from the version number, never taken from the
-  answer (`server/updates.js`). `NOTTEE_RELEASES_URL` replaces GitHub's
-  address in tests.
+### Updates
+- The owner asked for this on 27 December 2026: check at every start, download,
+  one click to install. `config.updates.mode` is `install` (default), `tell` or
+  `off`; with `off` no request is made. The privacy page, the README and the
+  website say so: keep them true.
+- **Never install without the owner's click**, and not while anything is
+  recorded, transcribed, set up or backed up (`busy` in `server/index.js`).
+- The addresses are built from the version number, never taken from GitHub's
+  answer. The installer is used only when its size and SHA-256 are those the
+  release names; `server/update-run.js` hashes it again right before it runs. It
+  lies in `updates\` next to the hub's key, a folder closed to other accounts.
+- How it runs: `updates.install()` starts `update-run.js` on its own, the hub
+  leaves with exit code 75 (`UPDATE_EXIT`), `app/Hub.cs` sees it and quits, the
+  helper waits for both, runs the installer with `/SILENT`, writes
+  `last.json` and starts nottee again, also when the installer failed.
+  Nothing here runs elevated; the installer asks Windows itself.
+- **The engine follows:** `outdated()` in `server/v2.js` compares the pinned
+  packages with those installed. `followUpdate()` runs the setup once, at the
+  first start after an update; the question before the update says so. At any
+  other time the owner is asked first.
+- Tests: a hub with `NOTTEE_CONFIG` set asks GitHub nothing unless
+  `NOTTEE_RELEASES_URL` is set. `NOTTEE_RELEASE_FILES_URL` replaces the address
+  of the files. `test/setup.test.js` covers the engine's part.
+- Releases must carry `nottee-setup-<version>.exe` under exactly that name:
+  installed copies look for it.
 
 ### Extension
 - Edit only `extension/src/` and the two manifests, then run
@@ -480,6 +500,13 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
   page, as a temporary add-on.
 
 **Can be done without a call.**
+- A one-click update from GitHub itself, and of an install for all users (the
+  administrator prompt, and refusing it). On 27 December 2026 a test copy for
+  one user updated itself from a stand-in for GitHub, 1.8.9 to 1.9.0.
+- The engine really updated after an update of nottee (stand-in setup only).
+- The Firefox extension from addons.mozilla.org: submitted on 27 December 2026
+  (1.4.2), waiting for Mozilla. Then: install it from there in Firefox and
+  connect it to an installed nottee 1.8.1.
 - A real Google Drive upload (only the local stand-in).
 - `start-nottee.cmd` on Windows.
 - Nottee starting at a real login (the menu item was switched on and off).

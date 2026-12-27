@@ -915,6 +915,20 @@ hands meetings only to that hub. The design and what was checked are in
   browser that was paired and then had its extension removed and loaded
   again (it gets a new name and has to be paired again).
 
+### Added on 27 December 2026: one flow for setup and updates (version 1.9.0)
+
+The owner asked for updates from inside nottee and proposed an installer of
+nottee's own for the engine and the updates. Decided together: the installer
+stays (rights, uninstall and shortcuts are solved there), and nottee leads
+through everything after it. How it works is in `CLAUDE.md` under "Updates".
+
+- **Verified:** hub tests; the engine's follow-up with a stand-in setup; the
+  engine of the second PC is seen as up to date (35 packages); an installed
+  test copy updated itself from 1.8.9 to 1.9.0 in 15 seconds after the click,
+  with its meeting and settings kept, and refused while a meeting was live.
+- **Not verified:** GitHub itself as the source, an install for all users,
+  an update that brings new engine packages.
+
 ### Added on 27 December 2026: the browser is connected with one click (version 1.8.0, extension 1.4.0)
 
 The owner found the pairing code inconvenient. The extension now reaches

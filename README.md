@@ -212,7 +212,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.8.1.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.9.0.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -253,6 +253,15 @@ app\build-installer.cmd
   setup, which runs without administrator rights, builds its Python
   environment in each user's own profile
   (`%LOCALAPPDATA%\nottee\engine`, about 3 GB per user).
+- **nottee updates itself with one click.** It asks GitHub for the newest
+  version when it starts, when you open its window and once a day, downloads
+  a newer installer, and checks it against the SHA-256 GitHub publishes. Then
+  the side bar shows **Update and restart**. Nothing is installed without
+  that click, and not during a recording or a transcription. If the new
+  version needs newer packages or models for the recording engine, nottee
+  downloads only those afterwards. In an install for all users Windows asks
+  for administrator permission each time. Settings has "Only tell me" and
+  "Do not check".
 - **An update does not ask again.** It installs the way, and into the folder,
   of the copy it finds. For a silent install, `/CURRENTUSER` or `/ALLUSERS`
   chooses; without either it is for the current user.

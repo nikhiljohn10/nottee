@@ -43,7 +43,8 @@ function home() {
 //   1  versions 1.0 to 1.2.1 (no settingsVersion in the file; 1.0 and 1.1
 //      also held `mode`, the switch to a captions-only mode that is gone)
 //   2  version 1.3.0: settingsVersion, backup
-const SETTINGS_VERSION = 2;
+//   3  version 1.9.0: updates.mode in the place of updates.check
+const SETTINGS_VERSION = 3;
 
 // Bring settings read from a file (this PC's, or a backup's) to the current
 // format. Returns a new object; `from` is the format they were in.
@@ -57,6 +58,11 @@ function migrate(stored) {
     // made again once (see index.js).
     if (config.mode === 'captions') config.wasCaptionsMode = true;
     if ('mode' in config) { delete config.mode; notes.push('The switch to a captions-only mode no longer exists.'); }
+  }
+  if (from < 3 && config.updates && typeof config.updates === 'object') {
+    // "Tell me when a newer nottee is out" was off unless ticked, and saved as
+    // off with every other setting, so its "off" says nothing about a wish.
+    delete config.updates.check;
   }
   // Settings from a newer nottee keep their number, so going back to that
   // version finds them as it left them.
@@ -99,10 +105,10 @@ function defaults() {
     backup: {
       dir: '',
     },
-    // Ask GitHub once a day whether a newer nottee is out. Off until the
-    // owner ticks it: nottee contacts nobody by itself.
+    // Newer versions: 'install' (download, and offer to install), 'tell'
+    // (only say so) or 'off' (GitHub is not asked). See updates.js.
     updates: {
-      check: false,
+      mode: 'install',
     },
     drive: {
       enabled: false,
@@ -174,7 +180,7 @@ function publicView(config) {
     staleMinutes: config.staleMinutes,
     settingsVersion: config.settingsVersion,
     backup: { dir: (config.backup && config.backup.dir) || '' },
-    updates: { check: Boolean(config.updates && config.updates.check) },
+    updates: { mode: (config.updates && config.updates.mode) || 'install' },
     engine: { ...config.engine },
     drive: {
       enabled: config.drive.enabled,

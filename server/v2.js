@@ -71,6 +71,33 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   const engineConfig = () => ({ ...configFile.defaults().engine, ...(getConfig().engine || {}) });
   const enginePort = () => Number(process.env.NOTTEE_ENGINE_PORT) || Number(engineConfig().port) || 4318;
   const installed = () => fs.existsSync(python) && !unfinished();
+
+  // The packages this version of nottee pins and the engine does not have at
+  // that version: after an update of nottee the engine may be behind. Read
+  // from the folders pip leaves next to every package it installed.
+  const plainName = (name) => name.toLowerCase().replace(/[-_.]+/g, '-');
+  let behind = null;   // null: not looked yet; forgotten when a setup ends
+  function outdated() {
+    if (!installed()) return [];
+    if (behind) return behind;
+    const has = new Map();
+    try {
+      for (const name of fs.readdirSync(path.join(path.dirname(python), '..', 'Lib', 'site-packages'))) {
+        const m = /^(.+)-([^-]+)\.dist-info$/.exec(name);
+        if (m) has.set(plainName(m[1]), m[2]);
+      }
+    } catch { /* another kind of environment (a test): nothing to compare */ }
+    behind = [];
+    if (!has.size) return behind;
+    for (const file of ['requirements-tools.txt', 'requirements.txt', 'requirements-gpu.txt']) {
+      let text;
+      try { text = fs.readFileSync(path.join(path.dirname(setupScript), file), 'utf8'); } catch { continue; }
+      for (const [, name, version] of text.matchAll(/^([A-Za-z0-9_.-]+)\s*==\s*([^\s;\\]+)/gm)) {
+        if (has.get(plainName(name)) !== version) behind.push(name);
+      }
+    }
+    return behind;
+  }
   const audioDir = (id) => {
     if (!Store.validId(id)) throw Object.assign(new Error('Invalid meeting id'), { status: 400 });
     return path.join(store.dataDir, 'audio', id);
@@ -1271,6 +1298,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       engine: {
         state: setupRun.running ? 'setup' : engine.state,
         installed: installed(),
+        // Names of packages this version needs in a newer version.
+        outdated: setupRun.running ? [] : outdated(),
         error: engine.error,
         gpu: engine.health && engine.health.gpu,
         models: engine.health && engine.health.models,
@@ -1573,6 +1602,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       setupRun.endedAt = new Date().toISOString();
       clearInterval(track.timer);
       setupRun.progress = null;
+      behind = null;
       const stopped = [...setupRun.lines].reverse().find((line) => line.startsWith('STOPPED:'));
       setupRun.error = code === 0 ? '' : setupRun.stopped ? 'The setup is paused.' : (message || (stopped ? stopped.replace(/^STOPPED:\s*/, '') : `The setup ended with code ${code}.`));
       if (closed) return;
@@ -1909,6 +1939,15 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   // After a restore the people and the recordings on disk have changed under
   // a running engine: start it afresh so it reads them again.
+  // After an update of nottee the owner agreed to: bring the engine to the
+  // packages and models this version needs. Only an engine that is there is
+  // updated, and only when something is missing.
+  async function followUpdate() {
+    if (closed || !outdated().length) return false;
+    await startSetup({ models: true, mirror: false });
+    return true;
+  }
+
   async function restartEngine() {
     if (!installed() || setupRun.running || closed) return;
     try { await stopEngine(); } catch { /* it was not running */ }
@@ -1917,7 +1956,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     broadcast({ type: 'v2:status' });
   }
 
-  return { api, close, statusView, queueTranscription, applyRetention, engine, recording, busy, engineInfo, restartEngine };
+  return { api, close, statusView, queueTranscription, applyRetention, engine, recording, busy, engineInfo, restartEngine, followUpdate };
 }
 
 module.exports = { createV2 };

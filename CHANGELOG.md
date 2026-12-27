@@ -8,6 +8,28 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.9.0 - 2026-12-27
+
+### Added
+- **nottee updates itself with one click.** It looks for a new version when it
+  starts, when you open its window and once a day, downloads it, checks it,
+  and shows **Update and restart**. Nothing is installed without that click,
+  and not while something is recorded or transcribed. This version itself
+  still has to be installed by hand.
+- **The recording engine follows an update.** When a new version needs newer
+  packages or models, nottee downloads only those after the update. Until now
+  nothing said that the engine was behind.
+- **"Finish setting up nottee".** After the first install one card on the
+  Setup page leads through what is left: the recording engine with its
+  models, and connecting the browser.
+
+### Changed
+- **nottee now asks GitHub for new versions unless you switch it off.** Until
+  now that was off unless you ticked it. The setting "Tell me when a newer
+  nottee is out" is replaced by three choices: download and offer to install
+  (the default, also after this update), only tell me, or do not check.
+  Nothing about you or your meetings is sent.
+
 ## 1.8.1 - 2026-12-27
 
 ### Changed

@@ -8,6 +8,7 @@
 import * as v2 from './v2.js';
 import * as actions from './actions.js';
 import * as connect from './connect.js';
+import * as updates from './updates.js';
 import { init as initMinutes, minutesSection } from './minutes.js';
 
 const VOICE_COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];
@@ -31,7 +32,6 @@ const main = document.getElementById('main');
 const listEl = document.getElementById('list');
 const searchEl = document.getElementById('search');
 const hubLine = document.getElementById('hub-line');
-const updateLine = document.getElementById('update-line');
 const toastEl = document.getElementById('toast');
 
 function h(tag, attrs = {}, ...kids) {
@@ -181,10 +181,7 @@ function renderHubLine() {
   else if (s.live) hubLine.textContent = `Capturing ${plural(s.live, 'meeting')} right now.`;
   else if (seen.length) hubLine.textContent = `Extension connected (${seen.map(([name]) => name).join(', ')}). Waiting for your next meeting.`;
   else hubLine.textContent = 'No browser extension has checked in yet.';
-  // Only when the owner switched the check on in Settings.
-  const update = state.updates && state.updates.available;
-  updateLine.hidden = !update;
-  updateLine.replaceChildren(...(update ? [`nottee ${update.version} is out. `, h('a', { href: update.url, target: '_blank', rel: 'noopener', text: 'See what is new and download it' })] : []));
+  updates.renderLine();
 }
 
 /* ---------- reader ---------- */
@@ -408,7 +405,7 @@ function renderSetup() {
         : 'In the page that opens: switch on Developer mode (top right), choose Load unpacked, and paste the folder path.'));
   };
   const browsersBlock = [
-    h('h2', { text: 'Browsers on this computer' }),
+    h('h2', { id: 'browsers-h', text: 'Browsers on this computer' }),
     found.length ? h('ul', { class: 'browsers' }, found.map(browserItem)) : h('p', { class: 'seen', text: 'No browser was found in the usual places. The steps below work in any of them.' }),
     h('p', { class: 'facts', text: 'nottee cannot add its extension to a browser by itself. Chrome, Edge and Firefox allow that only for extensions from their own stores, and nottee is not in them. The buttons open the right page; the last clicks are yours.' }),
   ];
@@ -438,11 +435,13 @@ function renderSetup() {
         h('button', { class: 'btn', type: 'button', text: 'Copy the code', onclick: () => copy(state.pairCode.code, 'pairing code') })),
     ] : []),
   ];
+  const finish = v2.finishCard({ connected: pairedList.length > 0, jump: () => document.getElementById('browsers-h').scrollIntoView({ behavior: 'smooth' }) }); // v2 hook
   main.replaceChildren(h('div', { class: 'page doc', 'data-page': 'setup' },
     h('a', { class: 'back', href: '#/', text: 'All meetings' }),
     h('h1', { text: 'Setup' }),
     h('p', { class: 'lede', text: 'nottee has three parts. This hub keeps your transcripts. A small browser extension tells it when a Google Meet starts and ends and hands over the live captions. The recording engine records the meeting and writes the transcript on this computer. Nothing leaves your computer unless you connect Google Drive.' }),
 
+    finish,
     browsersBlock,
     pairBlock,
 
@@ -467,7 +466,7 @@ function renderSetup() {
     h('h2', { text: 'Then just join a meeting' }),
     h('p', { text: 'When you join a Google Meet, nottee switches captions on, shows a small “nottee is capturing” note in the tab, and starts recording. The captions appear in this window while people talk. When you leave, the recording is transcribed and saved as a Markdown file.' }),
     h('p', {}, 'Transcripts are stored in ', h('span', { class: 'path', text: (state.status && state.status.transcriptsDir) || '' })),
-    v2.setupSection(), // v2 hook
+    v2.setupSection(Boolean(finish)), // v2 hook
   ));
 }
 
@@ -488,15 +487,6 @@ function typedSettings(saved) {
     else if (field.value !== field.defaultValue) typed.set(field.id, field.value);
   }
   return typed;
-}
-
-// What the last check for a newer version found, for the Settings page.
-function updateState() {
-  const u = state.updates;
-  if (!u || !u.enabled) return u ? `This is nottee ${u.current}.` : '';
-  if (u.error) return `This is nottee ${u.current}. The last check failed: ${u.error}.`;
-  if (u.available) return `This is nottee ${u.current}. Version ${u.available.version} is out.`;
-  return u.checkedAt ? `This is nottee ${u.current}, the newest version (checked ${ago(u.checkedAt)}).` : `This is nottee ${u.current}. Checking…`;
 }
 
 function renderSettings(saved) {
@@ -525,17 +515,14 @@ function renderSettings(saved) {
       mirrorDir: event.target.querySelector('#mirrorDir').value,
       dataDir: event.target.querySelector('#dataDir').value,
       staleMinutes: Number(event.target.querySelector('#stale').value),
-      checkUpdates: event.target.querySelector('#checkUpdates').checked,
+      updateMode: event.target.querySelector('#updateMode').value,
     });
   } },
     field('myName', 'Your name', 'Meet labels your own captions “You”. nottee writes this name instead.', text('myName', s.myName)),
     field('mirrorDir', 'Also copy finished transcripts to', 'Optional. Point this at a Google Drive for desktop, OneDrive or Dropbox folder and every transcript syncs to the cloud with no further setup.', text('mirrorDir', s.mirrorDir, { placeholder: 'G:\\My Drive\\nottee' })),
     field('dataDir', 'Data folder', 'Where nottee keeps its records and Markdown transcripts.', text('dataDir', s.dataDir)),
     field('stale', 'Close a meeting after this many silent minutes', 'A safety net for when the browser crashes mid-meeting.', h('input', { id: 'stale', type: 'number', min: '1', max: '240', value: String(s.staleMinutes) })),
-    h('div', { class: 'field' },
-      h('label', { class: 'check' }, h('input', { id: 'checkUpdates', type: 'checkbox', checked: Boolean(s.updates && s.updates.check) }), 'Tell me when a newer nottee is out'),
-      h('small', { text: 'Asks GitHub once a day for the newest version number. Nothing about you or your meetings is sent, and nothing is downloaded or installed.' }),
-      h('small', { id: 'update-state', text: updateState() })),
+    updates.settingsField((s.updates && s.updates.mode) || 'install'),
     h('div', { class: 'formrow' }, h('button', { class: 'btn primary', type: 'submit', text: 'Save settings' })),
   );
 
@@ -837,7 +824,7 @@ function listen() {
       else if (typeof event.type === 'string' && event.type.startsWith('backup:')) onBackupEvent(event);
       else if (event.type === 'update') {
         // The check for a newer version has an answer.
-        loadSettings().then(() => { const line = document.getElementById('update-state'); if (line) line.textContent = updateState(); }).catch(() => {});
+        loadSettings().then(() => updates.refreshState()).catch(() => {});
       }
       else if (event.type === 'pair-request') connect.check();
       else if (event.type === 'paired') {
@@ -870,12 +857,14 @@ const showing = (page) => Boolean(main.querySelector(`[data-page="${page}"]`));
 const context = { h, api, toast, state, main, plural };
 actions.init(context);
 connect.init(context);
+updates.init(context);
 initMinutes(context);
 v2.init({ minutesSection, h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, rerenderSettings: (saved) => { if (showing('settings')) renderSettings(saved); }, rerenderSetup: () => { if (showing('setup')) renderSetup(); } });
 
 (async function start() {
   try {
     await Promise.all([loadList(), loadSettings()]);
+    updates.greet();
     // A page that cannot be drawn must not keep the live updates away.
     await route().catch((err) => toast(err.message));
     listen();

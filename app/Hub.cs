@@ -54,6 +54,15 @@ public sealed class Hub
     public HubStatus Status { get; private set; } = HubStatus.Starting;
     public bool Owned { get; private set; }
     public event Action<HubStatus>? Changed;
+    // The hub ended because the owner clicked "Update and restart": an
+    // installer waits for this app to end, and starts it again afterwards.
+    public event Action? UpdateWaits;
+    // A newer version is downloaded and waits for the owner's click.
+    public event Action<string>? UpdateReady;
+    // UPDATE_EXIT in server/updates.js.
+    private const int UpdateExit = 75;
+    private bool _updating;
+    private string _toldUpdate = "";
 
     public Hub(Paths paths, Log log)
     {
@@ -109,6 +118,7 @@ public sealed class Hub
 
     private async Task PollAsync()
     {
+        if (_updating) return;
         if (_startAgain)
         {
             _startAgain = false;
@@ -137,7 +147,16 @@ public sealed class Hub
         // A hub this app did not start, which answered before: the same few
         // missed answers before it counts as gone and one is started here.
         if (child == null && Status.Up && _misses < MissesBeforeDown) return;
+        var update = false;
+        try { update = child != null && child.ExitCode == UpdateExit; } catch { }
         if (child != null) NoteExit(child);
+        if (update && !_quitting)
+        {
+            _updating = true;
+            _log.Write("the hub left for an update: quitting, the installer starts nottee again");
+            UpdateWaits?.Invoke();
+            return;
+        }
         if (!_quitting) Relaunch();
     }
 
@@ -282,6 +301,12 @@ public sealed class Hub
             var proof = key == "" ? "" : Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(nonce))).ToLowerInvariant();
             if (proof == "" || Text(health.RootElement, "proof") != proof)
                 return new HubStatus(HubKind.Down, "nottee is not running", $"A program answers on port {_paths.Port} that is not this user's nottee (it does not hold nottee's key).", false, "", true);
+            var ready = Text(health.RootElement, "updateReady");
+            if (ready != "" && ready != _toldUpdate)
+            {
+                _toldUpdate = ready;
+                UpdateReady?.Invoke(ready);
+            }
             using var v2 = JsonDocument.Parse(await _http.GetStringAsync("/api/v2/status", _stop.Token));
             var status = Describe(v2.RootElement);
             // Never silently: with the window closed, the tray icon says when a

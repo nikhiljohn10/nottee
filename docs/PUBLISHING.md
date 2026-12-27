@@ -152,6 +152,12 @@ developer. **So never delete a submission there:** upload a new version to it.
 nottee 1.8.1 or newer is needed, because the connector lets in only the id in
 `connector/firefox.json`; name that version in the notes to the reviewer.
 
+**Submitted to addons.mozilla.org by the owner on 27 December 2026,** as a
+public listing. Not published yet: Mozilla sends an email, within 24 hours or
+later when a person reviews it. Once it is out, the texts that say nottee is
+in no store have to change (README, the guide, the Setup page in
+`server/public/app.js`).
+
 ## Texts for the Chrome Web Store
 
 **Name:** nottee: Google Meet transcripts

@@ -19,7 +19,7 @@ const { createV2 } = require('./v2');
 const browsers = require('./browsers');
 const backup = require('./backup');
 const minutes = require('./minutes');
-const { createUpdates } = require('./updates');
+const { createUpdates, MODES, UPDATE_EXIT } = require('./updates');
 
 const VERSION = require('../package.json').version;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -182,8 +182,6 @@ function createHub() {
     });
   }
 
-  const updates = createUpdates({ getConfig, current: VERSION, onChange: () => broadcast({ type: 'update' }) });
-  updates.apply();
 
   const staleTimer = setInterval(() => {
     // A failed write here must not end the hub, and a recording with it.
@@ -292,6 +290,22 @@ function createHub() {
       console.error(`[nottee] The folder with nottee's keys could not be closed to other accounts of this PC: ${err.message}`);
     }
   }
+  const updates = createUpdates({
+    getConfig,
+    current: VERSION,
+    dir: path.join(path.dirname(keyFile), 'updates'),
+    root: configFile.ROOT,
+    managed: process.argv.includes('--managed'),
+    busy: () => {
+      const reason = v2.busy() || (backupJob.running ? 'A backup or a restore is running.' : '')
+        || (store.list().some((m) => m.status === 'live') ? 'A meeting is going on.' : '');
+      return reason && `${reason} Update nottee when that has ended.`;
+    },
+    onChange: () => broadcast({ type: 'update' }),
+  });
+  updates.apply();
+  let leaveForUpdate = () => {};
+  const onUpdateExit = (leave) => { leaveForUpdate = () => leave(UPDATE_EXIT); };
   const key = (() => {
     const read = () => { try { const k = fs.readFileSync(keyFile, 'utf8').trim(); return /^[0-9a-f]{64}$/.test(k) ? k : ''; } catch { return ''; } };
     let found = read();
@@ -494,6 +508,8 @@ function createHub() {
       // and whether one that is not tried to hand over a meeting in the
       // last ten minutes (that meeting is not being recorded).
       pairedExtensions: paired.length,
+      // The version that is downloaded and waits for the owner's click.
+      updateReady: updates.ready(),
       unpairedPush: Date.now() - pairing.refusedAt < 600000 ? new Date(pairing.refusedAt).toISOString() : '',
     };
   }
@@ -531,7 +547,7 @@ function createHub() {
       if (dir && !path.isAbsolute(dir)) errors.push('Write the backup folder as a full path with its drive letter, for example E:\\Backups.');
       else next.backup = { ...(next.backup || {}), dir: dir ? path.resolve(dir) : '' };
     }
-    if (typeof patch.checkUpdates === 'boolean') next.updates = { ...(next.updates || {}), check: patch.checkUpdates };
+    if (MODES.includes(patch.updateMode)) next.updates = { ...(next.updates || {}), mode: patch.updateMode };
     let reopen = false;
     if (typeof patch.dataDir === 'string' && patch.dataDir.trim() && path.resolve(patch.dataDir.trim()) !== config.dataDir) {
       const dir = path.resolve(patch.dataDir.trim());
@@ -563,7 +579,7 @@ function createHub() {
     }
     if (errors.length) throw Object.assign(new Error(errors.join(' ')), { status: 400 });
     saveConfig(next);
-    if (typeof patch.checkUpdates === 'boolean') updates.apply();
+    if (MODES.includes(patch.updateMode)) updates.apply();
     if (reopen) {
       store.open(next.dataDir);
       broadcast({ type: 'reloaded' });
@@ -589,7 +605,7 @@ function createHub() {
 
     if (parts[0] === 'health' && method === 'GET') {
       // Without the key: that the hub is there, not where its folders are.
-      const { transcriptsDir, mirrorError, pairedExtensions, unpairedPush, ...open } = status();
+      const { transcriptsDir, mirrorError, pairedExtensions, unpairedPush, updateReady, ...open } = status();
       // Whoever holds the key can check that this is the hub that holds it
       // too, and not another program that took the port.
       const nonce = url.searchParams.get('nonce') || '';
@@ -601,7 +617,7 @@ function createHub() {
         open.paired = Boolean(entry);
         if (entry && /^[0-9a-f]{16,64}$/.test(nonce)) open.extProof = sign(entry.key, nonce);
       }
-      return send(res, 200, hasKey(req) ? { ...open, transcriptsDir, mirrorError, pairedExtensions, unpairedPush } : open);
+      return send(res, 200, hasKey(req) ? { ...open, transcriptsDir, mirrorError, pairedExtensions, unpairedPush, updateReady } : open);
     }
     // The app asks for this to open nottee in the default browser, and a
     // paired extension for its "Open transcripts" button.
@@ -631,6 +647,20 @@ function createHub() {
       paired = paired.filter((p) => p.id !== parts[1]);
       if (paired.length !== before) { savePaired(); broadcast({ type: 'paired' }); }
       return send(res, 200, { ok: true, removed: before - paired.length });
+    }
+
+    if (parts[0] === 'update' && method === 'POST') {
+      const input = await readJson(req, 4096);
+      // The window came to the front ("soft"), or "Check now".
+      if (parts[1] === 'check') { await (input.soft === true ? updates.checkIfOld() : updates.check()); return send(res, 200, { updates: updates.view() }); }
+      if (parts[1] === 'seen') { updates.forgetLast(); return send(res, 200, { ok: true }); }
+      if (parts[1] === 'install') {
+        const answer = await updates.install();
+        send(res, 202, answer);
+        // The app sees this exit code and quits; the installer waits for both.
+        setTimeout(() => leaveForUpdate(), 300);
+        return undefined;
+      }
     }
 
     // Everything v2 (recording, Whisper, speakers) lives behind /api/v2.
@@ -874,7 +904,7 @@ function createHub() {
     server.close();
     return v2.close();
   };
-  return { server, store, drive, v2, getConfig, close, ingestLimit, key, keyFile, enterUrl, pairCode };
+  return { server, store, drive, v2, getConfig, close, ingestLimit, key, keyFile, enterUrl, pairCode, updates, onUpdateExit };
 }
 
 function escapeHtml(s) {
@@ -924,14 +954,19 @@ if (require.main === module) {
   });
   // Ctrl+C: close a running recording properly before leaving.
   let leaving = false;
-  const leave = () => {
+  const leave = (code = 0) => {
     if (leaving) return;
     leaving = true;
-    Promise.resolve(hub.close()).catch(() => {}).finally(() => process.exit(0));
-    setTimeout(() => process.exit(0), 8000).unref();
+    Promise.resolve(hub.close()).catch(() => {}).finally(() => process.exit(code));
+    setTimeout(() => process.exit(code), 8000).unref();
   };
-  process.on('SIGINT', leave);
-  process.on('SIGTERM', leave);
+  hub.onUpdateExit(leave);
+  // The first start after an update: the owner's yes covered the engine too.
+  if (hub.updates.takeFollowUp()) {
+    setTimeout(() => hub.v2.followUpdate().catch((err) => console.error(`[nottee] The recording engine could not be updated: ${err.message}`)), 2000);
+  }
+  process.on('SIGINT', () => leave());
+  process.on('SIGTERM', () => leave());
   // A rejected promise nobody caught would end the hub, and a recording in
   // progress with it. Say what happened and carry on.
   process.on('unhandledRejection', (reason) => {
@@ -941,8 +976,8 @@ if (require.main === module) {
   // open. When it closes, because the app quit or died, leave the same way as
   // on Ctrl+C, so a running recording is closed properly.
   if (process.argv.includes('--managed')) {
-    process.stdin.on('end', leave);
-    process.stdin.on('error', leave);
+    process.stdin.on('end', () => leave());
+    process.stdin.on('error', () => leave());
     process.stdin.resume();
   }
   hub.server.listen(port, '127.0.0.1', () => {
