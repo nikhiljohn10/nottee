@@ -47,6 +47,23 @@ button, input, select { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--action); outline-offset: 2px; border-radius: 3px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+/* Scroll bars: a slim rounded thumb and nothing else, so no arrow or track
+   is cut off by the window's buttons or its round corners. The see-through
+   border keeps it easy to grab. Not with a contrast theme: Windows' own
+   colours count there. */
+@media (forced-colors: none) {
+  ::-webkit-scrollbar { width: 14px; height: 14px; }
+  ::-webkit-scrollbar-track { background: transparent; margin: 4px; }
+  ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-button { display: none; }
+  ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--ink) 40%, var(--paper)) content-box; border: 4px solid transparent; border-radius: 7px; min-height: 48px; min-width: 48px; }
+  ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--ink) 60%, var(--paper)); border-width: 3px; }
+  ::-webkit-scrollbar-thumb:active { background-color: var(--action); border-width: 3px; }
+  @supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink) 40%, var(--paper)) transparent; }
+  }
+}
+
 .shell { display: grid; grid-template-columns: minmax(17rem, 21.5rem) 1fr; height: 100%; }
 
 /* ---------- left rail ---------- */
@@ -500,7 +517,7 @@ dialog.connect .formrow { margin-top: 1rem; }
 .mirror summary { cursor: pointer; color: var(--muted); font-size: var(--s2); }
 
 /* ---------- the tabs of Settings ---------- */
-.tabs { display: flex; gap: clamp(0.9rem, 2vw, 1.5rem); margin: 1.25rem 0 0; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: thin; }
+.tabs { display: flex; gap: clamp(0.9rem, 2vw, 1.5rem); margin: 1.25rem 0 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
 .tab { flex: none; display: flex; align-items: center; gap: 0.4rem; padding: 0.6rem 0.1rem; background: none; border: 0; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 600; white-space: nowrap; cursor: pointer; }
 .tab:hover { color: var(--ink); }
 .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--action); }
@@ -545,4 +562,14 @@ dialog.connect .formrow { margin-top: 1rem; }
   body.reading .rail :is(.search, .list, .rec-hint, .hub-line:not(.warn, .update-line, .work-line)) { display: none; }
   .rail-head { padding-top: 0.9rem; }
   body.reading .nav-home { display: inline; }
+}
+
+/* ---------- the page as the top of the app's window (frame.js) ---------- */
+.own-bar .rail-head { min-height: var(--bar); align-items: center; padding-block: 0.3rem; margin-bottom: 0.6rem; }
+.own-bar .wordmark { font-size: 1.2rem; }
+.own-bar .main { margin-top: var(--bar); }
+.own-bar .page { padding-top: 1rem; }
+@media (max-width: 720px) {
+  .own-bar .rail-head { padding-right: calc(var(--bar-right) + 0.5rem); }
+  .own-bar .main { margin-top: 0; }
 }

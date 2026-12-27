@@ -350,6 +350,9 @@ public partial class App : Application
             case "show":
                 _window!.BringToFront();
                 return "visible=" + _window.AppWindow.IsVisible;
+            case "frame-dark":
+            case "frame-light":
+                return await _window!.ShowFrameAsync(command == "frame-dark", Path.Combine(_selfTestDir, command + ".png"));
             case "tiny":
                 return await _window!.TryTinyAsync();
             case "autostart-toggle":

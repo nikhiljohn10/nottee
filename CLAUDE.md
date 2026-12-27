@@ -86,6 +86,7 @@ test/e2e/           Playwright runner and the simulated Meet page
 server/private.js   closes nottee's folder in the profile to other accounts
 server/log.js       a log file that starts again at 1 MB (engine-setup.log)
 server/public/bar.js   the one progress bar: makeBar, moveBars, showWork, endWork
+server/public/frame.js   the top of the app's window: which places take clicks
 server/backup.js    backup and restore: the three checks, the copy, the manifest
 server/v2.js        v2 on the hub: engine process, recording, transcription queue,
                     labels, people, retention, /api/v2 routes
@@ -375,6 +376,16 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   720 pixel rule in `app.css` belong together: the app always shows the list
   next to the page. The logo, the menu and the recording box are never hidden,
   at any width (the e2e checks it).
+- `PaintFrame()` in `MainWindow.xaml.cs` repeats four colours of `app.css`
+  (`--paper`, `--ink`, `--muted`, `--line`) for the window's buttons and border.
+  Change them in both places.
+- The app has no title bar: the page is the top of the window, and Windows
+  draws its own three buttons over the right corner. The app tells the page how
+  high that strip is, `server/public/frame.js` answers with the places in it
+  that take clicks, and the rest moves the window. Something new to click in
+  that strip must be added to the list there, or it cannot be clicked. In a
+  browser `frame.js` does nothing. The self-test commands `frame-dark` and
+  `frame-light` report what Windows does with a press at each place.
 - Closing the window hides it. Only "Quit" in the tray menu ends nottee.
 - The window shows only the hub's own address. Any other address opens in the
   default browser (`MainWindow.xaml.cs`).

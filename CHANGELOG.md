@@ -41,6 +41,12 @@ with what was measured and verified, are under "As built" in
   recording box. The window of the app cannot be made smaller than 840 x 560
   (more with larger text or a scaled screen), so the list of meetings always
   fits next to the page. The link "All meetings" above each page is gone.
+- **The window has no separate title bar any more.** The page reaches the top,
+  and the minimize, maximize and close buttons are on the line of the logo and
+  the menu. Drag the window by any empty place on that line. The buttons and
+  the border have the colours of the page, light or dark as Windows is set.
+- **The scroll bars** are slim, rounded and in nottee's colours, and are no
+  longer cut off at the edges of the window.
 - **One page for all settings.** The Setup page is gone. Microphone, sound
   test, browsers and the recording engine are in Settings, and the engine
   and the version of nottee each have a section with one button. Technical

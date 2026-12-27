@@ -10,6 +10,7 @@ import * as actions from './actions.js';
 import * as connect from './connect.js';
 import * as updates from './updates.js';
 import { makeBar, showWork, endWork } from './bar.js';
+import './frame.js';
 import { init as initMinutes, minutesSection } from './minutes.js';
 
 const VOICE_COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];

@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.Web.WebView2.Core;
@@ -35,6 +38,20 @@ public sealed partial class MainWindow : Window
         AppWindow.Resize(new SizeInt32(Math.Min((int)(1320 * scale), area.Width), Math.Min((int)(900 * scale), area.Height)));
         _ui.TextScaleFactorChanged += (_, _) => DispatcherQueue.TryEnqueue(() => KeepMinimumSize());
         AppWindow.Changed += (_, e) => { if (e.DidPositionChange) KeepMinimumSize(); };
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            // No title bar: the page is the top of the window (frame.js).
+            AppWindow.TitleBar.ExtendsContentIntoTitleBar = true;
+            AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+            AppWindow.TitleBar.IconShowOptions = IconShowOptions.HideIconAndSystemMenu;
+        }
+        PaintFrame();
+        _ui.ColorValuesChanged += (_, _) => DispatcherQueue.TryEnqueue(() => PaintFrame());
+        Activated += (_, e) =>
+        {
+            _active = e.WindowActivationState != WindowActivationState.Deactivated;
+            PaintFrame();
+        };
         Closed += (_, e) =>
         {
             if (_closeForReal) return;
@@ -62,7 +79,101 @@ public sealed partial class MainWindow : Window
         var screen = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
         presenter.PreferredMinimumWidth = Math.Min((int)(MinWidth * scale), screen.Width);
         presenter.PreferredMinimumHeight = Math.Min((int)(MinHeight * scale), screen.Height);
+        TellBar();
         return scale;
+    }
+
+    // Tells the page how much of its top the window's buttons take.
+    private void TellBar()
+    {
+        if (!_loaded || !AppWindow.TitleBar.ExtendsContentIntoTitleBar) return;
+        Web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { height = AppWindow.TitleBar.Height, right = AppWindow.TitleBar.RightInset }));
+    }
+
+    // The page's answer: the places in that strip that take clicks. Everything
+    // else there moves the window, as a title bar does.
+    private void OnPageMessage(string json)
+    {
+        try
+        {
+            using var message = JsonDocument.Parse(json);
+            if (message.RootElement.TryGetProperty("ready", out _)) { TellBar(); return; }
+            if (!message.RootElement.TryGetProperty("clicks", out var clicks) || clicks.GetArrayLength() > 20) return;
+            var places = new List<RectInt32>();
+            foreach (var r in clicks.EnumerateArray()) places.Add(new RectInt32(r[0].GetInt32(), r[1].GetInt32(), r[2].GetInt32(), r[3].GetInt32()));
+            InputNonClientPointerSource.GetForWindowId(AppWindow.Id).SetRegionRects(NonClientRegionKind.Passthrough, places.ToArray());
+        }
+        catch (Exception ex) { _app.Log.Write("window: a message of the page was not understood: " + ex.Message); }
+    }
+
+    // The title bar and the border in the colours of the page: --paper, --ink,
+    // --muted and --line at the top of server/public/app.css, light and dark.
+    // Windows 10 knows only the light or dark bar and ignores the colours. With
+    // a contrast theme everything is left to Windows.
+    private bool _active = true;
+    private bool? _forced;   // self-test: true is dark, false is light
+
+    private void PaintFrame()
+    {
+        var back = _ui.GetColorValue(Windows.UI.ViewManagement.UIColorType.Background);
+        var dark = _forced ?? back.R + back.G + back.B < 384;
+        var contrast = new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast;
+        var paper = dark ? 0x12151c : 0xf3f5f8;
+        var text = _active ? (dark ? 0xe8ecf4 : 0x1b2233) : (dark ? 0x98a3b8 : 0x5f6b85);
+        var line = dark ? 0x2c3444 : 0xd9dee8;
+        Dwm(20, dark ? 1 : 0);                                  // DWMWA_USE_IMMERSIVE_DARK_MODE
+        Dwm(34, contrast ? WindowsDecides : Bgr(line));         // DWMWA_BORDER_COLOR
+        Dwm(35, contrast ? WindowsDecides : Bgr(paper));        // DWMWA_CAPTION_COLOR
+        Dwm(36, contrast ? WindowsDecides : Bgr(text));         // DWMWA_TEXT_COLOR
+        var bar = AppWindow.TitleBar;
+        if (bar.ExtendsContentIntoTitleBar)
+        {
+            Windows.UI.Color? Own(int rgb) => contrast ? null : Rgb(rgb);
+            bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Own(paper);
+            bar.ButtonForegroundColor = bar.ButtonHoverForegroundColor = bar.ButtonPressedForegroundColor = Own(dark ? 0xe8ecf4 : 0x1b2233);
+            bar.ButtonInactiveForegroundColor = Own(dark ? 0x98a3b8 : 0x5f6b85);
+            bar.ButtonHoverBackgroundColor = bar.ButtonPressedBackgroundColor = Own(line);
+        }
+        // The same colour behind the page, so nothing flashes while it loads.
+        var under = Rgb(paper);
+        Web.DefaultBackgroundColor = under;
+        if (contrast) Notice.ClearValue(Microsoft.UI.Xaml.Controls.Panel.BackgroundProperty);
+        else Notice.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(under);
+    }
+
+    private const int WindowsDecides = -1;   // DWMWA_COLOR_DEFAULT
+    private static Windows.UI.Color Rgb(int rgb) => Windows.UI.Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
+    private static int Bgr(int rgb) => ((rgb & 0xff) << 16) | (rgb & 0xff00) | (rgb >> 16);
+    private void Dwm(int attribute, int value) => DwmSetWindowAttribute(WinRT.Interop.WindowNative.GetWindowHandle(this), attribute, ref value, sizeof(int));
+
+    // Self-test: a picture of the window with its frame, light or dark.
+    public async Task<string> ShowFrameAsync(bool dark, string file)
+    {
+        _forced = dark;
+        Web.CoreWebView2.Profile.PreferredColorScheme = dark ? CoreWebView2PreferredColorScheme.Dark : CoreWebView2PreferredColorScheme.Light;
+        PaintFrame();
+        // On top of everything, so that no other window gets into the picture.
+        if (AppWindow.Presenter is OverlappedPresenter p0) p0.IsAlwaysOnTop = true;
+        BringToFront();
+        await Task.Delay(900);
+        var (at, size) = (AppWindow.Position, AppWindow.Size);
+        using var picture = new System.Drawing.Bitmap(size.Width, size.Height);
+        using (var g = System.Drawing.Graphics.FromImage(picture)) g.CopyFromScreen(at.X, at.Y, 0, 0, picture.Size);
+        picture.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+        // What Windows does with a press there: 1 page, 2 moves the window, 8 9 20 its buttons.
+        var links = await Web.CoreWebView2.ExecuteScriptAsync("[...document.querySelectorAll('.rail-head a')].filter(a=>a.offsetWidth).map(a=>{const r=a.getBoundingClientRect();return [Math.round((r.left+r.width/2)*devicePixelRatio),Math.round((r.top+r.height/2)*devicePixelRatio)]})");
+        var hits = "";
+        var corner = new POINT();
+        ClientToScreen(WinRT.Interop.WindowNative.GetWindowHandle(this), ref corner);
+        long Hit(int x, int y)
+        {
+            var p = new POINT { X = corner.X + x, Y = corner.Y + y };
+            return SendMessage(WindowFromPoint(p), 0x0084, IntPtr.Zero, (IntPtr)((p.Y << 16) | (p.X & 0xffff))).ToInt64();
+        }
+        using (var places = JsonDocument.Parse(links)) foreach (var p in places.RootElement.EnumerateArray()) hits += Hit(p[0].GetInt32(), p[1].GetInt32()) + " ";
+        var wide = AppWindow.ClientSize.Width;
+        hits += $"| empty {Hit(wide / 2, 24)} {Hit(6, 24)} | buttons {Hit(wide - 115, 20)} {Hit(wide - 70, 20)} {Hit(wide - 20, 20)} | below {Hit(wide / 2, 200)}";
+        return $"bar {AppWindow.TitleBar.Height} right {AppWindow.TitleBar.RightInset} links {hits} active={_active} title bar #{picture.GetPixel(size.Width / 2, 12).Name} page #{picture.GetPixel(size.Width - 60, 60).Name} border #{picture.GetPixel(size.Width / 2, 0).Name}";
     }
 
     // Self-test: tries to make the window tiny on every screen.
@@ -133,6 +244,7 @@ public sealed partial class MainWindow : Window
                     e.Cancel = true;
                     OpenOutside(e.Uri);
                 };
+                core.WebMessageReceived += (_, e) => { if (IsHub(e.Source)) OnPageMessage(e.WebMessageAsJson); };
                 core.NewWindowRequested += (_, e) =>
                 {
                     e.Handled = true;
@@ -213,6 +325,21 @@ public sealed partial class MainWindow : Window
 
     // For the self-test: the same message the window's X button sends.
     public void PressCloseButton() => PostMessage(WinRT.Interop.WindowNative.GetWindowHandle(this), 0x0010, IntPtr.Zero, IntPtr.Zero);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X; public int Y; }
+
+    [DllImport("user32.dll")]
+    private static extern bool ClientToScreen(IntPtr hWnd, ref POINT p);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(POINT p);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(IntPtr hWnd);
