@@ -84,7 +84,7 @@ npm start</code></pre>
     <p>That opens the window in your browser at <code>http://127.0.0.1:4317</code>. Keep the terminal open during meetings. <code>start-nottee.cmd</code> does the same with a double-click.</p>
 
     <h2 id="extension">2. Load the browser extension</h2>
-    <p>The extension tells nottee when a Google Meet starts and ends, and hands over the captions Meet shows. It is not in the browser stores yet, so a browser will not install it by itself: the last clicks are yours. In nottee, <strong>Open the extension folder</strong> on the first page, and in Settings under Connections, shows you the folder the steps below ask for.</p>
+    <p>The extension tells nottee when a Google Meet starts and ends, and hands over the captions Meet shows. For Firefox it is on Mozilla's site. It is in no other browser store yet, so in Chrome, Edge and Brave the last clicks are yours. In nottee, <strong>Open the extension folder</strong> on the first page, and in Settings under Connections, shows you the folder the steps below ask for.</p>
 
     <h3>Chrome, Edge and Brave</h3>
     <ol>
@@ -95,13 +95,15 @@ npm start</code></pre>
     </ol>
 
     <h3>Firefox</h3>
+    <p>Open <a href="https://addons.mozilla.org/firefox/addon/nottee/">nottee on addons.mozilla.org</a> in Firefox and press <strong>Add to Firefox</strong>. nottee then asks whether to connect it.</p>
+    <p>Mozilla reviews the extension first. It was submitted on 27 December 2026. While the page is not shown yet, load it by hand:</p>
     <ol>
       <li>Open <code>about:debugging#/runtime/this-firefox</code>.</li>
       <li>Press <strong>Load Temporary Add-on</strong> and pick <code>extension\firefox\manifest.json</code>.</li>
       <li>Click the nottee toolbar button once. If it shows "Allow nottee to read Meet captions", click that.</li>
     </ol>
     <div class="note">
-      <p><strong>Firefox forgets temporary add-ons when it restarts.</strong> To keep it, sign it yourself at addons.mozilla.org as an add-on distributed "On your own" (free, stays private) and install the signed file you get back. The Firefox copy was run in Firefox 162 against a simulated Meet page, never in a real call: see <a href="limits.html">Limits</a>.</p>
+      <p><strong>Firefox forgets temporary add-ons when it restarts.</strong> The one from Mozilla's site stays. The Firefox copy was run in Firefox 162 against a simulated Meet page, never in a real call: see <a href="limits.html">Limits</a>.</p>
     </div>
 
     <h2 id="pair">3. Connect the browser</h2>

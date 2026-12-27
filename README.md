@@ -58,8 +58,9 @@ nottee cannot add its extension to a browser by itself. Chrome and Edge do
 that only for extensions published in their stores (through a registry entry
 that needs administrator rights), Chrome ignores the `--load-extension` switch
 since version 137, and Firefox refuses an extension Mozilla has not signed.
-nottee is in none of the stores, so the last clicks are yours: Developer mode,
-Load unpacked, pick the folder.
+For Firefox the extension is on [Mozilla's site](https://addons.mozilla.org/firefox/addon/nottee/).
+It is in no other store, so in Chrome, Edge and Brave the last clicks are
+yours: Developer mode, Load unpacked, pick the folder.
 
 ### Chrome and Brave
 
@@ -70,13 +71,19 @@ Load unpacked, pick the folder.
 
 ### Firefox
 
+Open <https://addons.mozilla.org/firefox/addon/nottee/> in Firefox and
+press **Add to Firefox**. nottee then asks whether to connect it.
+
+Mozilla reviews the extension first (submitted on 27 December 2026). While the
+page is not shown yet, load it by hand:
+
 1. Open `about:debugging#/runtime/this-firefox`.
 2. **Load Temporary Add-on** and pick `extension/firefox/manifest.json`.
 3. Click the nottee toolbar button once; if it shows "Allow nottee to read Meet
    captions", click it.
 
-Firefox removes temporary add-ons when it restarts. To install it for good,
-either
+Firefox removes temporary add-ons when it restarts. To install it for good
+without Mozilla's page, either
 
 - sign it yourself (free, stays private): zip the contents of
   `extension/firefox`, upload it at <https://addons.mozilla.org/developers/> as

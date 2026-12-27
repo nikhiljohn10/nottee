@@ -370,14 +370,18 @@ async function renameSpeaker(id, meeting, voice) {
 /* ---------- the parts of Settings that change by themselves ---------- */
 
 const GUIDE = 'https://nottee.nikz.in/guide/index.html#extension';
+const FOR_FIREFOX = 'https://addons.mozilla.org/firefox/addon/nottee/';
 
-// How to get the extension into a browser: the guide shows it with the steps
-// for each browser; the button opens the folder those steps ask for.
-const addExtension = () => h('div', { class: 'formrow' },
-  h('a', { class: 'btn', href: GUIDE, target: '_blank', rel: 'noopener', text: 'How to add the extension' }),
+// How to get the extension into a browser: Firefox has it on Mozilla's site.
+// For the others the guide shows the steps, and the button opens the folder
+// those steps ask for.
+const addExtension = () => h('div', {}, h('div', { class: 'formrow' },
+  h('a', { class: 'btn', href: FOR_FIREFOX, target: '_blank', rel: 'noopener', text: 'Get it for Firefox' }),
+  h('a', { class: 'btn', href: GUIDE, target: '_blank', rel: 'noopener', text: 'Add it to Chrome, Edge or Brave' }),
   h('button', { class: 'btn', type: 'button', text: 'Open the extension folder', onclick: async () => {
     try { await api('/api/open-folder', { method: 'POST', body: { what: 'extension' } }); } catch (err) { toast(err.message); }
-  } }));
+  } })),
+  h('p', { class: 'hint', text: 'Open the Firefox page in Firefox. If Mozilla does not show it yet, it is still being reviewed.' }));
 
 const finishNow = () => v2.finishCard({ // v2 hook
   connected: (state.paired || []).length > 0,

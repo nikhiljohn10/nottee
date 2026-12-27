@@ -158,9 +158,11 @@ nottee 1.8.1 or newer is needed, because the connector lets in only the id in
 
 **Submitted to addons.mozilla.org by the owner on 27 December 2026,** as a
 public listing. Not published yet: Mozilla sends an email, within 24 hours or
-later when a person reviews it. Once it is out, the texts that say nottee is
-in no store have to change (README, the guide, `addExtension()` in
-`server/public/app.js`).
+later when a person reviews it. Its address is
+<https://addons.mozilla.org/firefox/addon/nottee/>, which nottee, the README,
+the guide and the website name since 1.9.0, with a note that Mozilla is still
+reviewing it. Once it is out, take that note away (README, the guide, the
+website's front page, `addExtension()` in `server/public/app.js`).
 
 ## Texts for the Chrome Web Store
 

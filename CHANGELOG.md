@@ -35,6 +35,8 @@ with what was measured and verified, are under "As built" in
 - **A splash screen** with the large logo and nottee's own loading animation
   shows while nottee starts: the bars of a voice settle into written lines. It
   stands still when animations are switched off in Windows.
+- **The extension for Firefox is on Mozilla's site.** nottee, the guide and the
+  README link to it. The page appears once Mozilla has reviewed it.
 
 ### Changed
 - **Settings has four tabs:** Recording, Connections, Files and backup, and
