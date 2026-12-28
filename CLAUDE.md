@@ -556,8 +556,8 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   `scripts/release-notes.js` stops it unless the tag, `package.json`,
   `app/nottee.csproj` and `CHANGELOG.md` name the same version. Pushing a
   tag is publishing: never push one without the owner saying so.
-  Published up to 1.9.2. 2.0.0 is prepared (28 December 2026) and holds everything
-  from 1.9.3 on; it is only on this PC until the owner says to push and tag it.
+  Published up to 2.0.0 (28 December 2026), which holds everything from 1.9.3 on;
+  those versions have no release of their own.
 - The owner prefers that you decide and move on. State the choice and the
   reason in one line instead of asking, unless the choice risks their data or
   cannot be undone.
@@ -637,6 +637,9 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
 - Minutes, Actions, highlights, audio export and a backup, on a real
   recording. They ran on simulated meetings only.
 - The full list for v2 is under "Not verified" in `docs/PLAN-v2.md`.
+
+**Done on 28 December 2026, told by the owner:** the update from 1.9.2 to 2.0.0 on
+another PC, from GitHub. How it went in detail was not looked at.
 
 **Done on the second PC on 28 December 2026:** the first one-click update from
 GitHub itself, 1.9.0 to 1.9.1, on an install for all users. 17 seconds from the
