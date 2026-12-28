@@ -344,7 +344,11 @@ v2test('rename, move one line, merge people, and delete a person with all voice 
   assert.ok((await view(second.id)).lines.some((l) => l.speaker === 'Alice Example'));
   assert.equal(fs.existsSync(path.join(tmp, 'data', 'people', `${bob.id}.npz`)), false);
 
+  const samplesOf = (id) => JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'audio', id, 'clusters.json'), 'utf8'));
+  const named = Object.entries(stored(second.id).clusters).filter(([, c]) => c.personId === alice.id).map(([key]) => key);
+  assert.ok(named.some((key) => key in samplesOf(second.id)), 'the meeting holds samples of her voice');
   assert.equal((await call('DELETE', `/api/v2/people/${alice.id}`)).status, 200);
+  assert.ok(named.every((key) => !(key in samplesOf(second.id))), 'they are gone with her');
   assert.equal(fs.existsSync(path.join(tmp, 'data', 'people', `${alice.id}.npz`)), false);
   assert.deepEqual((await call('GET', '/api/v2/people')).json.people, []);
   for (const id of [first.id, second.id]) {
@@ -1214,7 +1218,9 @@ v2test('a recording becomes two meetings, a later push does not bring the old on
   const joined = await post(a.id, 'join-again');
   assert.equal(joined.status, 200, JSON.stringify(joined.json));
   const back = stored(id);
-  for (const key of ['segments', 'entries', 'clusters', 'highlights', 'minutesDraft', 'audio']) assert.deepEqual(back[key], whole[key], key);
+  assert.deepEqual(back.entries.slice(0, -1), whole.entries);
+  assert.equal(back.entries.at(-1).text, 'came late', 'what arrived after the split is kept');
+  for (const key of ['segments', 'clusters', 'highlights', 'minutesDraft', 'audio']) assert.deepEqual(back[key], whole[key], key);
   assert.equal(await count(), before - 1);
   assert.equal((await call('GET', `/api/v2/meetings/${id}/audio/mic`)).status, 200);
   assert.deepEqual((await samplesOf()).map((s) => [s.meeting, s.start]).sort(), samples.map((s) => [s.meeting, s.start]).sort());

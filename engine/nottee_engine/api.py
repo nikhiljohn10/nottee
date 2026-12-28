@@ -356,6 +356,10 @@ class Engine:
                 kwargs["threshold"] = body["threshold"]
             return people.update(parts[1], body.get("name"), **kwargs)
         if len(parts) == 3 and parts[0] == "people" and parts[2] == "delete":
+            # First the samples in the meetings: when one of them cannot be
+            # written the person is still there, and deleting can be repeated.
+            for one in body.get("voices", []):
+                pipeline.forget_clusters(self.inside_data(one["dir"]), one["clusters"])
             people.delete(parts[1])
             return {"ok": True}
 

@@ -64,11 +64,11 @@
         <tr><td><code>data\audio</code></td><td>The recordings, one folder per meeting, two tracks each.</td></tr>
         <tr><td><code>data\people</code></td><td>The people nottee knows and their voiceprints.</td></tr>
         <tr><td><code>data\models</code></td><td>The Whisper and speaker models.</td></tr>
-        <tr><td><code>data\trash</code></td><td>Deleted meetings, and what a restore replaced.</td></tr>
+        <tr><td><code>data\trash</code></td><td>Deleted meetings, recordings that were split, and what a restore replaced. nottee never empties it: delete its content yourself when you want the space back.</td></tr>
         <tr><td><code>nottee.config.json</code></td><td>Your settings, next to the <code>data</code> folder.</td></tr>
       </tbody>
     </table></div>
-    <p>The installer asked where this folder is. Settings shows it and lets you move the data folder.</p>
+    <p>The installer asked where this folder is. Settings shows it and lets you choose another data folder. Existing files are not moved: quit nottee and copy them yourself.</p>
 
     <h2 id="audio">How long audio is kept</h2>
     <p>Until you press <strong>Finished labelling</strong> on a meeting, its recording is kept lossless and nothing is removed. After that, Settings decides:</p>
@@ -81,7 +81,7 @@
         <tr><td>Delete after 7 days</td><td>none after that</td></tr>
       </tbody>
     </table></div>
-    <p>The transcript always stays.</p>
+    <p>The transcript always stays. The setting does not touch what is in the trash folder.</p>
 
     <h2 id="drive">Google Drive</h2>
     <h3>The easy way: a synced folder</h3>

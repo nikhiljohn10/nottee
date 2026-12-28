@@ -62,7 +62,7 @@
       <li>The whole chain from recording to a labelled transcript, on <strong>simulated meetings</strong> made from Windows' built-in voices: every sentence on the right track, loudspeaker echo removed, two voices told apart and recognised in a second meeting.</li>
       <li>One real meeting of 88 minutes with loudspeakers, measured afterwards on a copy of its recording. It led to a fix in the echo removal; with the fix the echo on that copy goes down by about 22 dB.</li>
       <li>The extension in Chromium, end to end, against a simulated Meet page.</li>
-      <li>The installer: a test copy installed, updated and removed in a temporary folder.</li>
+      <li>The installer: on a second PC (Windows 11, NVIDIA RTX 3070) installed for all users, updated from inside nottee, the recording engine set up and Chrome connected.</li>
     </ul>
 
     <h2 id="untested">What has not been tested</h2>
@@ -74,7 +74,8 @@
       <li>A headset really plugged in, or a microphone really unplugged, during a call.</li>
       <li>Meetings in languages other than English. One real 30-second sample of Malayalam was translated to fluent English; that is encouraging, not a measurement.</li>
       <li>Recognising real people across real meetings, and meetings of several hours.</li>
-      <li>An install for all users, and any PC other than the one nottee was built on.</li>
+      <li>The page of a meeting as it is now, the right-click menus, find, import, undo and splitting: they were tried in a browser on simulated meetings, not yet in nottee's own window or on a real meeting. The strip that shows while nottee records was not tried on a real call.</li>
+      <li>A recording on any PC other than the one nottee was built on.</li>
     </ul>
 
     <h2 id="limits">What nottee does not do</h2>
@@ -99,7 +100,7 @@
         <tr><td>A red warning about the microphone or the computer's sound</td><td>That source was missing, silent or lost. Check the devices in Settings, under Recording, with <strong>Show live levels</strong>.</td></tr>
         <tr><td>Yellow note "captions are off" in the Meet tab</td><td>Press <kbd>C</kbd> in Meet. nottee could not switch captions on by itself. The recording is not affected.</td></tr>
         <tr><td>The transcript shows "No progress for N minutes"</td><td>Press <strong>Restart transcription</strong>. The recording is kept.</td></tr>
-        <tr><td>"The transcription process ended unexpectedly"</td><td>nottee tries once more by itself. If that fails, the message says where it stopped; <code>transcribe.log</code> in the meeting's audio folder has the details. Update the NVIDIA driver and press <strong>Repair engine</strong> in Settings.</td></tr>
+        <tr><td>"The transcription process crashed at …"</td><td>nottee tries once more by itself. If that fails, the message says where it stopped; <code>transcribe.log</code> in the meeting's audio folder has the details. Update the NVIDIA driver and press <strong>Repair engine</strong> in Settings.</td></tr>
         <tr><td>The engine setup stopped</td><td>The page says why. Check the connection and the free disk space and press <strong>Continue</strong>: it carries on where it was.</td></tr>
         <tr><td>A speaker shows as "You"</td><td>Set your name in Settings, under Recording.</td></tr>
         <tr><td>The same person appears as two speakers</td><td>Give both the same name, or join them under <strong>People</strong> with "Same person as".</td></tr>
@@ -109,7 +110,7 @@
     </table></div>
 
     <h2 id="logs">Logs, and asking for help</h2>
-    <p>Right-click the tray icon and choose <strong>Open the log folder</strong>. <code>app.log</code> and <code>hub.log</code> are nottee's own; <code>engine-setup.log</code> holds everything the setup of the recording engine printed, with the graphics card, the driver and the packages. When you <a href="https://github.com/nikhiljohn10/nottee/issues">report a problem</a>, say what you did, what happened, the nottee version (at the bottom of Settings) and the Windows version. Never attach a real recording, a transcript or <code>nottee.config.json</code>: the settings file can hold the access to your Google Drive.</p>
+    <p>Right-click the tray icon and choose <strong>Open the log folder</strong>. <code>app.log</code> and <code>hub.log</code> are nottee's own; <code>engine-setup.log</code> holds everything the setup of the recording engine printed, with the graphics card, the driver and the packages. When you <a href="https://github.com/nikhiljohn10/nottee/issues">report a problem</a>, say what you did, what happened, the nottee version (Settings, Engine and updates) and the Windows version. Never attach a real recording, a transcript or <code>nottee.config.json</code>: the settings file can hold the access to your Google Drive.</p>
     <div class="pager">
       <a href="privacy.html"><small>Before</small><b>Privacy and security</b></a>
       

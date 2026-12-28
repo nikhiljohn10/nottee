@@ -422,7 +422,7 @@ function summarize(meeting, myName = '', stored = meeting) {
 // Which split recording this meeting comes from, as split.js looks for it.
 function splitFrom({ splitFrom: from }) {
   if (!from || !Array.isArray(from.chain)) return null;
-  return { id: String(from.id || ''), chain: from.chain, seq: Number.isFinite(from.seq) ? from.seq : -1, ended: from.ended || '', after: Boolean(from.after) };
+  return { id: String(from.id || ''), chain: from.chain, seq: Number.isFinite(from.seq) ? from.seq : -1, ended: from.ended || '', after: Boolean(from.after), start: Number(from.start) || 0 };
 }
 
 function validDate(value) {

@@ -92,6 +92,9 @@ const meeting = {
     await page.waitForSelector('#split-panel', { state: 'detached' });
     step('the panel: the place that is offered, taking a border away, Cancel');
 
+    // The page is drawn again after Cancel: wait until it stands still.
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(300);
     const canvas = await page.locator('canvas.wave').boundingBox();
     const [from, to] = [await at(100), await at(300)];
     await page.mouse.move(canvas.x + from.x, canvas.y + 60);

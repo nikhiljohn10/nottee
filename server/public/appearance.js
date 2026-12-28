@@ -61,7 +61,7 @@ export async function choose(patch) {
   }
 }
 
-export function nextTheme() {
+function nextTheme() {
   const at = THEMES.findIndex(([id]) => id === look.theme);
   return choose({ theme: THEMES[(at + 1) % THEMES.length][0] });
 }

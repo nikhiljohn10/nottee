@@ -123,7 +123,7 @@
   ],
 
   "pythonPackages": {
-    "about": "The recording engine's Python packages. Every package is pinned to an exact version in the files below. They are downloaded by engine/fetch_wheels.py only after the Setup page showed the sizes and got a yes.",
+    "about": "The recording engine's Python packages. Every package is pinned to an exact version in the files below. They are downloaded by engine/fetch_wheels.py only after nottee showed the sizes and got a yes.",
     "pinnedIn": ["engine/requirements-tools.txt", "engine/requirements.txt", "engine/requirements-gpu.txt"],
     "index": "https://pypi.org/",
     "files": "https://files.pythonhosted.org/packages/",
@@ -133,7 +133,7 @@
       {
         "name": "Tsinghua University, China",
         "url": "https://pypi.tuna.tsinghua.edu.cn/packages/",
-        "usedWhen": "Only when the box \"Download the packages from a mirror\" on the Setup page is ticked, for that one run. Never by default.",
+        "usedWhen": "Only when the box \"Use a mirror\" in Settings, under Engine and updates, is ticked, for that one run. Never by default.",
         "why": "On some networks the official file server gives well under 1 MB per second. The mirror sees the PC's internet address and which packages are fetched; it cannot change a file unnoticed."
       }
     ]

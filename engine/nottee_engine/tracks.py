@@ -102,7 +102,7 @@ def cut_opus(source: Path, target: Path, start: float, end: float) -> None:
 
     first, last = round(start / PACKET_S), math.ceil(end / PACKET_S - 1e-6)
     lead = min(LEAD, first)
-    with av.open(str(source)) as reader, av.open(str(target), "w", format="ogg") as writer:
+    with av.open(str(source), format="ogg") as reader, av.open(str(target), "w", format="ogg") as writer:
         stream = reader.streams.audio[0]
         header = bytearray(stream.codec_context.extradata or b"")
         if header[:8] != b"OpusHead":

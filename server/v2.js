@@ -1308,7 +1308,14 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   async function deletePerson(personId) {
     await ready();
-    await call('POST', `/people/${encodeURIComponent(personId)}/delete`, {});
+    // Each meeting also holds samples of its speakers, next to its sound.
+    const voices = [];
+    for (const { id } of store.list()) {
+      const { clusters } = store.get(id) || {};
+      const mine = Object.keys(clusters || {}).filter((key) => clusters[key].personId === personId).map(Number);
+      if (mine.length && fs.existsSync(audioDir(id))) voices.push({ dir: audioDir(id), clusters: mine });
+    }
+    await call('POST', `/people/${encodeURIComponent(personId)}/delete`, { voices });
     scrubPerson(personId, null);
   }
 
@@ -1895,7 +1902,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       if (parts.length === 2 && method === 'DELETE') {
         undo.forgetPeople();
         await deletePerson(personId);
-        return send(res, 200, { ok: true, note: 'The person and all their voice data were deleted.' });
+        return send(res, 200, { ok: true, note: 'The person and their voice samples were deleted, also those in your meetings.' });
       }
       if (parts[2] === 'samples' && method === 'GET') {
         await ready();

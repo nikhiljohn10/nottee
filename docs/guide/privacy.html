@@ -60,7 +60,8 @@
     <ul>
       <li><strong>Recordings</strong> are made and kept on your PC.</li>
       <li><strong>Transcripts</strong> are written on your PC, by a model that runs on your own graphics card.</li>
-      <li><strong>Voiceprints</strong> are biometric data. They are stored in <code>data\people</code>, are in no upload, and <strong>People, Delete person and voice data</strong> removes a person completely.</li>
+      <li><strong>Voiceprints</strong> are biometric data. They are stored in <code>data\people</code>, are in no upload, and <strong>People, Delete person and voice data</strong> removes a person's voiceprint, name and voice samples from nottee and from your meetings.</li>
+      <li><strong>Voice samples of a meeting's speakers,</strong> also of those without a name, lie next to its recording in <code>data\audio</code>. They go when you delete the meeting and empty <code>data\trash</code>.</li>
     </ul>
 
     <h2 id="leaves">What can leave, and only when you say so</h2>
@@ -72,7 +73,7 @@
         <tr><td>Everything, voiceprints included</td><td>A backup folder you choose</td><td>Only when you press the backup button.</td></tr>
       </tbody>
     </table></div>
-    <p>nottee itself connects to the internet for two things. The first is downloading the programs, packages and models it needs, when you start a setup. Every one of them is named in <a href="https://github.com/nikhiljohn10/nottee/blob/main/dependencies.json">dependencies.json</a> with its address and checksum. The second is new versions of nottee: it asks GitHub for the newest version number when it starts, when you open its window and once a day, and downloads the installer of a newer version from there. GitHub sees your internet address, as with any visit; nothing about you or your meetings is sent. An update is installed only when you click. In Settings you can choose <strong>Only tell me</strong> or <strong>Do not check</strong>; then nothing is downloaded, or nobody is asked.</p>
+    <p>nottee itself connects to the internet for two things. The first is downloading the programs, packages and models it needs, when you start a setup or after an update you agreed to. Every one of them is named in <a href="https://github.com/nikhiljohn10/nottee/blob/main/dependencies.json">dependencies.json</a> with its address and checksum. The second is new versions of nottee: it asks GitHub for the newest version number when it starts, when you open its window and once a day, and downloads the installer of a newer version from there. GitHub sees your internet address, as with any visit; nothing about you or your meetings is sent. An update is installed only when you click. In Settings you can choose <strong>Only tell me</strong> or <strong>Do not check</strong>; then nothing is downloaded, or nobody is asked.</p>
 
     <h2 id="reach">Who can reach nottee</h2>
     <ul>
@@ -97,12 +98,12 @@
     <p>To report a weakness, use <strong>Report a vulnerability</strong> on the <a href="https://github.com/nikhiljohn10/nottee/security">Security tab</a> of the repository, not a public issue.</p>
 
     <h2 id="policy">Privacy policy of the nottee browser extension</h2>
-    <p>nottee is a program that runs on your own computer. The nottee browser extension reads the live captions that Google Meet shows during your calls, together with the names Meet shows for the speakers, the meeting's title and its start and end time.</p>
-    <p>The extension sends this to one place only: the nottee app running on the same computer, at the address 127.0.0.1. It is stored there in a folder you choose. Until the app has received it, it is kept in the browser's storage for the extension.</p>
+    <p>nottee is a program that runs on your own computer. The nottee browser extension reads the live captions that Google Meet shows during your calls, together with the names Meet shows for the speakers and for you, the meeting's title and address, and its start and end time.</p>
+    <p>The extension sends this to one place only: the nottee app running on the same computer, at the address 127.0.0.1. It is stored there in a folder you choose. It is also kept in the browser's storage for the extension: always until the app has received it, and after that for the 40 most recent meetings.</p>
     <p>Before you connect the two, the extension uses the browser's own channel to programs on your computer to ask the nottee app for your confirmation. It tells the app which browser asks, and nothing about your meetings.</p>
     <p>Nothing is sent to the author of nottee or to anyone else. There are no accounts, no analytics, no advertising and no tracking. The author cannot see your meetings.</p>
     <p>If you switch on the optional Google Drive upload in the nottee app, the app (not the extension) uploads transcripts to your own Google Drive, using access you grant and can withdraw in your Google account.</p>
-    <p>To delete your data, delete the meetings in the nottee window or remove the nottee folder; removing the extension deletes what it kept in the browser.</p>
+    <p>To delete your data, delete the meetings in the nottee window and empty the folder "trash" in your nottee data folder, or remove the whole data folder. Removing the extension deletes what it kept in the browser.</p>
     <p>The people you meet with should know that the call is being transcribed. Telling them is your responsibility and, in many places, the law.</p>
     <p>Questions about this policy: open an issue at <a href="https://github.com/nikhiljohn10/nottee/issues">github.com/nikhiljohn10/nottee/issues</a>.</p>
     <div class="pager">

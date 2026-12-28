@@ -229,8 +229,8 @@ the app uses a hub that is already running, but then cannot restart it.
   source, the recording engine not running), grey while nottee starts, sets
   up the recording engine, or is not running. No dot means ready. The tooltip says the
   same in words, and a notification appears when a recording starts or stops.
-- **Right-click the tray icon** for: Open nottee, Stop the recording, Start at
-  login, Open the log folder, Quit.
+- **Right-click the tray icon** for: Open nottee, Mark this moment and Stop the
+  recording (while one runs), Start at login, Open the log folder, Quit.
 - **Start at login** is off until you tick it. It adds one entry for your
   Windows user that starts nottee with only the tray icon. Untick it to remove
   the entry.
@@ -249,7 +249,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.15.0.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.15.1.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -534,7 +534,9 @@ under "Keyboard and mouse".
 - A voiceprint is biometric data. It is stored in `data\people` on this
   computer, is never part of the Google Drive upload or anything else that
   leaves the machine, and **People → Delete person and voice data** removes
-  it completely.
+  it, also the voice samples in the meetings where you named that person. The
+  samples of speakers without a name stay next to a meeting's recording until
+  you delete the meeting and empty `data\trash`.
 - Only the Markdown transcript is ever uploaded to Drive, as before.
 - Recording other people needs their knowledge, and in many places their
   consent. Say that you are recording.
@@ -565,6 +567,9 @@ Not tested yet, so treat as unknown until you have tried it:
   simulated devices only.
 - A headset really plugged in, or a microphone really unplugged, during a
   call.
+- The page of a meeting, the right-click menus, find, import, undo and
+  splitting in nottee's own window or on a real meeting: they were tried in a
+  browser on simulated meetings. The strip on a real call.
 - Malayalam in real meetings. One real 30-second sample was translated to
   fluent English; that is encouraging, not a measurement.
 - Recognition of real people across real meetings, and long meetings (clock
@@ -661,6 +666,7 @@ docs/        index.html, guide/, assets/: the website (GitHub Pages serves this 
              RESEARCH.md: how Carly does it, the options, and why nottee is built this way
              PLAN-v2.md: the plan for local recording, Whisper and speaker recognition,
              and what was built and verified, version by version
+             PLAN-2.0.md: the same for release 2.0 (versions 1.10 to 1.15)
              REVIEW-2026-12-24.md: the code review, its fixes and the measurements
              PUBLISHING.md: how to put the extension in the browser stores
              TEST-AUDIO.md: free recordings on the web for testing

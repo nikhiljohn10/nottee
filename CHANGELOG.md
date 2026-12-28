@@ -4,9 +4,28 @@ What changed in each version of nottee. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the versions
 follow [Semantic Versioning](https://semver.org). The details of each version,
 with what was measured and verified, are under "As built" in
-[docs/PLAN-v2.md](docs/PLAN-v2.md).
+[docs/PLAN-v2.md](docs/PLAN-v2.md), from 1.10 on in
+[docs/PLAN-2.0.md](docs/PLAN-2.0.md).
 
 ## Unreleased
+
+## 1.15.1 - 2026-12-28
+
+### Fixed
+- **Deleting a person** now also removes their voice samples from the meetings
+  where they were named. Until now nottee said that all voice data was deleted,
+  but those samples stayed in the audio folders of the meetings.
+- Splitting: "Put the recording back together" keeps captions that arrived
+  after the split, and when it is cut off by a crash or a full disk it can be
+  tried again. A push with many late captions no longer holds up nottee.
+  Captions from before the recording began go to the first part. Notes of a
+  split that cannot be read never lead to anything being moved or removed.
+
+### Changed
+- The privacy policy says more exactly what the extension reads and how long
+  the browser keeps it, and how to delete everything. What the extension does
+  has not changed.
+- The website shows the present window and what is new since version 1.10.
 
 ## 1.15.0 - 2026-12-28
 

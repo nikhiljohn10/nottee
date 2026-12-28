@@ -175,11 +175,14 @@
         <li class="reveal"><strong>English, whatever was spoken</strong><span>By default the transcript is written in English even when the meeting mixes languages. "As spoken" and a fixed language are in Settings.</span></li>
         <li class="reveal"><strong>Loudspeakers are fine</strong><span>If your microphone also hears the others, nottee takes them out of your track, so nobody's words appear twice.</span></li>
         <li class="reveal"><strong>Hear any line again</strong><span>Every line has a play button that loops just that line. Trim silences and small talk without touching the recording.</span></li>
+        <li class="reveal"><strong>Mark it while it happens</strong><span>While nottee records, a small strip shows the sound of both sides. One button marks the moment, and the line said there is highlighted in the transcript.</span></li>
+        <li class="reveal"><strong>Two calls in one recording?</strong><span>Split it where the next meeting begins. Each part keeps its sound, text and names, and you can put it back together.</span></li>
+        <li class="reveal"><strong>Recorded elsewhere?</strong><span>Import a sound or video file and nottee transcribes it like a meeting.</span></li>
         <li class="reveal"><strong>Plain files</strong><span>Each meeting is a Markdown file in a folder you choose. Copy it, search it, or download it as text, SRT or JSON.</span></li>
       </ul>
     </div>
     <figure class="shot shot-wide reveal">
-      <div class="shot-frame"><div class="crop crop-reader"><img src="assets/img/reader.png" width="1920" height="1230" loading="lazy" alt="The nottee window: a meeting with a two-lane waveform, your microphone on top and the other speakers below in two colours, and the speakers named under it."></div></div>
+      <div class="shot-frame"><div class="crop crop-reader"><img src="assets/img/reader.png" width="1920" height="1230" loading="lazy" alt="The nottee window: a meeting with a two-lane waveform, your microphone on top and the other speakers below in two colours, and next to it the transcript with a name on every line."></div></div>
       <figcaption><b>The real window.</b> A simulated meeting in nottee. The voices are Windows' built-in ones; the transcript and the names are what nottee made of them. <span class="narrow-only">On a narrow screen only the part with the waveform is shown.</span></figcaption>
     </figure>
   </div>
@@ -344,7 +347,7 @@
       <p class="kicker"><span class="no">06</span> Straight talk</p>
       <h2>What has been tested, <em class="hl scrub">and what has not.</em></h2>
     </header>
-    <p class="sub">nottee is young. It was built and measured on one PC. This is the state of version 1.15.0, without polish.</p>
+    <p class="sub">nottee is young. It was built and measured on one PC and installed on a second. This is the state of version 1.15.1, without polish.</p>
     <ul class="stats">
       <li class="reveal"><b>9<small>min</small></b><span>to transcribe a simulated one-hour meeting, with Whisper medium on an NVIDIA GTX 1080 Ti.</span></li>
       <li class="reveal"><b>88<small>min</small></b><span>One real meeting with loudspeakers, measured afterwards on a copy.</span></li>
@@ -358,7 +361,7 @@
           <li>The whole chain on simulated meetings: recording, transcript on the right track, echo removed, two voices told apart and recognised in a second meeting.</li>
           <li>One real meeting of 88 minutes with loudspeakers, measured afterwards on a copy.</li>
           <li>The extension, end to end in Chromium, against a simulated Meet page.</li>
-          <li>The installer: a test copy installed, updated and removed in a temporary folder.</li>
+          <li>The installer, the update with one click and the setup of the engine, on a second PC.</li>
         </ul>
         <p class="page-note"><button class="term" type="button" popovertarget="note-simulated">What is a simulated meeting?</button></p>
         <aside class="note-pop" id="note-simulated" popover>
@@ -375,7 +378,8 @@
           <li>Firefox on a real call. It was run there on a simulated Meet page.</li>
           <li>Recognising real people across many real meetings, and people talking over each other.</li>
           <li>A real upload to Google Drive.</li>
-          <li>Any PC other than the one it was built on.</li>
+          <li>The new page of a meeting, the menus, find, import, undo and splitting on a real meeting. They were tried in a browser on simulated ones.</li>
+          <li>A recording on any PC other than the one it was built on.</li>
         </ul>
       </div>
     </div>
@@ -443,7 +447,7 @@
       </details>
       <details name="faq">
         <summary>What leaves my computer?</summary>
-        <div class="a"><p>Nothing, unless you say so. Three things can leave, each only after you switch it on: Markdown transcripts to your own Google Drive, transcript text to Claude through the MCP server, and a backup to a folder you choose. nottee itself connects to the internet to download the programs, packages and models it needs, when you start a setup, and to ask GitHub whether a newer version is out, which you can switch off in Settings. <a href="guide/privacy.html#leaves">What can leave, and when</a></p></div>
+        <div class="a"><p>Nothing, unless you say so. Three things can leave, each only after you switch it on: Markdown transcripts to your own Google Drive, transcript text to Claude through the MCP server, and a backup to a folder you choose. nottee itself connects to the internet to download the programs, packages and models it needs, when you start a setup or after an update you agreed to, and to ask GitHub whether a newer version is out, which you can switch off in Settings. <a href="guide/privacy.html#leaves">What can leave, and when</a></p></div>
       </details>
       <details name="faq">
         <summary>Do I need an NVIDIA graphics card?</summary>

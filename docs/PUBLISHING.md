@@ -3,8 +3,10 @@
 How to get the browser extension into the Chrome Web Store and signed by
 Mozilla, so a browser installs it with one click instead of "Load unpacked".
 Written on 24 December 2026 from the stores' own documentation (links at the
-end). Nothing here has been submitted: the accounts, the fee and the submit
-buttons are the owner's.
+end). The accounts, the fee and the submit buttons are the owner's. State on
+28 December 2026: submitted to addons.mozilla.org as a public listing, waiting
+for Mozilla; the item in the Chrome Web Store is made, not known to be
+submitted. The sections below are the plan as it was written.
 
 ## What publishing gives
 
@@ -222,7 +224,7 @@ running on the same computer, so a transcript is kept locally.
 
 | Permission | Justification |
 | --- | --- |
-| `storage` | Keeps the captions of a meeting in the browser until the nottee app on the same computer has received them, and the extension's three settings. |
+| `storage` | Keeps the captions of a meeting in the browser until the nottee app on the same computer has received them, a copy of the 40 most recent meetings, and the extension's three settings. |
 | `unlimitedStorage` | A long meeting, or several meetings while the nottee app is not running, can exceed the default storage limit. Nothing would be lost silently. |
 | `alarms` | Retries the hand-over to the nottee app once a minute when the app was not running. A service worker cannot keep its own timer. |
 | `nativeMessaging` | Connects the extension with the nottee app once: the app asks the user for a yes and gives the extension the key it signs its hand-overs with. Only the program registered as `in.nikz.nottee` is used. No captions go this way. |
@@ -259,13 +261,14 @@ that handles user data. It must be on a public web page. Draft:
 >
 > nottee is a program that runs on your own computer. The nottee browser
 > extension reads the live captions that Google Meet shows during your calls,
-> together with the names Meet shows for the speakers, the meeting's title and
-> its start and end time.
+> together with the names Meet shows for the speakers and for you, the
+> meeting's title and address, and its start and end time.
 >
 > The extension sends this to one place only: the nottee app running on the
 > same computer, at the address 127.0.0.1. It is stored there in a folder you
-> choose. Until the app has received it, it is kept in the browser's storage
-> for the extension.
+> choose. It is also kept in the browser's storage for the extension: always
+> until the app has received it, and after that for the 40 most recent
+> meetings.
 >
 > Before you connect the two, the extension uses the browser's own channel to
 > programs on your computer to ask the nottee app for your confirmation. It
@@ -279,13 +282,15 @@ that handles user data. It must be on a public web page. Draft:
 > app (not the extension) uploads transcripts to your own Google Drive, using
 > access you grant and can withdraw in your Google account.
 >
-> To delete your data, delete the meetings in the nottee window or remove the
-> nottee folder; removing the extension deletes what it kept in the browser.
+> To delete your data, delete the meetings in the nottee window and empty the
+> folder "trash" in your nottee data folder, or remove the whole data folder.
+> Removing the extension deletes what it kept in the browser.
 >
 > The people you meet with should know that the call is being transcribed.
 > Telling them is your responsibility and, in many places, the law.
 >
-> Contact: <an email address>
+> Questions about this policy: open an issue at
+> github.com/nikhiljohn10/nottee/issues.
 
 ## Still needed from the owner
 
@@ -295,8 +300,8 @@ that handles user data. It must be on a public web page. Draft:
   branch `main`, folder `/docs`, custom domain `nottee.nikz.in`) its address is
   `https://nottee.nikz.in/guide/privacy.html#policy`.
 - A public place to download the installer (for the reviewer and for the
-  store description). **Prepared:** the release workflow puts the installer
-  on the repository's Releases page when a version tag is pushed.
+  store description). **Done:** the repository's Releases page, filled by the
+  release workflow when a version tag is pushed.
 - **The page on addons.mozilla.org** (2400x1800 pixels, simulated meetings with
   made-up names): `extension/store/firefox-1-transcript.png`,
   `firefox-2-popup.png` and `firefox-3-speakers.png`; icon
@@ -312,7 +317,7 @@ that handles user data. It must be on a public web page. Draft:
 
 These are not built. They need the extension id and the signed file.
 
-- **Settings, Browsers:** the button for Chrome and Brave opens the store page
+- **Settings, Connections:** the button for Chrome and Brave opens the store page
   instead of the extensions page. One click on "Add to Chrome" installs it.
   No administrator rights.
 - **Firefox:** the installer ships the signed `.xpi` and the button opens it

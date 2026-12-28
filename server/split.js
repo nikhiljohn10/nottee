@@ -206,21 +206,42 @@ function createSplit({ store, call, ready, audioDir, refuse, undo, made }) {
     fs.rmSync(staging(journal.id), { recursive: true, force: true });
   }
 
-  const journals = () => {
+  // What a split, or the way back, left behind. A journal is only believed when
+  // it says what this program writes: it names folders that are moved or removed.
+  const believed = (journal, name) => Boolean(journal && typeof journal === 'object' && journal.id === name && journal.trash
+    && [journal.trash.json, journal.trash.audio].every((file) => plain(file) && file.startsWith(`${name}.`))
+    && Array.isArray(journal.parts) && journal.parts.every((p) => p && store.constructor.validId(p.meeting) && p.meeting !== name));
+  function journals() {
     let names;
     try { names = fs.readdirSync(staging()); } catch { return []; }
-    return names.map((name) => { try { return JSON.parse(fs.readFileSync(journalFile(name), 'utf8')); } catch { return { id: name, broken: true }; } });
-  };
+    const found = [];
+    for (const name of names) {
+      if (!store.constructor.validId(name)) continue;
+      // No journal: the cutting had not begun, so nothing was moved.
+      if (!fs.existsSync(journalFile(name))) { found.push({ id: name, empty: true }); continue; }
+      let journal = null;
+      try { journal = JSON.parse(fs.readFileSync(journalFile(name), 'utf8')); } catch { /* said below */ }
+      if (believed(journal, name)) found.push(journal);
+      else console.error(`[nottee] The notes about the split of ${name} cannot be read. Its folder in data/splitting was left alone.`);
+    }
+    return found;
+  }
 
   // At the start of the hub, before anything else looks at the meetings.
   function recover() {
     for (const journal of journals()) {
       const { id } = journal;
       try {
-        // No readable journal: the cutting had not begun.
-        if (journal.broken || !store.constructor.validId(id)) { fs.rmSync(staging(path.basename(id)), { recursive: true, force: true }); continue; }
-        if (!store.index.has(id)) continue;   // done but for the voice samples: settle()
+        if (journal.empty) { fs.rmSync(staging(id), { recursive: true, force: true }); continue; }
         const aside = path.join(store.trashDir, journal.trash.audio);
+        if (journal.back) {
+          // The way back was cut off. With the record in place it only has to
+          // be finished; without it the parts are still what counts.
+          if (store.index.has(id)) finishBack(journal);
+          else if (fs.existsSync(audioDir(id)) && !fs.existsSync(aside)) fs.renameSync(audioDir(id), aside);
+          continue;                           // the voice samples: settle()
+        }
+        if (!store.index.has(id)) continue;   // done but for the voice samples: settle()
         if (!fs.existsSync(audioDir(id)) && fs.existsSync(aside)) fs.renameSync(aside, audioDir(id));
         rollBack(journal);
         console.error(`[nottee] The split of ${id} was cut off. The meeting is whole; the parts that were begun were removed.`);
@@ -230,11 +251,18 @@ function createSplit({ store, call, ready, audioDir, refuse, undo, made }) {
     }
   }
 
+  // The whole recording is a meeting again: its parts go to the trash.
+  function finishBack(journal) {
+    for (const p of journal.parts) if (store.index.has(p.meeting)) store.remove(p.meeting);
+    try { fs.unlinkSync(path.join(store.trashDir, journal.trash.json)); } catch { /* a second copy in the trash harms nobody */ }
+    fs.rmSync(staging(journal.id), { recursive: true, force: true });
+  }
+
   // The last step of every split: the voice samples name their part. Doing it
   // twice changes nothing.
   async function settle() {
     for (const journal of journals()) {
-      if (journal.broken || journal.id === running || store.index.has(journal.id)) continue;
+      if (journal.empty || journal.id === running || store.index.has(journal.id)) continue;
       await call('POST', '/voices/split', { meeting: journal.id, parts: journal.parts });
       undo.forgetPeople();
       fs.rmSync(staging(journal.id), { recursive: true, force: true });
@@ -276,22 +304,56 @@ function createSplit({ store, call, ready, audioDir, refuse, undo, made }) {
         if (c.personId && c.labelSource && c.labelSource !== 'auto') names[key] = c.personId;
       }
       for (const s of meeting.segments || []) if (s.personId && !people.has(s.personId)) Object.assign(s, { personId: null, labelSource: null, confidence: 0 });
-      await move(path.join(store.trashDir, from.trash.audio), audioDir(from.id)).catch(() => { throw fail(409, 'The whole recording is in use by another program. Nothing was changed. Try again in a moment.'); });
+      // Lines that arrived after the split are only in the parts.
+      const has = new Set(meeting.entries.map((e) => e.seq));
+      for (const p of parts) for (const e of store.get(p.id).entries) if (e.seq > from.seq && !has.has(e.seq)) { has.add(e.seq); meeting.entries.push(e); }
+      meeting.entries.sort((a, b) => a.seq - b.seq);
+
+      const journal = { id: from.id, back: true, trash: from.trash, parts: from.parts };
+      fs.mkdirSync(staging(from.id), { recursive: true });
+      note(from.id, journal);
+      let moved = false;
       try {
+        await move(path.join(store.trashDir, from.trash.audio), audioDir(from.id)).catch(() => { throw fail(409, 'The whole recording is in use by another program. Nothing was changed. Try again in a moment.'); });
+        moved = true;
         await call('POST', '/voices/join', { meeting: from.id, parts: from.parts, names });
+        store.write(meeting);
       } catch (err) {
-        await move(audioDir(from.id), path.join(store.trashDir, from.trash.audio));
+        // The journal stays: settle() gives the voice samples back to the parts.
+        if (moved) await move(audioDir(from.id), path.join(store.trashDir, from.trash.audio)).catch(() => {});
         throw err;
       }
       undo.forgetPeople();
-      store.write(meeting);
-      for (const p of parts) store.remove(p.id);
-      try { fs.unlinkSync(jsonFile); } catch { /* a second copy in the trash harms nobody */ }
+      finishBack(journal);
       store.emit('change', { type: 'created', id: from.id, status: meeting.status });
       return { id: from.id };
     } finally {
       running = '';
+      if (fs.existsSync(journalFile(from.id))) await settle().catch(() => {});
     }
+  }
+
+  // Late lines go to the part they were said in, each part written once. What
+  // was said before the recording began belongs to the first part.
+  function deliver(id, parts, lines) {
+    const whole = store.index.has(id) ? id : '';   // put back together since
+    const homes = new Map();
+    let lost = 0;
+    for (const e of lines) {
+      const at = Date.parse(e.at);
+      const home = whole || (parts.find((p) => at <= Date.parse(p.endedAt) && (at >= Date.parse(p.startedAt) || p.splitFrom.start === 0)) || {}).id;
+      if (!home) lost += 1;
+      else if (homes.has(home)) homes.get(home).push(e);
+      else homes.set(home, [e]);
+    }
+    for (const [home, mine] of homes) {
+      const meeting = store.get(home);
+      const has = new Set(((meeting && meeting.entries) || []).map((e) => e.seq));
+      const entries = mine.filter((e) => !has.has(Number(e.seq)));
+      // Through ingest(), which cleans what comes from outside.
+      if (meeting && entries.length) store.ingest({ id: home, status: 'ended', startedAt: meeting.startedAt, endedAt: meeting.endedAt, entries });
+    }
+    if (lost) console.error(`[nottee] ${lost} caption line(s) of ${id} came after it was split, for a part that was not kept.`);
   }
 
   // A push from the extension for a meeting that was split since. The
@@ -310,16 +372,10 @@ function createSplit({ store, call, ready, audioDir, refuse, undo, made }) {
     const parts = family.filter((s) => !s.splitFrom.after);
     const ended = Math.max(...family.map((s) => Date.parse(s.splitFrom.ended) || 0));
     const fresh = (Array.isArray(incoming.entries) ? incoming.entries : []).filter((e) => e && Number.isInteger(Number(e.seq)) && Number(e.seq) > seen);
-    const late = fresh.filter((e) => Date.parse(e.at) <= ended);
-    const after = fresh.filter((e) => !late.includes(e));
-    for (const e of late) {
-      const at = Date.parse(e.at);
-      const home = parts.find((p) => at >= Date.parse(p.startedAt) && at <= Date.parse(p.endedAt));
-      const meeting = home && store.get(home.id);
-      if (!meeting || meeting.entries.some((one) => one.seq === Number(e.seq))) continue;
-      // Through ingest(), which cleans what comes from outside.
-      store.ingest({ id: home.id, status: 'ended', startedAt: meeting.startedAt, endedAt: meeting.endedAt, entries: [e] });
-    }
+    const late = [];
+    const after = [];
+    for (const e of fresh) (Date.parse(e.at) <= ended ? late : after).push(e);
+    if (late.length) deliver(incoming.id, parts, late);
     const joined = incoming.status !== 'ended' && Date.now() - ended < REJOIN_MS;
     if (!next && !after.length && !joined) return { known: (parts[0] || family[0]).id };
     const startedAt = next ? next.startedAt : (after[0] && after[0].at) || new Date().toISOString();

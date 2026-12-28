@@ -898,6 +898,16 @@ class PeopleTests(unittest.TestCase):
         self.assertEqual(self.people.match(voice(0))["decision"], "none")
         self.assertNotIn(a["id"], (self.folder / "people.json").read_text(encoding="utf-8"))
 
+    def test_the_samples_in_a_meeting_can_be_forgotten_for_one_speaker(self):
+        one = [{"start": 1.0, "end": 4.0, "embedding": voice(0)[0]}]
+        two = [{"start": 5.0, "end": 9.0, "embedding": voice(1)[0]}]
+        pipeline.save_clusters(self.folder, {0: one, 1: two})
+        pipeline.forget_clusters(self.folder, [0])
+        self.assertEqual(pipeline.load_cluster(self.folder, 0), (None, []))
+        self.assertEqual(len(pipeline.load_cluster(self.folder, 1)[0]), 1)
+        pipeline.forget_clusters(self.folder, [1])
+        self.assertFalse((self.folder / "clusters.npz").exists())
+
     def test_deleting_a_person_removes_a_leftover_temporary_voice_file(self):
         alice = self.people.create("Alice")
         bob = self.people.create("Bob")

@@ -21,7 +21,7 @@ export function makeBar(name, state) {
 }
 
 // state: { text, fraction (0 to 1), moving }
-export function setBar(node, { text = '', fraction = 0, moving = false }) {
+function setBar(node, { text = '', fraction = 0, moving = false }) {
   const [label, track] = node.children;
   const percent = Math.max(0, Math.min(100, Math.round(fraction * 100)));
   // Megabytes say it better than a percentage, which may cover more steps.

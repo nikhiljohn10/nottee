@@ -10,8 +10,8 @@ repository's Security tab on GitHub
 (<https://github.com/nikhiljohn10/nottee/security/advisories/new>). That
 report is visible only to the maintainer.
 
-Include what you did, what happened, the nottee version (the Setup page shows
-it) and the Windows version. Never attach a real recording, transcript or
+Include what you did, what happened, the nottee version (in Settings,
+under Engine and updates) and the Windows version. Never attach a real recording, transcript or
 settings file: the settings file can hold a Google token.
 
 ## Which versions get fixes

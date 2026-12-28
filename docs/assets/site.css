@@ -896,7 +896,7 @@
     }
   }
   /* On a narrow screen a whole window would be too small to read: one part of it is shown, larger. */
-  .crop-reader { --cx: 600; --cy: 385; --cw: 730; --ch: 315; }
+  .crop-reader { --cx: 540; --cy: 255; --cw: 765; --ch: 335; }
   .crop-people { --cx: 714; --cy: 296; --cw: 766; --ch: 250; }
   @container shot (inline-size < 34rem) {
     .crop {

@@ -89,6 +89,7 @@ test/e2e/           Playwright runner and the simulated Meet page; menus.js for 
                     split.js for splitting a recording (needs engine/.venv)
 server/private.js   closes nottee's folder in the profile to other accounts
 server/log.js       a log file that starts again at 1 MB (engine-setup.log)
+server/public/connect.js   the question whether a browser may connect
 server/public/bar.js   the one progress bar: makeBar, moveBars, showWork, endWork
 server/public/frame.js   the top of the app's window: which places take clicks
 server/public/theme.js   loaded before the style sheet: puts theme, text size and
@@ -132,16 +133,19 @@ engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (74 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (75 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
+data/exports/, data/splitting/   work in progress: exported audio, a split that runs
 data/people/        people.json and one .npz of voice embeddings per person
 data/models/        Whisper and speaker models
 data/               the owner's transcripts (gitignored)
 docs/index.html, docs/guide/*.html, docs/assets/   the website, served by GitHub Pages
                     from /docs on main; docs/*.md are the project's notes, not the site
-extension/store/    the screenshot for the store listing (a simulated meeting)
+extension/store/    the pictures for the store listings (simulated meetings)
+test/setup.test.js  the setup of the engine and what follows an update
+test/split.test.js  splitting when something goes wrong; no engine needed
 test/site.test.js   links, anchors and pictures of the website; one navigation
 app/                the Windows app (C#, WinUI 3): Program.cs (one app per port),
                     Paths.cs, Hub.cs (hub child process, status, restart),
@@ -154,6 +158,7 @@ dependencies.json   the public list of everything nottee downloads or expects on
                     the PC: programs, pinned packages, models, the mirror
 scripts/make-installer-deps.js   makes app/installer/deps.generated.iss from it
 scripts/build-extension.js, pack-extension.js   behind build:ext and pack:ext
+scripts/test.js     behind npm test: runs every test/*.test.js
 scripts/make-loading-gif.js   draws the loading animation of the app's splash screen
 scripts/release-notes.js   checks a release tag against the files; the release text
 eslint.config.js, ruff.toml, .editorconfig, .github/workflows/ci.yml   lint settings and CI
@@ -547,8 +552,8 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   the installer and the extension packages and makes a *draft* release;
   `scripts/release-notes.js` stops it unless the tag, `package.json`,
   `app/nottee.csproj` and `CHANGELOG.md` name the same version. Pushing a
-  tag is publishing: never push one without the owner saying so. No
-  workflow has run yet; nothing was pushed.
+  tag is publishing: never push one without the owner saying so.
+  Published up to 1.9.2; everything from 1.9.3 on is only on this PC until 2.0.0.
 - The owner prefers that you decide and move on. State the choice and the
   reason in one line instead of asking, unless the choice risks their data or
   cannot be undone.
@@ -766,8 +771,9 @@ could read it before.
   off in Settings.
 - **Voiceprints** stay in `data/people`, are never uploaded (Drive gets the
   Markdown only; a backup the owner starts copies them to the folder the
-  owner chose), and deleting a person removes the `.npz` and every
-  reference in every meeting. An automatic label adds no samples until the
+  owner chose), and deleting a person removes the `.npz`, every
+  reference in every meeting and the samples of that speaker in the meetings'
+  `clusters.npz` (`forget_clusters()`). What lies in the trash is not touched. An automatic label adds no samples until the
   owner confirms it.
 - **Audio** stays lossless until a meeting is marked as labelled. After that
   only the retention setting may compress or delete it. Deleting a meeting
@@ -829,7 +835,9 @@ could read it before.
   part keeps the times of the whole. `meeting.splitFrom` (`chain`, `seq`,
   `ended`) is how `route()` knows a push for a meeting that was split: it must
   not be made anew, late lines go to their part, and a call that goes on
-  becomes a new meeting.
+  becomes a new meeting. Late lines are written once for each part, never one
+  by one. A journal is used only when it says what this program writes
+  (`believed()`), because it names folders that are moved or removed.
 - **Sound without loss** (`engine/nottee_engine/tracks.py`). A FLAC file is
   written in blocks and read back and compared before anything is removed.
   A single finished part is renamed, not encoded again. An Opus track is cut by

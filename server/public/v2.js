@@ -3042,9 +3042,9 @@ export async function renderPeople() {
         } }),
         others.length > 0 && merge,
         el('button', { class: 'btn danger', type: 'button', text: 'Delete person and voice data', onclick: () => {
-          if (window.confirm(`Delete “${person.name}” and every voice sample of them? Their lines in past meetings go back to “Speaker 1, 2, …”. This cannot be undone.`)) {
+          if (window.confirm(`Delete “${person.name}” and every voice sample of them? Their lines in past meetings go back to “Speaker 1, 2, …”. The recordings stay, and a meeting in the trash folder keeps its samples until you empty that folder. This cannot be undone.`)) {
             people.samples.delete(person.id);
-            call(`/api/v2/people/${person.id}`, { method: 'DELETE' }, 'Deleted, including all voice data.');
+            call(`/api/v2/people/${person.id}`, { method: 'DELETE' }, 'Deleted, with the voice samples in your meetings.');
           }
         } })),
     );

@@ -27,7 +27,7 @@ const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const scale = () => (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) / 16;
 const chosen = () => ({ textWidth: 0, waveHeight: 0, textFolded: false, ...(appearance.current().layout || {}), ...((now && now.drag) || {}) });
 const onScreen = () => Boolean(now && now.root.isConnected);
-export const stacked = () => onScreen() && now.root.classList.contains('stacked');
+const stacked = () => onScreen() && now.root.classList.contains('stacked');
 export const shown = onScreen;
 export const folded = () => onScreen() && now.root.classList.contains('folded');
 
@@ -193,7 +193,7 @@ export function putScroll(kept) {
   boxes().forEach((box, i) => { if (box) box.scrollTop = kept[i]; });
 }
 // What scrolls the text: its panel, or the whole page when it is stacked.
-export const textScroller = () => (onScreen() && !stacked() ? textBox() : ctx.main);
+const textScroller = () => (onScreen() && !stacked() ? textBox() : ctx.main);
 export function atEnd() {
   const box = onScreen() && textScroller();
   return Boolean(box && box.scrollHeight - box.scrollTop - box.clientHeight < 140);

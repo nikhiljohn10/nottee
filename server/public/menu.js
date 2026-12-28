@@ -22,7 +22,7 @@ export function menuFor(selector, build) {
   places.push({ selector, build });
 }
 
-export function closeMenu() {
+function closeMenu() {
   if (!open) return;
   const { root, back } = open;
   open = null;
@@ -145,7 +145,7 @@ function onKey(event) {
 }
 
 // Show a menu at a place of the window (x, y), or at an element.
-export function openMenu(items, { x, y, at = null, keyboard = false, home = document.body } = {}) {
+function openMenu(items, { x, y, at = null, keyboard = false, home = document.body } = {}) {
   closeMenu();
   const root = build(items, true);
   if (!root.querySelector('[role^="menuitem"]')) return;
