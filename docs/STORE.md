@@ -57,14 +57,14 @@ Get-AppxPackage nottee.trial | Remove-AppxPackage
 - Settings say that the Store updates it; the pairing code is shown.
 - Claude's start command answers and lists a meeting.
 - Start at login switched on and off, nothing in the registry.
-- Python copied out and the engine's environment made. The download was
-  blocked on purpose.
+- The whole setup of the engine, by nottee's own button (about 3 GB), and a
+  simulated meeting recorded and transcribed on the graphics card, with test
+  sound in place of the devices.
 - Two editions on one port: the message.
 
 ## Not checked
 
-- The engine downloaded, recording and transcribing from the package.
-- The microphone and Windows' question for it.
+- Real sound: what the computer plays, the microphone, and Windows' question for it.
 - An update of the package with an engine that is there already.
 - A browser really paired with the trial.
 - Windows 10, Windows' own certification kit, a package from the Store.
@@ -74,10 +74,9 @@ Get-AppxPackage nottee.trial | Remove-AppxPackage
 1. **Done on 28 December 2026:** the owner registered (personal account) and
    reserved the name "nottee" (Store ID 9MX8C4Q7RPVR). The values are in
    `app/store/identity.json`; a test checks them against each other.
-2. `app/store/parts.json` with the official Node.js and Python and their
-   checksums, and the licences of both in the package.
-3. The privacy policy: it speaks of GitHub's update check only.
-4. The listing: the dependency on the browser extension and the download of the
-   engine (about 3 GB) at the beginning of the description (policy 10.2.4),
-   and notes for the testers, who may have no NVIDIA card.
+2. **Done:** `app/store/parts.json` names the official Node.js and Python with
+   their checksums; both licences are in the package.
+3. The app's privacy policy (`docs/guide/privacy.html#app-policy`) is written.
+   It has to be online before the submission.
+4. **Done:** `app/store/listing/` has the texts and pictures.
 5. A real call first.

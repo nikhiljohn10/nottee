@@ -1,0 +1,20 @@
+[
+  {
+    "name": "node",
+    "file": "node-v24.24.0-win-x64.zip",
+    "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip",
+    "sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc",
+    "checked": "nodejs.org/dist/v24.24.0/SHASUMS256.txt",
+    "inside": "node-v24.24.0-win-x64/node.exe",
+    "licence": "node-v24.24.0-win-x64/LICENSE"
+  },
+  {
+    "name": "python",
+    "file": "python.3.11.9.nupkg",
+    "url": "https://api.nuget.org/v3-flatcontainer/python/3.11.9/python.3.11.9.nupkg",
+    "sha256": "9283876d58c017e0e846f95b490da3bca0fc0a6ee1134b2870677cfb7eec3c67",
+    "checked": "the SHA-512 nuget.org publishes for this package of the Python Software Foundation",
+    "inside": "tools",
+    "licence": "tools/LICENSE.txt"
+  }
+]

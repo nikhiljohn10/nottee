@@ -65,7 +65,8 @@ function parts() {
     const to = at('app', 'store', 'parts', part.name);
     fs.rmSync(to, { recursive: true, force: true });
     fs.mkdirSync(to, { recursive: true });
-    run('tar.exe', ['-xf', file, '-C', to]);
+    // Windows' own tar reads zip files; another one in PATH may not.
+    run(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-xf', file, '-C', to]);
   }
   return { node: at('app', 'store', 'parts', 'node', list.find((p) => p.name === 'node').inside), python: at('app', 'store', 'parts', 'python', list.find((p) => p.name === 'python').inside) };
 }
@@ -88,6 +89,15 @@ for (const file of ['package.json', 'dependencies.json', 'README.md', 'LICENSE']
 fs.mkdirSync(path.join(layout, 'node'));
 fs.copyFileSync(node, path.join(layout, 'node', 'node.exe'));
 copy(python, 'python', partOfPython);
+if (!trial) {
+  // Both licences ask to be passed on with the program.
+  fs.mkdirSync(path.join(layout, 'licences'));
+  for (const part of JSON.parse(fs.readFileSync(at('app', 'store', 'parts.json'), 'utf8'))) {
+    const licence = at('app', 'store', 'parts', part.name, part.licence);
+    if (fs.existsSync(licence)) fs.copyFileSync(licence, path.join(layout, 'licences', `${part.name}.txt`));
+    else throw new Error(`The licence of ${part.name} was not found at ${part.licence}.`);
+  }
+}
 copy(at('app', 'store', 'images'), 'images');
 // The name of the folder for the owner's meetings, in their profile.
 fs.writeFileSync(path.join(layout, 'nottee.store'), trial ? 'nottee-store-trial\n' : 'nottee\n');
