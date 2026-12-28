@@ -756,6 +756,57 @@ class EchoTests(unittest.TestCase):
         self.assertTrue(np.array_equal(cleaned, mic))
         self.assertEqual(max(info["echoShare"]), 0.0)
 
+    def mixed(self, *words):
+        """A microphone line of one-second words, and what the echo remover
+        found in each: (word, share of echo)."""
+        fine = (np.ones(20 * len(words)), np.repeat([share for _, share in words], 20))
+        info = {"echo": True, "echoShare": [round(share, 3) for _, share in words], "fine": fine}
+        line = [{"start": float(i), "end": i + 1.0, "word": f" {word}"} for i, (word, _) in enumerate(words)]
+        return {"start": 0.0, "end": float(len(words)), "text": " ".join(w for w, _ in words), "words": line}, info
+
+    def others(self, text, start=0.0):
+        words = [{"start": start + i, "end": start + i + 1, "word": f" {w}"} for i, w in enumerate(text.split())]
+        return [{"start": start, "end": start + len(words), "text": text, "words": words}]
+
+    def own_lines(self, line, info, system):
+        cut, count = pipeline.cut_mixed_lines([line], system, info)
+        kept, _ = pipeline.drop_echo_lines(cut, system, info)
+        return [seg["text"] for seg in kept], count
+
+    def test_the_end_of_somebody_elses_sentence_is_cut_off_the_owners_line(self):
+        line, info = self.mixed(
+            ("to", 1), ("accounting", 1), ("yesterday", 0.9), ("please", 0), ("remember", 0), ("the", 0), ("visit", 0)
+        )
+        system = self.others("the invoice to accounting yesterday", -2.0)
+        self.assertEqual(self.own_lines(line, info, system), (["please remember the visit"], 1))
+        cut, _ = pipeline.cut_mixed_lines([line], system, info)
+        self.assertEqual((cut[0]["start"], cut[0]["end"], len(cut[0]["words"])), (3.0, 7.0, 4))
+
+    def test_the_owners_words_in_a_line_of_echo_are_kept(self):
+        line, info = self.mixed(
+            ("on", 0), ("Monday", 0), ("excellent", 1), ("we", 0.9), ("also", 1), ("need", 1), ("to", 1), ("order", 1)
+        )
+        system = self.others("excellent we also need to order", 2.0)
+        self.assertEqual(self.own_lines(line, info, system), (["on Monday"], 1))
+
+    def test_a_line_that_is_not_mixed_is_left_alone(self):
+        system = self.others("the invoice to accounting yesterday")
+        # A noisy value inside a sentence is no change of speaker.
+        own, info = self.mixed(("please", 0), ("remember", 0.85), ("the", 0.1), ("visit", 0.5), ("today", 0))
+        self.assertEqual(pipeline.cut_mixed_lines([own], system, info), ([own], 0))
+        self.assertIs(pipeline.cut_mixed_lines([own], system, info)[0][0], own)
+        echo_only, info = self.mixed(("to", 1), ("accounting", 0.2), ("yesterday", 1))
+        self.assertEqual(self.own_lines(echo_only, info, system), ([], 0))
+        # Without loudspeakers nothing is cut.
+        self.assertEqual(pipeline.cut_mixed_lines([own], system, {"echo": False}), ([own], 0))
+
+    def test_the_echo_of_every_word_is_measured(self):
+        mic, system, _ = self.make()
+        _, info = echo.remove_echo(mic, system)
+        self.assertGreater(echo.word_share(info, 4.0, 4.4), 0.9)
+        self.assertLess(echo.word_share(info, 13.0, 13.4), 0.3)
+        self.assertIsNone(echo.word_share({"echo": False}, 1, 2))
+
     def test_echo_lines_are_dropped_from_the_transcript(self):
         info = {"echo": True, "echoShare": [0.9] * 10 + [0.1] * 10 + [0.6] * 10}
         system = [{"start": 21.0, "end": 25.0, "text": "we need to order twelve new laptops"}]

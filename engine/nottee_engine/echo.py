@@ -42,6 +42,7 @@ TRACK_HOP_S = 2.0
 CLEAR_PEAK = 8.0
 ECHO_WINDOWS = 0.3  # this share of clear windows means: loudspeakers
 EARLY_S = 0.05  # the microphone may also be this much early
+FINE_S = 0.05  # word_share() looks at the energy in steps of this length
 
 
 def _peak(mic: np.ndarray, system: np.ndarray, rate: int, max_s: float) -> tuple[int, float]:
@@ -163,7 +164,8 @@ def remove_echo(mic: np.ndarray, system: np.ndarray, rate: int = TARGET_RATE) ->
 
     statistics["echoShare"]: per second, how much of the microphone's energy
     was removed (0 = nothing, 1 = everything). The transcript uses it to drop
-    lines that were only echo.
+    lines that were only echo. statistics["fine"]: the energy before and the
+    energy removed in steps of FINE_S, for word_share().
     """
     track = delay_track(mic, system, rate)
     info = {k: v for k, v in track.items() if k not in ("delays", "hop", "win")}
@@ -178,6 +180,9 @@ def remove_echo(mic: np.ndarray, system: np.ndarray, rate: int = TARGET_RATE) ->
     cleaned = np.zeros(n, dtype=np.float32)
     removed = np.zeros(seconds, dtype=np.float64)
     total = np.zeros(seconds, dtype=np.float64)
+    steps = int(np.ceil(n / rate / FINE_S)) + 1
+    fine_total = np.zeros(steps, dtype=np.float64)
+    fine_removed = np.zeros(steps, dtype=np.float64)
     block = rate * 60
     overlap = FRAME
     for start in range(0, n, block):
@@ -224,10 +229,30 @@ def remove_echo(mic: np.ndarray, system: np.ndarray, rate: int = TARGET_RATE) ->
             if second < seconds:
                 total[second] += before[i]
                 removed[second] += before[i] - after[i]
+        # The block after this one covers the overlap again: count it once.
+        count = min(len(before), block // HOP) if end - start > block else len(before)
+        at = ((start + np.arange(count) * HOP + FRAME // 2) / rate / FINE_S).astype(int)
+        at = np.minimum(at, steps - 1)
+        np.add.at(fine_total, at, before[:count])
+        np.add.at(fine_removed, at, (before - after)[:count])
     share = np.where(total > 0, removed / np.maximum(total, 1e-12), 0.0)
     info["echoShare"] = [round(float(v), 3) for v in share]
+    info["fine"] = (fine_total, fine_removed)
     info["meanEchoShare"] = round(float(share.mean()) if len(share) else 0.0, 3)
     return cleaned, info
+
+
+def word_share(info: dict, start: float, end: float) -> float | None:
+    """Share of the energy between two times that was echo; None when it is
+    not known. Unlike echo_share() this weighs loud moments more, so the
+    pause next to a word does not count, and it is fine enough for a word."""
+    if "fine" not in info:
+        return None
+    total, removed = info["fine"]
+    a = max(0, int(start / FINE_S))
+    b = min(len(total), max(a + 1, int(np.ceil(end / FINE_S))))
+    energy = float(total[a:b].sum()) if b > a else 0.0
+    return float(removed[a:b].sum()) / energy if energy > 0 else None
 
 
 def echo_share(info: dict, start: float, end: float) -> float:

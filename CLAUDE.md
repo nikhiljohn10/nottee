@@ -133,7 +133,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (75 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (79 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -762,7 +762,8 @@ could read it before.
 - **The echo delay changes within a meeting.** `echo.py` follows it in
   windows (`delay_track()`); never go back to one delay for a whole
   recording. `CLEAR_PEAK`, `ECHO_WINDOWS`, and `OWN_SHARE` and `OWN_WORDS`
-  in `pipeline.py`, were measured on a real meeting: change them only with
+  in `pipeline.py`, were measured on a real meeting (`WORD_ECHO`, `WORD_OWN` and
+  `LINE_ECHO`, which cut and drop lines by the echo in each word, on two): change them only with
   a measurement.
 - **Labelled.** A meeting is marked as labelled by itself only when the
   owner confirmed a name for every speaker group (`markLabelled()`); a name

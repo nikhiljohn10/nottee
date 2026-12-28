@@ -9,6 +9,15 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.15.2 - 2026-12-28
+
+### Fixed
+- **Other people's words in your lines, with loudspeakers.** When you answered
+  right after somebody, their last words could stand at the beginning of your
+  line, and the end of your sentence could be missing. A line is now cut where
+  the echo ends, and a line that is nothing but echo is dropped more reliably. Meetings
+  that already have a transcript get this with "Transcribe again".
+
 ### Changed
 - The README has a logo, badges and pictures of the window, and begins with the
   installer. It and the website now say that the extension is in the Chrome Web

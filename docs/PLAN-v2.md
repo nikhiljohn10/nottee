@@ -823,6 +823,18 @@ loudspeakers); the numbers and the method are in
   silence in only when the chunks after it show that sound is missing.
 - `drop_echo_lines()` keeps a line of three words or fewer when the echo
   remover found hardly any echo in it.
+- Since 1.15.2 a microphone line is also looked at word by word
+  (`cut_mixed_lines()`, `word_share()`). Whisper sometimes writes the end of
+  somebody's sentence and the owner's answer as one line; it is cut where the
+  echo ends. A line with more than 90% echo by energy (`LINE_ECHO`) is dropped;
+  the average over the seconds, used alone before, also counts the pauses.
+  Measured on 28 December 2026 on copies of the two real meetings with loudspeakers,
+  counting the words in the owner's lines that repeat what the others said at that moment
+  while most of the sound was echo: 68 before and 15 after (88 minutes, 1,920
+  words in the owner's lines), 9 before and 0 after (39 minutes, 481 words, not used for
+  choosing the limits). The words taken out were 24 and 26 dB quieter than the
+  owner's. In 24 slightly changed copies of a simulated meeting the fault
+  came up once, and is gone. Nobody listened to the lines: these are counts.
 - Memory: about 1.8 GB of main memory per hour of audio for one track, 3.5 GB
   on the graphics card whatever the length.
 - Not verified: the recorder change on the real microphone, and a new real

@@ -100,6 +100,11 @@ function checkSentences(view, fixture) {
     const text = onTrack.map((l) => l.text).join(' ');
     const share = coverage(expected.text, text);
     check(share >= 0.8, `${expected.who} at ${expected.start} s: "${text}" (${Math.round(share * 100)}% of the words)`);
+    if (track === 'mic') {
+      const own = new Set(words(expected.text));
+      const foreign = words(text).filter((w) => !own.has(w));
+      check(foreign.length < 2, `  and nothing the others said in it${foreign.length ? ` (not expected: ${foreign.join(' ')})` : ''}`);
+    }
     const elsewhere = near.filter((l) => l.track !== track && coverage(expected.text, l.text) >= 0.5);
     check(elsewhere.length === 0, `  and not repeated on the other track${elsewhere.length ? `: "${elsewhere[0].text}"` : ''}`);
     if (track === 'system') {

@@ -121,29 +121,99 @@ OWN_SHARE = 0.3
 OWN_WORDS = 3
 
 
-def drop_echo_lines(mic_segments: list[dict], system_segments: list[dict], echo_info: dict) -> tuple[list[dict], int]:
+WORD_ECHO = 0.8  # a word with more echo than this was said by the others
+WORD_OWN = 0.3  # a word with less echo than this was said by the owner
+LINE_ECHO = 0.9  # a line with more echo than this holds nothing of the owner
+
+
+def _plain(word: str) -> str:
+    return "".join(c for c in word.lower() if c.isalnum())
+
+
+def _span(words: list[dict], run: list[int]) -> tuple[float, float]:
+    return words[run[0]]["start"], words[run[-1]]["end"]
+
+
+def cut_mixed_lines(mic_segments: list[dict], system_segments: list[dict], echo_info: dict) -> tuple[list[dict], int]:
+    """Whisper sometimes writes the end of somebody else's sentence, faint as
+    it is after the echo removal, and the owner's answer as one line. As a
+    whole such a line is either kept, with words the owner never said, or
+    dropped, with words the owner did say. So it is cut where the echo ends or
+    begins, and only the owner's pieces are kept. Returns the lines and how
+    many were cut. A line that is not mixed is returned as it is."""
+    if not echo_info.get("echo") or "fine" not in echo_info:
+        return mic_segments, 0
+    others = [w for s in system_segments for w in s.get("words") or []]
+    out, cut = [], 0
+    for seg in mic_segments:
+        words = seg.get("words") or []
+        said = {_plain(w["word"]) for w in others if w["start"] < seg["end"] + 2.0 and w["end"] > seg["start"] - 2.0}
+        echoed = []
+        for word in words:
+            share = echo_mod.word_share(echo_info, word["start"], word["end"])
+            share = 0.0 if share is None else share
+            # In between, both may have talked: then the others' text decides.
+            echoed.append(share > WORD_ECHO or (share >= WORD_OWN and _plain(word["word"]) in said))
+        # One word alone is no change of speaker, unless it stands at the edge
+        # of the owner's words and the others said it.
+        for i in range(1, len(words) - 1):
+            if echoed[i - 1] == echoed[i + 1] != echoed[i]:
+                echoed[i] = echoed[i - 1]
+        runs: list[list[int]] = []
+        for i in range(len(words)):
+            if runs and echoed[runs[-1][-1]] == echoed[i]:
+                runs[-1].append(i)
+            else:
+                runs.append([i])
+        own = [r for r in runs if not echoed[r[0]] and len(r) >= 2]
+        if own and is_echo_line(seg, system_segments, echo_info):
+            # This line would be dropped. Words come back out of it only when
+            # hardly any echo was found in them.
+            own = [r for r in own if (echo_mod.word_share(echo_info, *_span(words, r)) or 0.0) < WORD_OWN]
+        theirs = [r for r in runs if echoed[r[0]] and (len(r) >= 2 or _plain(words[r[0]]["word"]) in said)]
+        if not own or not theirs:
+            out.append(seg)
+            continue
+        cut += 1
+        for run in own:
+            part = [words[i] for i in run]
+            text = "".join(w["word"] for w in part).strip()
+            out.append({**seg, "start": part[0]["start"], "end": part[-1]["end"], "text": text, "words": part})
+    return out, cut
+
+
+def is_echo_line(seg: dict, system_segments: list[dict], echo_info: dict) -> bool:
     """A microphone line is echo when the echo remover took most of its
     energy, or when it says what a system line says at the same time.
+
+    The first is looked at twice: as an average over the seconds, and by
+    energy (LINE_ECHO), where the pauses between the words do not count. In
+    that same recording 16 lines that were nothing but echo passed the
+    average (measured on 28 December 2026).
 
     A short line (OWN_WORDS words or fewer) is kept when the echo remover
     found hardly any echo in it: that is the owner giving the same short
     answer as someone else ("Yes."). On a real recording of 88 minutes
     (measured on 24 December 2026) no line dropped for its words had less
     than 0.43 of its energy removed, so this limit changed nothing there."""
+    share = echo_mod.echo_share(echo_info, seg["start"], seg["end"])
+    loud = echo_mod.word_share(echo_info, seg["start"], seg["end"]) or 0.0
+    if share > 0.8 or loud > LINE_ECHO:
+        return True
+    near = [s for s in system_segments if s["start"] < seg["end"] + 2.0 and s["end"] > seg["start"] - 2.0]
+    repeated = max((same_words(seg["text"], s["text"]) for s in near), default=0.0)
+    if near:
+        repeated = max(repeated, same_words(seg["text"], " ".join(s["text"] for s in near)))
+    own = share < OWN_SHARE and len(seg["text"].split()) <= OWN_WORDS
+    return (repeated > 0.6 and not own) or (share > 0.5 and repeated > 0.35)
+
+
+def drop_echo_lines(mic_segments: list[dict], system_segments: list[dict], echo_info: dict) -> tuple[list[dict], int]:
+    """The microphone lines without those that are echo, and how many were."""
     if not echo_info.get("echo"):
         return mic_segments, 0
-    kept, dropped = [], 0
-    for seg in mic_segments:
-        share = echo_mod.echo_share(echo_info, seg["start"], seg["end"])
-        near = [s for s in system_segments if s["start"] < seg["end"] + 2.0 and s["end"] > seg["start"] - 2.0]
-        repeated = max((same_words(seg["text"], s["text"]) for s in near), default=0.0)
-        joined = same_words(seg["text"], " ".join(s["text"] for s in near)) if near else 0.0
-        own = share < OWN_SHARE and len(seg["text"].split()) <= OWN_WORDS
-        if share > 0.8 or (max(repeated, joined) > 0.6 and not own) or (share > 0.5 and max(repeated, joined) > 0.35):
-            dropped += 1
-            continue
-        kept.append(seg)
-    return kept, dropped
+    kept = [seg for seg in mic_segments if not is_echo_line(seg, system_segments, echo_info)]
+    return kept, len(mic_segments) - len(kept)
 
 
 def save_clusters(folder: Path, samples: dict[int, list[dict]]) -> None:
@@ -288,6 +358,9 @@ def process(job: dict) -> dict:
 
     dropped = 0
     if "mic" in raw and "system" in raw:
+        raw["mic"], mixed = cut_mixed_lines(raw["mic"], raw["system"], echo_info)
+        if mixed:
+            log(f"echo: {mixed} lines held words of the others and of the owner; only the owner's were kept")
         raw["mic"], dropped = drop_echo_lines(raw["mic"], raw["system"], echo_info)
     # The microphone's audio is not needed for the speakers: let it go before
     # the speaker models take their memory.
