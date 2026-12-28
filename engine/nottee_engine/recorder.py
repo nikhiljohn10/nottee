@@ -18,9 +18,8 @@ import numpy as np
 
 from .audio_io import MonoResampler, Source, get_backend
 from .common import TARGET_RATE, db, log, read_json, write_json_atomic
+from .tracks import PEAK_BLOCK, PEAKS_PER_SECOND, check, read_blocks, silence, write_flac
 
-PEAKS_PER_SECOND = 25
-PEAK_BLOCK = TARGET_RATE // PEAKS_PER_SECOND
 RECENT_PEAKS = 4 * PEAKS_PER_SECOND  # how many the status hands out, for the live waveform
 SIGNAL_DB = -50.0  # a block louder than this counts as sound
 SILENT_AFTER_S = 60.0  # warn when a track had no sound in its first minute
@@ -736,37 +735,21 @@ def _merge_parts(folder: Path, last_offset_s: float | None, last_frames: int | N
         if not parts and earlier_file is None:
             continue
         tmp = folder / f"{name}.joining.flac"
+        want = None if last_frames is None else int((last_offset_s or 0.0) * TARGET_RATE) + last_frames
+        sources = ([(None, earlier_file)] if earlier_file is not None else []) + parts
         try:
-            pieces = []
-            length = 0
-            if earlier_file is not None:
-                earlier = _read_audio(earlier_file)
-                pieces.append(earlier)
-                length = len(earlier)
-            for number, path in parts:
-                data = _read_audio(path)
-                # A part nobody noted the start of (the note is written before
-                # the part is opened, so this is rare) follows what is there.
-                start = int(known.get(number, length / TARGET_RATE) * TARGET_RATE)
-                if start > length:
-                    pieces.append(np.zeros(start - length, dtype=np.int16))
-                    length = start
-                pieces.append(data)
-                length += len(data)
-            data = np.concatenate(pieces) if pieces else np.zeros(0, dtype=np.int16)
-            if last_frames is not None:
-                want = int((last_offset_s or 0.0) * TARGET_RATE) + last_frames
-                if len(data) < want:
-                    data = np.concatenate([data, np.zeros(want - len(data), dtype=np.int16)])
-            if parts or earlier_file is not final:
-                sf.write(str(tmp), data, TARGET_RATE, format="FLAC", subtype="PCM_16")
-                if sf.info(str(tmp)).frames != len(data):
-                    raise RuntimeError("the joined file is not as long as its parts")
-                os.replace(tmp, final)
-                for _, path in parts:
-                    path.unlink(missing_ok=True)
-                # The lossless file now holds everything the compressed one did.
-                compressed.unlink(missing_ok=True)
+            try:
+                frames, peaks = _join(sources, known, want, tmp, final, read_blocks)
+            except Exception as error:
+                # Usually a part that was never closed. Read each file whole,
+                # with everything that can be done for a damaged one.
+                tmp.unlink(missing_ok=True)
+                log(f"{name}: joining the careful way ({type(error).__name__}: {error})")
+                frames, peaks = _join(sources, known, want, tmp, final, lambda path: [_read_audio(path)])
+            for _, path in parts:
+                path.unlink(missing_ok=True)
+            # The lossless file now holds everything the compressed one did.
+            compressed.unlink(missing_ok=True)
         except Exception as error:
             tmp.unlink(missing_ok=True)
             errors[name] = f"{type(error).__name__}: {error}"
@@ -778,10 +761,8 @@ def _merge_parts(folder: Path, last_offset_s: float | None, last_frames: int | N
                 except Exception:
                     pass
             continue
-        usable = (len(data) // PEAK_BLOCK) * PEAK_BLOCK
-        blocks = np.abs(data[:usable].astype(np.int32)).reshape(-1, PEAK_BLOCK).max(axis=1) if usable else np.zeros(0)
-        peaks_out[name] = [int(v) >> 7 for v in blocks]  # 0..255
-        total_frames = max(total_frames, len(data))
+        peaks_out[name] = peaks
+        total_frames = max(total_frames, frames)
         present.append(name)
     if peaks_out:
         old = read_json(folder / "peaks.json", {}) or {}
@@ -794,6 +775,38 @@ def _merge_parts(folder: Path, last_offset_s: float | None, last_frames: int | N
     if errors:
         result["errors"] = errors
     return result
+
+
+def _join(sources: list, known: dict, want: int | None, tmp: Path, final: Path, read) -> tuple[int, list[int]]:
+    """Make `final` from the files of one track, each at its place in time,
+    and answer its length and its waveform. The sources are left alone,
+    except that a single file which already is the whole track only gets its
+    new name: encoding it again would gain nothing."""
+    if len(sources) == 1 and read is read_blocks:
+        number, path = sources[0]
+        if path.suffix == ".flac" and int(known.get(number, 0) * TARGET_RATE) == 0:
+            frames, _, peaks = check(path)
+            if frames and frames >= (want or 0):
+                if path != final:
+                    os.replace(path, final)
+                return frames, peaks
+
+    def blocks():
+        length = 0
+        for number, path in sources:
+            # A part nobody noted the start of (the note is written before
+            # the part is opened, so this is rare) follows what is there.
+            start = int(known.get(number, length / TARGET_RATE) * TARGET_RATE)
+            yield from silence(start - length)
+            length = max(length, start)
+            for data in read(path):
+                length += len(data)
+                yield data
+        yield from silence((want or 0) - length)
+
+    frames, peaks = write_flac(tmp, blocks())
+    os.replace(tmp, final)
+    return frames, peaks
 
 
 def _read_audio(path: Path) -> np.ndarray:

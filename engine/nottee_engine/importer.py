@@ -21,7 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from .common import TARGET_RATE, log, write_json_atomic
-from .recorder import PEAK_BLOCK, PEAKS_PER_SECOND
+from .tracks import PEAK_BLOCK, PEAKS_PER_SECOND
 
 # Only containers that hold their own sound. Playlists and the like, which
 # name other files or addresses, are not opened.

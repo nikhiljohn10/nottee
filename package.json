@@ -1,6 +1,6 @@
 {
   "name": "nottee",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "description": "Automatic Google Meet transcripts, kept on your own machine. Browser extension + local hub with a web GUI, optional Google Drive upload and Claude access.",
   "private": true,
   "license": "MIT",
@@ -24,7 +24,7 @@
     "pack:ext": "node scripts/build-extension.js && node scripts/pack-extension.js",
     "test": "node scripts/test.js",
     "lint": "npx --yes eslint@10.17.0 .",
-    "test:e2e": "node test/e2e/run.js && node test/e2e/menus.js",
+    "test:e2e": "node test/e2e/run.js && node test/e2e/menus.js && node test/e2e/split.js",
     "test:v2-real": "node test/v2/real-e2e.js"
   }
 }

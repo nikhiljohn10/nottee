@@ -733,8 +733,12 @@ function createHub() {
         if (tell) broadcast({ type: 'paired' });
         return send(res, 401, { pair: true, error: 'This browser extension is not paired with nottee. Click the nottee button in that browser and press Connect.' });
       }
+      if (!body || !Store.validId(parts[1])) return send(res, 400, { error: 'Invalid meeting id' });
+      // A meeting that was split since is not made anew (server/split.js).
+      const { push, known, mark } = v2.splits.route({ ...body, id: parts[1] });
+      if (!push) return send(res, 200, { ok: true, id: known, status: 'ended' });
       // New meetings: not without end, also from a paired extension.
-      if (Store.validId(parts[1]) && !store.index.has(parts[1])) {
+      if (!store.index.has(push.id)) {
         const hourAgo = Date.now() - 3600000;
         ingestLimit.times = ingestLimit.times.filter((t) => t > hourAgo);
         if (ingestLimit.times.length >= ingestLimit.max) {
@@ -742,7 +746,8 @@ function createHub() {
         }
         ingestLimit.times.push(Date.now());
       }
-      const meeting = store.ingest({ ...body, id: parts[1] });
+      const meeting = store.ingest(push);
+      if (mark) store.mutate(meeting.id, (m) => { m.splitFrom = mark; });
       return send(res, 200, { ok: true, id: meeting.id, entryCount: meeting.entries.length, status: meeting.status });
     }
 

@@ -137,6 +137,12 @@ not have to be running. Only handing in a draft of minutes needs it.
   **Select several**. Then download their texts as one ZIP file or delete them.
 - Find in a meeting: Ctrl+F marks the words in the text, counts them on each
   of the three tabs and shows on the waveform where they are.
+- **Split…** under the waveform makes several meetings of one recording, for
+  two meetings that ended up in it. Right-click a place or a selection for the
+  same. nottee offers the places where the call was left and joined again and
+  the long silences. Every part keeps its sound without loss, its text, names,
+  checks and highlights. The whole recording moves to the trash folder and can
+  be put back together from any of its parts.
 - **Import a file** above the list makes a meeting of a sound or video file
   that nottee did not record, up to 8 GB. The file is only read. Its sound is
   kept as one track, so your own voice is one of the speakers there.
@@ -243,7 +249,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.14.0.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.15.0.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -629,7 +635,7 @@ npm run build:ext    # copy extension/src into extension/chromium and extension/
 npm test             # hub, Drive flow (against a local stand-in), MCP server; and, when
                      # engine\.venv exists, v2 with fake audio devices and stand-in models
 npm run test:v2-real # v2 end to end with the real Whisper and speaker models (needs the GPU setup)
-npm run test:e2e     # real Chromium + extension + hub against a simulated Meet page, and the menus
+npm run test:e2e     # real Chromium + extension + hub against a simulated Meet page, the menus, splitting
                      # (needs: npm i -D playwright && npx playwright install chromium)
 npm run lint         # ESLint over the JavaScript (fetched by npx; settings in eslint.config.js)
 ruff check .         # Ruff over the Python; `ruff format .` formats it (settings in ruff.toml)

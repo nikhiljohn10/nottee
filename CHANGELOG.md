@@ -8,6 +8,33 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.15.0 - 2026-12-28
+
+### Added
+- **Split a recording into several meetings**, for two meetings that ended up
+  in one recording (the same Meet link joined again within ten minutes, or a
+  call that simply went on). Select a part of the waveform and choose "Make
+  this part a meeting of its own", right-click a place and choose "Split the
+  meeting here", or press "Split…". nottee offers the places where the call was
+  left and joined again and where nobody spoke for 3 minutes. Each part gets
+  its own sound, text, names, checks, highlights and trim; nothing is
+  transcribed again. The whole recording moves to the trash folder, and "Put
+  the recording back together" on a part brings it back.
+- A call that goes on after its recording was split is recorded as a new
+  meeting. The browser cannot bring the old one back.
+
+### Changed
+- **Sound is stored, joined and split without loss and with less work.** A
+  recording in one piece is no longer encoded a second time when it ends. A
+  call that was left and joined again is joined piece by piece, so a long one
+  needs no more memory than a short one, and the result is read back and
+  compared before the pieces are removed. A compressed recording is split by
+  copying its sound data, so it is not compressed twice and does not grow.
+
+### Fixed
+- The word "false" stood next to "Import a file" when there was only one
+  meeting.
+
 ## 1.14.0 - 2026-12-28
 
 ### Added

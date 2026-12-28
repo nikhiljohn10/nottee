@@ -426,6 +426,25 @@ class Engine:
             spec = {"file": str(self.inside_data(body["file"])), "dir": str(self.inside_data(body["dir"]))}
             answer = _own_process("nottee_engine.importer", [], "Reading the file", json.dumps(spec))
             return {"durationMs": answer["durationMs"], "damaged": answer["damaged"]}
+        if parts == ["split"]:
+            pieces = [
+                {
+                    "dir": str(self.inside_data(p["dir"])),
+                    "start": float(p["start"]),
+                    "end": float(p["end"]),
+                    "startedAt": str(p.get("startedAt") or ""),
+                }
+                for p in body["parts"]
+            ]
+            spec = {"dir": str(self.inside_data(body["dir"])), "parts": pieces}
+            answer = _own_process("nottee_engine.splitter", [], "Splitting the recording", json.dumps(spec))
+            return {"parts": answer["parts"]}
+        if parts == ["voices", "split"]:
+            people.follow_split(str(body["meeting"]), body["parts"])
+            return {"ok": True}
+        if parts == ["voices", "join"]:
+            people.follow_join(str(body["meeting"]), body["parts"], body["names"])
+            return {"ok": True}
         if parts == ["compress"]:
             folder = self.inside_data(body["dir"])
             done = [r for r in (compress_track(folder, name) for name in ("mic", "system")) if r]

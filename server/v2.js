@@ -18,6 +18,7 @@ const configFile = require('./config');
 const { createLog } = require('./log');
 const { createImport } = require('./import.js');
 const { createUndo } = require('./undo.js');
+const { createSplit } = require('./split.js');
 const v2view = require('./v2view');
 const format = require('./format');
 const minutes = require('./minutes');
@@ -144,6 +145,29 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     audioDir: (id) => audioDir(id), transcribe: (id) => queueTranscription(id),
   });
 
+  // Why a recording cannot be split right now, or ''.
+  function noSplit(m) {
+    const state = (m.v2 && m.v2.state) || '';
+    if (m.status !== 'ended' || recording.id === m.id || state === 'recording') return 'The meeting is still being recorded.';
+    if (!m.audio || !(m.audio.mic || m.audio.system) || m.audio.deletedAt) return 'This meeting has no recording.';
+    if (jobs.has(m.id) || settleTimers.has(m.id) || state === 'transcribing') return 'Wait until the transcript is there.';
+    return '';
+  }
+  const splits = createSplit({
+    store, undo, call: (...args) => call(...args), ready: () => ready(), audioDir: (id) => audioDir(id), refuse: (m) => noSplit(m),
+    made: (id) => { if (v2view.hasTranscript(store.get(id))) onTranscribed(id); },
+  });
+  splits.recover();
+
+  // The moments the call was joined again, in seconds. The window offers those
+  // with a stretch without sound before them as places to split.
+  function joinedAgain(id) {
+    try {
+      const { parts } = JSON.parse(fs.readFileSync(path.join(audioDir(id), 'recording.json'), 'utf8'));
+      return parts.slice(1).map((p) => Number(p.offsetS)).filter(Number.isFinite);
+    } catch { return []; }
+  }
+
   /* ---------- engine process ---------- */
 
   async function call(method, pathname, body, timeout = method === 'GET' ? 8000 : 120000) {
@@ -235,6 +259,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
           resolve();
           broadcast({ type: 'v2:status' });
           resumePending();
+          splits.settle().catch((err) => console.error(`[nottee] The voice samples of a split meeting could not be moved yet: ${err.message}`));
           applyRetention().catch(() => {});
         } catch {
           if (Date.now() > deadline) {
@@ -1326,7 +1351,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const policy = RETENTION.has(engineConfig().retention) ? engineConfig().retention : 'compress';
     for (const summary of store.list()) {
       if (onlyId && summary.id !== onlyId) continue;
-      if (!summary.hasAudio || summary.status === 'live') continue;
+      if (!summary.hasAudio || summary.status === 'live' || splits.running()) continue;
       const meeting = store.get(summary.id);
       if (!meeting || !meeting.v2 || !meeting.v2.labelledAt || meeting.v2.state !== 'done') continue;
       if (policy === 'compress' && meeting.audio.format !== 'opus') {
@@ -1438,6 +1463,9 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       overlaps: Array.isArray(meeting.overlaps) ? meeting.overlaps : null,
       v2: meeting.v2 || null,
       undo: undo.view(meeting.id),
+      noSplit: noSplit(meeting),
+      joinedAgain: joinedAgain(meeting.id),
+      splitFrom: splits.origin(meeting),
       job: job ? { state: job.state, progress: job.progress, step: job.step, stalledS: job.stalledS || 0, attempt: job.attempt || 1 } : null,
       selfName: v2view.selfName(meeting, config.myName || ''),
       lines,
@@ -1910,6 +1938,9 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         const back = await undo.back(id);
         return send(res, 200, { ok: true, what: back.what, redo: back.redo, undo: undo.view(id) });
       }
+      if (parts[2] === 'split' && method === 'POST') return send(res, 200, { ok: true, ...(await splits.split(id, await body())) });
+      if (parts[2] === 'join-again' && method === 'POST') return send(res, 200, { ok: true, ...(await splits.joinAgain(id)) });
+      if (method !== 'GET' && splits.running() === id) throw fail(409, 'This recording is being split. Try again in a moment.');
       if (parts[2] === 'cuts' && method === 'PUT') {
         return send(res, 200, { ok: true, ...setCuts(id, (await body()).cuts) });
       }
@@ -2056,6 +2087,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   function busy() {
     if (recording.id || recording.starting) return 'A meeting is being recorded.';
     if (testing) return 'A test recording is running.';
+    if (splits.running()) return 'A recording is being split.';
     if (imports.busy()) return 'A sound file is being imported.';
     if ([...jobs.values()].some((j) => j.state === 'running' || j.state === 'queued')) return 'A meeting is being transcribed.';
     if (setupRun.running) return 'The recording engine is being set up.';
@@ -2085,7 +2117,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     broadcast({ type: 'v2:status' });
   }
 
-  return { api, close, statusView, queueTranscription, applyRetention, engine, recording, busy, engineInfo, restartEngine, followUpdate };
+  return { api, close, splits, statusView, queueTranscription, applyRetention, engine, recording, busy, engineInfo, restartEngine, followUpdate };
 }
 
 module.exports = { createV2 };

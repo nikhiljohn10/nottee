@@ -18,6 +18,7 @@ import * as readerMenus from './reader-menus.js';
 import * as meet from './meet.js';
 import * as find from './find.js';
 import * as importer from './import.js';
+import * as split from './split.js';
 import { init as initMinutes, minutesSection } from './minutes.js';
 
 
@@ -223,7 +224,7 @@ function renderListTools() {
   if (!picking.on) {
     box.replaceChildren(
       h('a', { class: 'linkish small', href: '#/import', title: 'Make a meeting of a sound or video file', text: 'Import a file' }),
-      state.meetings.length > 1 && h('button', { class: 'linkish small', type: 'button', id: 'pick-start', title: 'Export or delete several meetings together (Ctrl+click or Shift+click in the list)', text: 'Select several', onclick: () => setPicking(true) }));
+      ...(state.meetings.length > 1 ? [h('button', { class: 'linkish small', type: 'button', id: 'pick-start', title: 'Export or delete several meetings together (Ctrl+click or Shift+click in the list)', text: 'Select several', onclick: () => setPicking(true) })] : []));
     return;
   }
   const save = h('select', { class: 'btn small', 'aria-label': 'Download the chosen meetings', disabled: !n }, h('option', { value: '', text: 'Download' }), TEXT_FILES.map(([value, text]) => h('option', { value, text })));
@@ -1059,7 +1060,7 @@ function listen() {
 // has finished. That may be seconds later: it is done only when that page is
 // still the one on screen, so it never lands on top of another page.
 const showing = (page) => Boolean(main.querySelector(`[data-page="${page}"]`));
-const context = { h, api, toast, state, main, plural, markTabs, reload: () => loadSettings() };
+const context = { h, api, toast, state, main, plural, clock, markTabs, reload: () => loadSettings() };
 actions.init(context);
 connect.init(context);
 updates.init(context);
@@ -1202,6 +1203,7 @@ menu.menuFor('h1.title', titleMenu);
 menu.menuFor('.people .person', personMenu);
 menu.menuFor('.act-list > li', actionMenu);
 readerMenus.init(context, v2.readerTools);
+split.init(context, v2.readerTools);
 // Another set of colours: the open meeting is drawn with it.
 let painted = colors.inUse();
 window.addEventListener('nottee-look', () => {

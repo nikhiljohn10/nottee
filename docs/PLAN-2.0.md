@@ -223,16 +223,34 @@ day. Staying in the call between two meetings gives one recording too.
 4. Only when every part is complete on disk does the original move to the
    trash, whole. Splitting is undone by taking it back from there.
 
-**To settle while building**
-- The extension may push the old meeting again. The hub must remember that it
-  was split and not make it anew.
-- Voice samples in `data/people` name the meeting they came from. They have to
-  follow the part, or deleting a person would miss them.
-- The recorder should keep when a meeting was left and joined again. Today
-  `merge_parts()` joins the parts and the times are lost, so for meetings
-  recorded before this phase only the quiet stretches can be offered.
-- A meeting that is being recorded or transcribed cannot be split.
-- Room on the disk is checked first: for a while the audio is there twice.
+**As built** (28 December 2026)
+- A push for a meeting that was split changes nothing that is there. A line
+  that came late goes to the part it was said in. Lines from after the
+  recording, or a call that is joined again within an hour, become a new
+  meeting that is recorded.
+- Voice samples follow their part, and follow back when the recording is put
+  together again. A sample from a part that was not kept stays with the old
+  meeting, as after deleting a meeting.
+- `recording.json` holds when a call was joined again, also for the meetings
+  recorded before, so those places are offered for them too. (The plan said
+  that these times are lost; they were not.) Joining again is offered when at
+  least a minute without sound lies before it: a restart of the engine is not
+  a place to split.
+- A place that is offered makes two borders, and the silence between them is
+  a part that is not ticked.
+- "Put the recording back together" on a part is the way back. The plan had
+  only the trash folder.
+- A split that was cut off is taken back at the next start of nottee.
+- The owner asked during this phase to store, join and split sound better
+  without losing quality. Measured: a made-up track of 90 minutes in two
+  pieces is joined with 12 MB of extra memory. The 88-minute meeting, a copy,
+  split into three parts: 18 seconds, every sample the same, 2% smaller.
+  Compressed: 12 seconds, the same size, and the decoded sound differs only in
+  the first moment of a part (at most 31 of 32,768). FLAC's strongest setting
+  saves only 1.5 to 2%, so it is used for splitting and not when a recording
+  ends, where it would make the owner wait.
+- A part without voice samples (they are taken in the longest lines of the whole
+  meeting) can be named, but teaches nottee nothing about that voice.
 
 **Tests:** a meeting that was left and joined again; a selection in the
 middle; a line across the border; a push after the split; a stop in the middle
@@ -261,4 +279,4 @@ work comes close to:
 | 3 Menus everywhere | built on 28 Dec 2026 as 1.12.0, not released; the menu of the mini window comes with phase 4. Tried in a browser on simulated meetings (`test/e2e/menus.js`). Not tried: in the app's window, on a real meeting, exporting the audio from the list with a running engine. |
 | 4 Mini window | built on 28 Dec 2026 as 1.13.0, not released. Tried with a test copy of the app and simulated sound: shrinking, marking, stopping, a missing microphone, a hub that dies, larger text, the light theme. **Glass:** the acrylic starts on the owner's Windows 10 and stays on while the strip is not the active window, and a transparent page runs over it; what it looks like was not seen, because a screen saver was on. The text keeps a contrast of at least 5 to 1 by calculation, whatever is behind. Not tried: a real call, dragging with a real mouse, the key pressed on a real keyboard, two screens, Windows 11. |
 | 5 Additions and "must be right" | The four additions are built on 28 Dec 2026 as 1.14.0, not released. Tried in a browser and with the real engine on simulated meetings. Not tried: in the app's window, on real meetings, a real recording from a phone. The name-list fault is fixed in 1.9.3. The 88-minute meeting: transcribed on a copy on 28 Dec 2026 with the real models, to the end, in 14 minutes; the crash of 23 December did not come back in two such runs and its cause stays unknown. A second try and a log are in place since then. "Transcribe again" on the meeting itself is left to the owner. Still open: the real-call checks, the signed installer, the pictures of the website. |
-| 6 One recording, several meetings | planned |
+| 6 One recording, several meetings | Built on 28 Dec 2026 as 1.15.0, not released. Tried in a browser with the real engine process on simulated meetings, and the sound on a copy of a real recording. Not tried: in the app's window, on a real meeting, a real call that goes on after a split. |

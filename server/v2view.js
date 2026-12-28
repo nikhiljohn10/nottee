@@ -398,4 +398,4 @@ function captionHints(meeting) {
   return out;
 }
 
-module.exports = { TEXTS, TEXT_LABELS, textsOf, textVersion, whyNoText, textsView, loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, clusterNumbers, selfName, cleanCuts, cutsOf, cutSeconds, isCut, HIGHLIGHT_KINDS, HIGHLIGHT_LABELS, highlightsOf, highlightLine, highlightList, highlightKey, allHighlights, canBeDone };
+module.exports = { TEXTS, TEXT_LABELS, textsOf, textVersion, whyNoText, textsView, loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, captionSpans, clusterNumbers, selfName, cleanCuts, cutsOf, cutSeconds, isCut, HIGHLIGHT_KINDS, HIGHLIGHT_LABELS, highlightsOf, highlightLine, highlightList, highlightKey, allHighlights, canBeDone };

@@ -10,6 +10,7 @@ import { makeBar, moveBars, showWork, endWork } from './bar.js';
 import * as meet from './meet.js';
 import * as find from './find.js';
 import * as colors from './colors.js';
+import * as split from './split.js';
 
 const LANGUAGES = [['auto', 'Detect automatically (mixed languages)'], ['en', 'English'], ['ml', 'Malayalam'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['ar', 'Arabic'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish']];
 const RETENTION = [
@@ -537,6 +538,8 @@ function buildReader(view) {
   // found, the minutes and the details.
   const below = [];
   const notes = el('div', { class: 'notes' });
+  const origin = split.originNote(view);
+  if (origin) notes.append(origin);
   if (view.v2 && view.v2.error && state === 'done') notes.append(el('p', { class: 'banner warn', text: view.v2.error }));
   const warningText = {
     'mic-absent': 'Your microphone was NOT recorded in this meeting: no microphone could be opened.',
@@ -563,6 +566,7 @@ function buildReader(view) {
   if (view.audio && view.audio.deletedAt) notes.append(el('p', { class: 'banner', text: `The audio of this meeting was deleted on ${new Date(view.audio.deletedAt).toLocaleDateString()} (${view.audio.deletedBy || 'retention setting'}). The transcript is kept.` }));
   if (notes.childElementCount) below.push(notes);
   if (hasAudio) below.push(el('div', { class: 'wave-now', id: 'wave-now', 'aria-live': 'off' }));
+  if (hasAudio && split.isOpen(id)) below.push(split.draw());
   if (view.clusters.length || lines.some((l) => l.track === 'mic')) below.push(speakerPanel(view));
   if (lines.length) below.push(analysisPanel(view));
   // The highlighted lines; filled by fillHighlights(), and hidden while there are none.
@@ -1537,7 +1541,8 @@ function wavePanel(view, seconds) {
     el('span', { class: 'trim-group' },
       button('trim-undo', 'Undo', 'Undo (Ctrl+Z)', undoLast),
       button('trim-redo', 'Redo', 'Redo (Ctrl+Y)', redoLast)),
-    el('span', { class: 'trim-group' }, exportMenu()),
+    el('span', { class: 'trim-group' }, exportMenu(),
+      button('split-open', 'Split…', 'Make several meetings of this recording. With a selection: make the selected part a meeting of its own.', splitHere)),
     el('span', { class: 'trim-group trim-save' },
       button('trim-save', 'Save trim', 'Store the cuts with the meeting (Ctrl+S). The recording itself is not changed.', saveTrim, 'btn small primary'),
       button('trim-discard', 'Discard changes', 'Go back to the trim that is saved', discardTrim)),
@@ -2554,6 +2559,15 @@ function drawWave(playhead = currentTime()) {
     }
   }
 
+  // Where the recording would be split.
+  for (const t of split.marks(view.id)) {
+    if (t < left || t > left + span) continue;
+    const x = Math.round(xOf(t));
+    g.fillStyle = ink;
+    g.fillRect(x - 1, RULER - 12, 2, tall + 12);
+    g.fillRect(x - 5, RULER - 12, 10, 4);
+  }
+
   // The selection: one stretch with two edges, or several parts.
   for (const sel of picked()) {
     if (sel.b <= left || sel.a >= left + span) continue;
@@ -3325,7 +3339,15 @@ export function engineNeedsYou() {
 /* ---------- what the menus use ---------- */
 
 // The menus of the reader (reader-menus.js) use what its buttons use.
+// The button: the selection as a meeting of its own, or the panel alone.
+function splitHere() {
+  const spans = picked();
+  if (spans.length === 1) split.open(spans[0].a, spans[0].b);
+  else split.open();
+}
+
 export const readerTools = {
+  splitHere, splitAt: (t) => split.open(t), quietSpans, trimDirty, leaveReader, show: (id) => renderReader(id), redraw: () => renderReader(reader.id, null, true), redrawWave: () => drawWave(),
   reader, stamp, duration, RATES, HIGHLIGHTS, view: () => reader.view,
   currentTime, totalSeconds, master, windowSpan, setWindow, zoomBy, zoomToSelection, timeAtX, laneAt, lineInLane, cutAt,
   picked, clearSelection, selectionChanged, selectSpan, loopSelection, copyPicked, pickedLines, markPickedLines, cutSelection, keepOnlySelection, restoreCut, restoreSpan, changeCuts, lineIsCut, pickLine,

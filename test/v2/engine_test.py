@@ -29,7 +29,7 @@ os.environ["NOTTEE_FAKE_SPEED"] = "20"
 
 import preflight  # noqa: E402
 
-from nottee_engine import api, echo, importer, overlap, pipeline  # noqa: E402
+from nottee_engine import api, echo, importer, overlap, pipeline, splitter  # noqa: E402
 from nottee_engine import recorder as recorder_module  # noqa: E402
 from nottee_engine.audio_io import Source, compress_track, read_mono16k  # noqa: E402
 from nottee_engine.people import AUTO_START, People  # noqa: E402
@@ -424,18 +424,18 @@ class RecorderTests(unittest.TestCase):
 
     def test_a_join_that_cannot_be_written_keeps_every_part(self):
         self._parts()
-        original = sf.write
+        original = sf.SoundFile
 
         def failing(file, *args, **kwargs):
             if str(file).endswith("mic.joining.flac"):
                 raise OSError(28, "No space left on device")
             return original(file, *args, **kwargs)
 
-        sf.write = failing
+        sf.SoundFile = failing
         try:
             result = merge_parts(self.out)
         finally:
-            sf.write = original
+            sf.SoundFile = original
         self.assertIn("mic", result["errors"])
         self.assertNotIn("mic", result["present"])
         self.assertTrue((self.out / "mic.part1.flac").is_file())
@@ -460,6 +460,74 @@ class RecorderTests(unittest.TestCase):
         self.assertGreater(len(got), 8 * RATE, "most of what was written is recovered")
         self.assertLess(len(got), 20 * RATE)
         np.testing.assert_array_equal(got[: 5 * RATE], tone[: 5 * RATE])
+
+    def test_a_single_part_is_not_encoded_again(self):
+        self._parts(seconds=(4,), offsets=(0.0,))
+        before = (self.out / "mic.part1.flac").read_bytes()
+        result = merge_parts(self.out, 0.0, 4 * RATE)
+        self.assertEqual(result["durationMs"], 4000)
+        self.assertEqual((self.out / "mic.flac").read_bytes(), before)
+        self.assertEqual(list(self.out.glob("*.part*")), [])
+        self.assertEqual(len(json.loads((self.out / "peaks.json").read_text())["mic"]), 100)
+
+    def _split(self, parts):
+        return splitter.split(
+            {"dir": str(self.out), "parts": [{"dir": str(self.out / f"p{i}"), **p} for i, p in enumerate(parts)]}
+        )
+
+    def test_a_recording_is_split_without_loss(self):
+        self._parts()
+        merge_parts(self.out)
+        whole, _ = sf.read(str(self.out / "mic.flac"), dtype="int16")
+        samples = {
+            0: [{"start": 0.5, "end": 1.5, "embedding": np.ones(4, dtype=np.float32)}],
+            1: [
+                {"start": 1.0, "end": 2.0, "embedding": np.full(4, 2, dtype=np.float32)},
+                {"start": 6.5, "end": 8.0, "embedding": np.full(4, 3, dtype=np.float32)},
+            ],
+        }
+        pipeline.save_clusters(self.out, samples)
+        files = {p.name: p.read_bytes() for p in self.out.iterdir()}
+        # The last part asks for more than the shorter track holds.
+        answer = self._split([{"start": 0.0, "end": 5.02}, {"start": 5.02, "end": 9.5}])
+        self.assertEqual({p.name: p.read_bytes() for p in self.out.iterdir() if p.is_file()}, files, "nothing changed")
+        first, _ = sf.read(str(self.out / "p0" / "mic.flac"), dtype="int16")
+        second, _ = sf.read(str(self.out / "p1" / "mic.flac"), dtype="int16")
+        np.testing.assert_array_equal(np.concatenate([first, second])[: len(whole)], whole)
+        self.assertEqual(len(second), round(4.48 * RATE))
+        self.assertEqual([p["samples"] for p in answer["parts"]], [{"0": 1, "1": 1}, {"1": 1}])
+        voices, refs = pipeline.load_cluster(self.out / "p1", 1)
+        np.testing.assert_array_equal(voices, np.full((1, 4), 3, dtype=np.float32))
+        self.assertEqual(refs, [{"start": 1.48, "end": 2.98}])
+        note = json.loads((self.out / "p1" / "recording.json").read_text())
+        self.assertEqual([p["offsetS"] for p in note["parts"]], [0.0, 0.98], "when the call was joined again")
+
+    def test_a_compressed_recording_is_split_by_copying_its_packets(self):
+        import av
+
+        self.out.mkdir(parents=True, exist_ok=True)
+        tone = (tone_bursts(12, RATE, 90, 0.1) * 32767).astype(np.int16)
+        sf.write(str(self.out / "system.flac"), tone, RATE, format="FLAC", subtype="PCM_16")
+        compress_track(self.out, "system")
+        whole, _ = sf.read(str(self.out / "system.opus"), dtype="int16")
+        answer = self._split([{"start": 0.0, "end": 5.0}, {"start": 5.0, "end": 12.0}])
+        self.assertEqual([p["tracks"] for p in answer["parts"]], [{"system": "system.opus"}] * 2)
+
+        def packets(path):
+            with av.open(str(path)) as file:
+                return [bytes(p) for p in file.demux(file.streams.audio[0]) if p.size]
+
+        original = packets(self.out / "system.opus")
+        for i, (start, end) in enumerate(((0, 5), (5, 12))):
+            path = self.out / f"p{i}" / "system.opus"
+            got, _ = sf.read(str(path), dtype="int16")
+            self.assertEqual(len(got), (end - start) * RATE)
+            copied = packets(path)
+            at = start * 50 - (10 if start else 0)
+            self.assertEqual(copied, original[at : at + len(copied)])
+            # The decoder needs a moment to catch up, then it says the same.
+            same = np.abs(got[RATE // 10 :].astype(int) - whole[start * RATE : end * RATE][RATE // 10 :])
+            self.assertLess(int(same.max()), 200)
 
     def test_joining_again_after_compression_keeps_the_first_part(self):
         tone = (tone_bursts(6, RATE, 80, 0.1) * 32767).astype(np.int16)
@@ -872,6 +940,30 @@ class PeopleTests(unittest.TestCase):
         self.assertEqual({one["meeting"] for one in reopened.samples(alice["id"])}, {"m1"})
         self.assertEqual((meeting / "clusters.npz").read_bytes(), b"before")
         self.assertFalse(list(self.folder.glob(f"{bob['id']}*")))
+
+    def test_voice_samples_follow_a_meeting_that_is_split_and_joined_again(self):
+        alice = self.people.create("Alice")
+        bob = self.people.create("Bob")
+        self.people.add_samples(alice["id"], voice(0), refs("whole", 0))
+        self.people.add_samples(alice["id"], voice(0), refs("other", 0))
+        before = self.people.samples(alice["id"])
+        self.people.keep(self.folder)
+        last = max(r["end"] for r in refs("whole", 0))
+        parts = [{"meeting": "a", "start": 0.0, "end": 2.0}, {"meeting": "b", "start": 2.0, "end": last + 1}]
+        self.people.follow_split("whole", parts)
+        moved = self.people.samples(alice["id"])
+        self.assertEqual({r["meeting"] for r in moved}, {"a", "b", "other"})
+        self.assertEqual(min(r["start"] for r in moved if r["meeting"] == "b"), 0.0)
+        self.assertEqual(self.people.kept, {}, "an older undo would bring the old names back")
+        self.people.follow_split("whole", parts)
+        self.assertEqual(self.people.samples(alice["id"]), moved, "doing it twice changes nothing")
+        # In part b somebody else got the name of this speaker since.
+        self.people.add_samples(bob["id"], voice(1), refs("b", 0))
+        self.people.follow_join("whole", parts, {"0": alice["id"]})
+        self.assertEqual({r["meeting"] for r in self.people.samples(alice["id"])}, {"whole", "other"})
+        self.assertEqual(len(self.people.samples(alice["id"])), len(before))
+        self.assertEqual(self.people.samples(bob["id"]), [])
+        self.assertEqual(self.people.summary()["people"][1]["sampleCount"], 0)
 
     def test_deleting_a_person_forgets_every_kept_voice(self):
         meeting = self.folder / "meeting"

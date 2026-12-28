@@ -118,6 +118,61 @@ class People:
                     path.unlink(missing_ok=True)
         self.cache.pop(person_id, None)
 
+    # --- a meeting that is split, or put back together ---
+
+    def follow_split(self, meeting: str, parts: list[dict]) -> None:
+        """Voice samples say which meeting they come from. After a split they
+        belong to the part that holds them. One that lies in no part keeps the
+        old meeting, which is in the trash then."""
+
+        def move(ref: dict) -> dict:
+            if ref.get("meeting") != meeting:
+                return ref
+            middle = (float(ref.get("start", 0)) + float(ref.get("end", 0))) / 2
+            for part in parts:
+                if part["start"] <= middle < part["end"]:
+                    start = round(max(0.0, ref["start"] - part["start"]), 3)
+                    end = round(min(ref["end"], part["end"]) - part["start"], 3)
+                    return {**ref, "meeting": part["meeting"], "start": start, "end": end}
+            return ref
+
+        self._rewrite_refs(move)
+
+    def follow_join(self, meeting: str, parts: list[dict], names: dict[str, str]) -> None:
+        """The way back. `names` says who each speaker of the whole meeting is;
+        a sample that a part gave to somebody else goes, as when a name is
+        taken back."""
+        starts = {part["meeting"]: float(part["start"]) for part in parts}
+
+        def move(ref: dict, person_id: str) -> dict | None:
+            if ref.get("meeting") not in starts:
+                return ref
+            if names.get(str(ref.get("cluster"))) != person_id:
+                return None
+            start = starts[ref["meeting"]]
+            moved = {"start": round(ref["start"] + start, 3), "end": round(ref["end"] + start, 3)}
+            return {**ref, "meeting": meeting, **moved}
+
+        self._rewrite_refs(move, with_person=True)
+
+    def _rewrite_refs(self, move, with_person: bool = False) -> None:
+        with self.lock:
+            data = self._load_index()
+            changed = False
+            for person in data["people"]:
+                voice = self._load_voice(person["id"])
+                refs = [move(ref, person["id"]) if with_person else move(ref) for ref in voice["refs"]]
+                if refs == voice["refs"]:
+                    continue
+                keep = [i for i, ref in enumerate(refs) if ref is not None]
+                pos = voice["pos"][keep] if len(refs) else voice["pos"]
+                self._save_voice(person["id"], {**voice, "pos": pos, "refs": [refs[i] for i in keep]})
+                person["sampleCount"] = len(keep)
+                changed = True
+            if changed:
+                self.kept.clear()
+                self._save_index(data)
+
     # --- undo ---
 
     KEPT_FILES = ("clusters.npz", "clusters.json")

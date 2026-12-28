@@ -728,3 +728,16 @@ dialog.connect .formrow { margin-top: 1rem; }
 .import-form input[type="datetime-local"] { padding: 0.55rem 0.75rem; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
 a.linkish { text-decoration: none; }
 a.linkish:hover { text-decoration: underline; }
+
+/* ---------- splitting a recording ---------- */
+.split-panel { margin-top: 0; }
+.split-panel p { margin: 0.4rem 0; }
+.split-offers, .split-tools { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0.5rem 0; }
+.split-offers p { margin: 0; flex-basis: 100%; }
+.split-list { list-style: none; margin: 0.8rem 0; padding: 0; display: grid; gap: 0.6rem; }
+.split-part { border-left: 3px solid var(--action); padding: 0.1rem 0 0.1rem 0.8rem; }
+.split-part.off { border-left-color: var(--line); }
+.split-part input[type="text"] { width: 100%; max-width: 34rem; margin-top: 0.3rem; font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 4px; padding: 0.35rem 0.5rem; }
+.split-part.off input[type="text"], .split-part.off .hint { opacity: 0.6; }
+.split-keep { font-weight: 600; }
+.split-words { overflow-wrap: anywhere; }

@@ -85,7 +85,8 @@ connector/          the program the browser starts to connect the extension
 mcp/server.js       stdio MCP server: list_meetings, search_transcripts, get_transcript,
                     list_highlights, save_minutes_draft
 test/hub.test.js    node:test suite
-test/e2e/           Playwright runner and the simulated Meet page; menus.js for the menus
+test/e2e/           Playwright runner and the simulated Meet page; menus.js for the menus,
+                    split.js for splitting a recording (needs engine/.venv)
 server/private.js   closes nottee's folder in the profile to other accounts
 server/log.js       a log file that starts again at 1 MB (engine-setup.log)
 server/public/bar.js   the one progress bar: makeBar, moveBars, showWork, endWork
@@ -106,7 +107,9 @@ server/v2.js        v2 on the hub: engine process, recording, transcription queu
 server/undo.js      undo for names and lines, in memory; the voices' part is keep() and
                     put_back() in people.py
 server/import.js    a sound file becomes a meeting; importer.py in the engine decodes it
+server/split.js     one recording becomes several meetings, and back; what a push does afterwards
 server/zip.js       a ZIP file from a few texts (several meetings exported at once)
+server/public/split.js   the panel for splitting a recording
 server/public/find.js, import.js   "Find in this meeting"; the page for importing a file
 server/minutes.js   minutes of a meeting: the draft, the approval
 server/updates.js   newer versions: the check, the download, the start of an update
@@ -120,14 +123,16 @@ engine/nottee_engine/   the engine: api.py (loopback HTTP, token), recorder.py,
                     audio_io.py (WASAPI and fake devices), echo.py, transcriber.py,
                     speakers.py, people.py, pipeline.py (one process per transcription),
                     overlap.py (where two people talk at once), clip.py (export
-                    of a part of a recording)
+                    of a part of a recording), tracks.py (writing, joining and
+                    cutting tracks without loss), splitter.py (one recording
+                    into several)
 engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     (downloads the packages so a download can be continued),
                     requirements.txt, requirements-tools.txt (pip and setuptools),
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (70 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (74 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -584,6 +589,10 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
   page, as a temporary add-on.
 
 **Can be done without a call.**
+- Release 2.0, phase 6: splitting a real meeting in the app's window. The sound
+  of the 88-minute meeting was split on a copy (every sample the same); the
+  whole feature ran on simulated meetings only. Leaving and joining a real
+  call again after a split was not tried.
 - Release 2.0, phase 5: importing a real recording from a phone, a very large
   file, undo of a name on a real meeting, all of it in the app's window
   (dropping a file there too). Tried on simulated meetings only.
@@ -810,6 +819,24 @@ could read it before.
   older one would destroy it. Voices are kept in the engine's memory only,
   never on disk; deleting, joining or renaming a person forgets them all.
   `put_back()` refuses when the library changed in between. Keep both.
+- **Split.** Only the owner splits; nottee offers places. The order in `split()`
+  of `server/split.js` is what keeps a recording safe: the engine makes the
+  parts in `data/splitting` next to the original, then the original's sound
+  goes to the trash, then everything else happens without waiting in between.
+  A journal there lets `recover()` take back a split that was cut off, and
+  `settle()` move the voice samples to the parts later when the engine was
+  gone. A new list with times on a meeting must be added to `takePart()`, or a
+  part keeps the times of the whole. `meeting.splitFrom` (`chain`, `seq`,
+  `ended`) is how `route()` knows a push for a meeting that was split: it must
+  not be made anew, late lines go to their part, and a call that goes on
+  becomes a new meeting.
+- **Sound without loss** (`engine/nottee_engine/tracks.py`). A FLAC file is
+  written in blocks and read back and compared before anything is removed.
+  A single finished part is renamed, not encoded again. An Opus track is cut by
+  copying its packets, on a grid of 20 ms, with ten packets of lead-in that the
+  header tells players to leave out. Never decode and encode a compressed
+  track again. A file that does not say its length was never closed: it goes
+  through `_read_audio()`, never through `read_blocks()`.
 - **Import.** The hub never opens a path that a request names: the window
   sends the bytes. `importer.py` opens only the container formats in
   `FORMATS` and lets the decoder open no other file, because a playlist could

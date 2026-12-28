@@ -40,6 +40,7 @@ process.env.NOTTEE_JOB_STALL_S = '6'; // a transcription without progress for 6 
 
 const CUT_OFF = '20260301-1000-manual-aaaa';
 const ABANDONED = '20260301-0900-manual-bbbb';
+const HALF_SPLIT = '20260301-0800-half-cccc';
 let hub;
 let fixture;
 
@@ -124,6 +125,17 @@ test.before(async () => {
     fs.utimesSync(path.join(dir, 'recording.json'), at, at);
     fs.writeFileSync(path.join(tmp, 'data', 'meetings', `${id}.json`), JSON.stringify({ id, title: 'Cut off', platform: 'manual', status: 'live', createdAt: at, startedAt: at, updatedAt: at, entries: [], speakerAliases: {}, audio: { startedAt: at, sampleRate: 16000 }, v2: { state: 'recording' } }));
   }
+  // A split that was cut off after the sound had gone to the trash folder and
+  // one of the two parts had been written.
+  const dataDir = path.join(tmp, 'data');
+  const half = { id: HALF_SPLIT, title: 'Half split', status: 'ended', startedAt: '2026-03-01T08:00:00.000Z', endedAt: '2026-03-01T08:10:00.000Z', entries: [], v2: { state: 'error', error: 'none' }, audio: { startedAt: '2026-03-01T08:00:00.000Z', system: 'system.flac', durationMs: 600000 } };
+  const part = '20260301-0800-half-part01';
+  const journal = { id: HALF_SPLIT, trash: { json: `${HALF_SPLIT}.1.json`, audio: `${HALF_SPLIT}.1.audio` }, parts: [{ meeting: part, start: 0, end: 300 }, { meeting: '20260301-0805-half-part02', start: 300, end: 600 }] };
+  for (const dir of [`splitting/${HALF_SPLIT}/20260301-0805-half-part02`, `audio/${part}`, `trash/${HALF_SPLIT}.1.audio`]) fs.mkdirSync(path.join(dataDir, dir), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'trash', `${HALF_SPLIT}.1.audio`, 'system.flac'), 'the sound');
+  fs.writeFileSync(path.join(dataDir, 'splitting', HALF_SPLIT, 'journal.json'), JSON.stringify(journal));
+  fs.writeFileSync(path.join(dataDir, 'meetings', `${HALF_SPLIT}.json`), JSON.stringify(half));
+  fs.writeFileSync(path.join(dataDir, 'meetings', `${part}.json`), JSON.stringify({ ...half, id: part, title: 'Part 1' }));
   const { createHub } = require('../server/index.js');
   hub = createHub();
   await new Promise((resolve) => hub.server.listen(PORT, '127.0.0.1', resolve));
@@ -1101,4 +1113,125 @@ v2test('a sound file is imported as a meeting and transcribed; a file without so
   assert.equal(v.audio.importedFrom, 'Gespräch 1.wav');
   assert.equal(Date.parse(v.endedAt) - Date.parse(v.startedAt), v.audio.durationMs);
   assert.equal(fs.existsSync(path.join(tmp, 'data', 'imports')), false, 'the copy is removed');
+});
+
+/* ---------- one recording, several meetings (1.15) ---------- */
+
+v2test('what belongs to a part goes with it, with its times moved', () => {
+  const { takePart } = require('../server/split.js');
+  const at = (s) => new Date(Date.parse('2026-03-09T10:00:00.000Z') + s * 1000).toISOString();
+  const seg = (id, track, start, end, cluster) => ({ id, track, start, end, text: `line ${id}`, words: [{ word: 'x', start, end }], cluster });
+  const meeting = {
+    id: 'whole-meeting', title: 'Whole', code: 'abc', startedAt: at(-3), endedAt: at(101), status: 'ended', mdFile: 'x.md', drive: { id: 'd' },
+    audio: { startedAt: at(0), durationMs: 100000, mic: 'mic.flac', system: 'system.flac', format: 'flac', warnings: ['late-start', 'mic-lost'] },
+    entries: [{ seq: 0, speaker: 'A', text: 'early', at: at(-2), end: at(-1) }, { seq: 1, speaker: 'A', text: 'one', at: at(20), end: at(90) }, { seq: 2, speaker: 'B', text: 'two', at: at(70), end: at(71) }],
+    segments: [seg(0, 'system', 10, 20, 1), seg(1, 'system', 37, 47, 1), seg(2, 'mic', 39, 44, null), seg(3, 'system', 60, 62, 2)],
+    turns: [{ start: 10, end: 47, cluster: 1 }, { start: 60, end: 62, cluster: 2 }],
+    clusters: { 1: { seconds: 37, samples: 5, personId: 'p_1', labelSource: 'manual' }, 2: { seconds: 2, samples: 1 } },
+    cuts: [{ start: 30, end: 50 }], overlaps: [], moments: [{ t: 41, at: at(41) }],
+    highlights: [{ track: 'system', start: 37, end: 47, kind: 'action' }], reviewArchive: [{ track: 'mic', start: 80, end: 81, text: 'kept' }],
+    minutes: { text: 'What was decided.' }, whisper: { model: 'medium' }, v2: { state: 'done' },
+  };
+  const parts = [{ start: 0, end: 40, title: 'First' }, { start: 40, end: 100, title: 'Second' }];
+  const one = takePart(meeting, parts, 0, { id: 'part-one', withMinutes: false, samples: { 1: 3 }, tracks: { mic: 'mic.flac', system: 'system.flac' } });
+  const two = takePart(meeting, parts, 1, { id: 'part-two', withMinutes: true, samples: { 1: 2, 2: 1 }, tracks: { mic: 'mic.opus', system: 'system.opus' } });
+  // Line 1 lies 3 s before the border and 7 s after it; line 2 1 s and 4 s.
+  assert.deepEqual(one.segments.map((s) => s.id), [0]);
+  assert.deepEqual(two.segments.map((s) => [s.id, s.start, s.end, s.words[0].start]), [[1, 0, 7, 0], [2, 0, 4, 0], [3, 20, 22, 20]]);
+  assert.deepEqual([one, two].map((m) => m.entries.map((e) => e.seq)), [[0, 1], [2]]);
+  assert.deepEqual([one, two].map((m) => m.cuts), [[{ start: 30, end: 40 }], [{ start: 0, end: 10 }]]);
+  assert.deepEqual([one, two].map((m) => Object.entries(m.clusters).map(([k, c]) => [k, c.seconds, c.samples])), [[['1', 30, 3]], [['1', 7, 2], ['2', 2, 1]]]);
+  assert.deepEqual(two.highlights, [{ track: 'system', start: 0, end: 7, kind: 'action' }]);
+  assert.deepEqual([two.moments[0].t, two.reviewArchive[0].start], [1, 40]);
+  assert.deepEqual([one.startedAt, one.endedAt, two.startedAt, two.endedAt], [at(0), at(40), at(40), at(100)]);
+  assert.deepEqual([one.audio.format, two.audio.format, one.audio.warnings, two.audio.warnings], ['flac', 'opus', ['late-start', 'mic-lost'], ['mic-lost']]);
+  assert.deepEqual([one.minutes, two.minutes], [undefined, meeting.minutes]);
+  assert.ok([one, two].every((m) => m.drive === undefined && m.mdFile === undefined && m.titleEdited));
+  assert.equal(meeting.segments[1].start, 37, 'the meeting itself is not changed');
+});
+
+v2test('a split that was cut off is taken back at the next start, with nothing lost', () => {
+  const at = (...names) => path.join(tmp, 'data', ...names);
+  assert.equal(fs.readFileSync(at('audio', HALF_SPLIT, 'system.flac'), 'utf8'), 'the sound');
+  assert.equal(stored(HALF_SPLIT).title, 'Half split');
+  assert.deepEqual(fs.readdirSync(at('meetings')).filter((n) => n.includes('half-part')), []);
+  assert.deepEqual(fs.readdirSync(at('audio')).filter((n) => n.includes('half-part')), []);
+  assert.equal(fs.existsSync(at('splitting', HALF_SPLIT)), false);
+});
+
+v2test('a recording becomes two meetings, a later push does not bring the old one back, and it can be joined again', async () => {
+  const id = '20260309-1000-split-gggg';
+  const done = await runMeeting(id, { seconds: 45 });
+  const cluster = done.clusters[0];
+  const named = await post(id, `clusters/${cluster.id}/name`, { name: 'Fernando Split' });
+  assert.equal(named.status, 200);
+  const line = done.lines.at(-1);
+  assert.equal((await post(id, `segments/${line.seq}/highlight`, { kind: 'action', note: 'later' })).status, 200);
+  assert.equal((await call('PUT', `/api/meetings/${id}/minutes/draft`, { text: 'A draft.' })).status, 200);
+  const whole = stored(id);
+  const total = whole.audio.durationMs / 1000;
+  const middle = done.lines[Math.floor(done.lines.length / 2)].start - 0.05;
+  const samplesOf = async () => (await call('GET', `/api/v2/people/${named.json.person.id}/samples`)).json.samples;
+  const samples = await samplesOf();
+  assert.deepEqual([done.noSplit, done.splitFrom, done.joinedAgain], ['', null, []]);
+
+  const split = (body) => post(id, 'split', body);
+  const both = [{ keep: true, title: 'Morning' }, { keep: true, title: 'Afternoon' }];
+  for (const wrong of [{}, { borders: [], parts: [both[0]] }, { borders: [middle], parts: [both[0]] }, { borders: [total + 5], parts: both, minutesTo: 0 }, { borders: [middle], parts: both }, { borders: [middle], parts: [{ keep: false }, { keep: false }], minutesTo: 0 }]) assert.equal((await split(wrong)).status, 400, JSON.stringify(wrong));
+  assert.deepEqual(stored(id), whole, 'a refused split changes nothing');
+
+  const res = await split({ borders: [middle], parts: both, minutesTo: 1 });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  const [a, b] = res.json.ids.map(stored);
+  assert.deepEqual([a.title, b.title, a.minutesDraft, b.minutesDraft.text], ['Morning', 'Afternoon', undefined, 'A draft.']);
+  assert.equal(a.segments.length + b.segments.length, whole.segments.length);
+  assert.equal(a.entries.length + b.entries.length, whole.entries.length);
+  assert.equal(a.audio.durationMs + b.audio.durationMs, whole.audio.durationMs);
+  assert.deepEqual([a.highlights || [], b.highlights].map((l) => l.length), [0, 1]);
+  assert.equal((await call('GET', `/api/v2/meetings/${id}`)).status, 404);
+  const sound = await call('GET', `/api/v2/meetings/${b.id}/audio/system`);
+  assert.equal(sound.status, 200);
+  assert.ok((await call('GET', `/api/v2/meetings/${b.id}/peaks`)).json.system.length > 0);
+  const trash = fs.readdirSync(path.join(tmp, 'data', 'trash')).filter((n) => n.startsWith(id));
+  assert.equal(trash.length, 2, 'the whole recording is in the trash');
+  assert.ok((await samplesOf()).every((s) => s.meeting !== id), 'the voice samples follow');
+  assert.equal(fs.existsSync(path.join(tmp, 'data', 'splitting', id)), false);
+  const brief = (await view(a.id)).splitFrom;
+  assert.deepEqual([brief.title, brief.parts, brief.there], [whole.title, 2, true]);
+
+  // The extension pushes the old meeting once more: nothing is made anew.
+  const count = async () => (await call('GET', '/api/meetings')).json.meetings.length;
+  const before = await count();
+  const again = await call('PUT', `/api/ingest/${id}`, { status: 'ended', startedAt: whole.startedAt, entries: whole.entries });
+  assert.equal(again.status, 200);
+  assert.equal(await count(), before);
+  // A line that came late goes to the part it was said in.
+  const lateLine = { seq: 5000, speaker: 'Bob Example', text: 'came late', at: new Date(Date.parse(b.startedAt) + 1000).toISOString() };
+  await call('PUT', `/api/ingest/${id}`, { status: 'ended', entries: [...whole.entries, lateLine] });
+  assert.equal(stored(b.id).entries.at(-1).text, 'came late');
+  assert.equal(await count(), before);
+
+  const joined = await post(a.id, 'join-again');
+  assert.equal(joined.status, 200, JSON.stringify(joined.json));
+  const back = stored(id);
+  for (const key of ['segments', 'entries', 'clusters', 'highlights', 'minutesDraft', 'audio']) assert.deepEqual(back[key], whole[key], key);
+  assert.equal(await count(), before - 1);
+  assert.equal((await call('GET', `/api/v2/meetings/${id}/audio/mic`)).status, 200);
+  assert.deepEqual((await samplesOf()).map((s) => [s.meeting, s.start]).sort(), samples.map((s) => [s.meeting, s.start]).sort());
+  assert.equal((await post(id, 'join-again')).status, 400);
+
+  // A call that went on after the split is a meeting of its own.
+  const second = await split({ borders: [middle], parts: [{ keep: false }, { keep: true, title: 'Only this' }], minutesTo: 1 });
+  assert.equal(second.status, 200, JSON.stringify(second.json));
+  assert.equal(second.json.ids.length, 1);
+  const later = new Date(Date.parse(whole.audio.startedAt) + (total + 400) * 1000).toISOString();
+  const more = { seq: 6000, speaker: 'Alice Example', text: 'the next meeting', at: later };
+  const next = await call('PUT', `/api/ingest/${id}`, { code: 'abc-defg-hij', title: 'The next one', status: 'live', entries: [...whole.entries, more] });
+  assert.equal(next.status, 200);
+  assert.notEqual(next.json.id, id);
+  await waitFor(async () => { const s = (await call('GET', '/api/v2/status')).json; return s.recording && s.recording.meetingId === next.json.id && s.recording.status && s.recording.status.elapsedS > 5; }, 'the next meeting to be recorded');
+  const ended = await call('PUT', `/api/ingest/${id}`, { status: 'ended', entries: [...whole.entries, more, { ...more, seq: 6001, text: 'and its end' }] });
+  assert.equal(ended.json.id, next.json.id);
+  assert.deepEqual(stored(next.json.id).entries.map((e) => e.seq), [6000, 6001]);
+  await waitFor(async () => (await view(next.json.id)).v2.state === 'done', 'its transcript');
 });

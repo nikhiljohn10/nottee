@@ -161,6 +161,15 @@ class Store extends EventEmitter {
     if (summary) summary.updatedAt = new Date().toISOString();
   }
 
+  // Take back a meeting that was only just made and that nobody has seen
+  // (server/split.js). Everything else goes through remove().
+  discard(id) {
+    const meeting = this.get(id);
+    removeQuietly(this.filePath(id));
+    if (meeting && plainName(meeting.mdFile)) removeQuietly(path.join(this.transcriptsDir, meeting.mdFile));
+    this.index.delete(id);
+  }
+
   // Merge a snapshot pushed by the extension into what we already have.
   // Entries are keyed by `seq`, so pushing the same snapshot twice is harmless
   // and a partial push never loses lines that arrived earlier.
@@ -256,10 +265,9 @@ class Store extends EventEmitter {
     return meeting;
   }
 
-  remove(id) {
+  remove(id, stamp = Date.now()) {
     const meeting = this.get(id);
     if (!meeting) return false;
-    const stamp = Date.now();
     moveQuietly(this.filePath(id), path.join(this.trashDir, `${id}.${stamp}.json`));
     if (plainName(meeting.mdFile)) moveQuietly(path.join(this.transcriptsDir, meeting.mdFile), path.join(this.trashDir, `${stamp} ${meeting.mdFile}`));
     this.index.delete(id);
@@ -405,9 +413,16 @@ function summarize(meeting, myName = '', stored = meeting) {
     texts: v2view.textsOf(stored),
     v2: stored.v2 ? { state: stored.v2.state || '', error: stored.v2.error || '' } : null,
     minutesState: minutesState(stored),
+    splitFrom: splitFrom(stored),
     hasAudio: Boolean(stored.audio && (stored.audio.mic || stored.audio.system)),
     drive: meeting.drive ? { link: meeting.drive.link || '', syncedAt: meeting.drive.syncedAt || '', error: meeting.drive.error || '' } : null,
   };
+}
+
+// Which split recording this meeting comes from, as split.js looks for it.
+function splitFrom({ splitFrom: from }) {
+  if (!from || !Array.isArray(from.chain)) return null;
+  return { id: String(from.id || ''), chain: from.chain, seq: Number.isFinite(from.seq) ? from.seq : -1, ended: from.ended || '', after: Boolean(from.after) };
 }
 
 function validDate(value) {
