@@ -863,10 +863,12 @@ test('the connector: answers only nottee\'s own extension, and hands over the ke
   const origin = `chrome-extension://${[...hash].map((c) => 'abcdefghijklmnop'[parseInt(c, 16)]).join('')}/`;
   // The second is the id the Chrome Web Store gave the extension.
   const fromStore = 'chrome-extension://blobjoldhbdfnabdhljghmmimnhnkglk/';
-  assert.deepEqual(manifest('connector/chromium.json').allowed_origins, [origin, fromStore]);
+  // The third is the one Microsoft Edge Add-ons gave it.
+  const fromEdge = 'chrome-extension://obooobmhjaajmhdkjkeagghkmfmphbdp/';
+  assert.deepEqual(manifest('connector/chromium.json').allowed_origins, [origin, fromStore, fromEdge]);
   const firefoxId = manifest('extension/manifest.firefox.json').browser_specific_settings.gecko.id;
   assert.deepEqual(manifest('connector/firefox.json').allowed_extensions, [firefoxId]);
-  assert.deepEqual(allowedCallers(), [origin, fromStore, firefoxId]);
+  assert.deepEqual(allowedCallers(), [origin, fromStore, fromEdge, firefoxId]);
   const background = fs.readFileSync(path.join(__dirname, '..', 'extension', 'src', 'background.js'), 'utf8');
   for (const file of ['connector/chromium.json', 'connector/firefox.json']) assert.ok(background.includes(`CONNECTOR = '${manifest(file).name}'`));
 

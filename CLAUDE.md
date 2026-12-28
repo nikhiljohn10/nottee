@@ -221,6 +221,7 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   test checks it. A store that gives its own id needs that id added there. The
   Chrome Web Store's is `blobjoldhbdfnabdhljghmmimnhnkglk` (added in 1.9.2);
   its page is live since 28 December 2026 or earlier, with version 1.4.2.
+  Microsoft Edge Add-ons gave it `obooobmhjaajmhdkjkeagghkmfmphbdp` (added in 2.0.1).
 - The installer registers the connector under `NativeMessagingHosts` for
   Chrome, Edge and Firefox, and removes it. The owner agreed to these entries
   on 27 December 2026. They install no extension and set no policy.

@@ -9,6 +9,13 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 2.0.1 - 2026-12-28
+
+### Added
+- nottee knows the extension of Microsoft's Edge Add-ons store, so that it will
+  connect with one click like the one from the Chrome Web Store. It is not in
+  that store yet.
+
 ### Fixed
 - **The recording engine can be set up on a PC without an NVIDIA graphics card.**
   Until now its setup stopped there, although nottee can transcribe on the

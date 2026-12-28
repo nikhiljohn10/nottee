@@ -172,8 +172,11 @@ website's front page, `addExtension()` in `server/public/app.js`).
 
 ## Microsoft Edge Add-ons
 
-Written on 28 December 2026 from Microsoft's pages (links at the end). Not
-submitted yet. The package is the one for the Chrome Web Store,
+Written on 28 December 2026 from Microsoft's pages (links at the end). The owner
+made the draft that day; its id is `obooobmhjaajmhdkjkeagghkmfmphbdp` ("CRX ID" on the
+page "Extension overview"), and nottee takes it since 2.0.1. Publish the draft
+only after nottee 2.0.1 is out.
+Never discard that draft: a new one could get another id. The package is the one for the Chrome Web Store,
 `extension\dist\nottee-chromium-<version>.zip`.
 
 **The order matters.** Edge starts nottee's connector only for an extension
@@ -203,6 +206,20 @@ after the item exists:
 | Search terms | google meet transcript, meet captions, meeting transcription, meeting notes, meeting minutes, local transcripts, offline transcription |
 
 At most 7 search terms, 30 characters each and 21 words together.
+
+**Notes for certification:**
+
+> The extension needs the free nottee app on the same Windows PC. No login is
+> needed for nottee.
+>
+> 1. Install nottee 2.0.1 or later: https://github.com/nikhiljohn10/nottee/releases
+> 2. Start nottee, then click the nottee button in Edge.
+> 3. nottee asks "Connect Edge to nottee?". Press Connect.
+> 4. Join any Google Meet call. The tab shows "nottee is capturing", and the
+>    captions appear in the nottee window.
+>
+> nottee's recording engine is not needed for this test. Without the app, the
+> captions stay in the browser and are handed over later.
 
 ## Texts for the Chrome Web Store
 
