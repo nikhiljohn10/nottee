@@ -704,3 +704,27 @@ dialog.connect .formrow { margin-top: 1rem; }
 .strip.lost .livedot { display: none; }
 .key-field { display: flex; gap: 0.5rem; }
 .key-field input { flex: 1; min-width: 0; }
+
+/* ---------- find in a meeting ---------- */
+.find { display: flex; align-items: center; gap: 0.4rem; padding: 0.5rem 1.1rem; border-bottom: 1px solid var(--line); }
+.find[hidden] { display: none; }
+.find input { flex: 1; min-width: 6rem; padding: 0.35rem 0.6rem; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.find-count { color: var(--muted); font-size: var(--s1); white-space: nowrap; }
+.meet-tabs .tab[data-hits]::after { content: " " attr(data-hits); font-size: var(--s1); font-weight: 400; color: var(--muted); }
+::highlight(find) { background: color-mix(in srgb, var(--marker) 45%, var(--paper)); }
+::highlight(find-now) { background: var(--marker); color: var(--marker-ink); }
+.toast .linkish { margin-left: 0.9rem; color: inherit; font-weight: 600; }
+.toast.show { pointer-events: auto; }
+
+/* ---------- the list: import, several at once ---------- */
+.list-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem 0.75rem; padding: 0.35rem 1.25rem 0.5rem; font-size: var(--s1); min-height: 2rem; }
+.list-acts { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.list.picking .item { padding-left: 2.1rem; position: relative; }
+.list.picking .item::before { content: ""; position: absolute; left: 0.6rem; top: 0.85rem; width: 0.95rem; height: 0.95rem; border: 1.5px solid var(--muted); border-radius: 3px; box-sizing: border-box; }
+.list.picking .item.chosen::before { background: var(--action); border-color: var(--action); box-shadow: inset 0 0 0 2px var(--surface); }
+.item.chosen { background: color-mix(in srgb, var(--action) 14%, var(--paper)); }
+.import-form { margin: 1.5rem 0; }
+.import-form .field { max-width: 32rem; align-items: start; }
+.import-form input[type="datetime-local"] { padding: 0.55rem 0.75rem; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; }
+a.linkish { text-decoration: none; }
+a.linkish:hover { text-decoration: underline; }

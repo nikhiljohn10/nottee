@@ -6,6 +6,7 @@
 
 import { menuFor } from './menu.js';
 import * as meet from './meet.js';
+import * as find from './find.js';
 
 let ctx;
 let r; // readerTools
@@ -275,6 +276,7 @@ function tabsMenu() {
       return { text, checked: tab.getAttribute('aria-selected') === 'true', run: () => tab.click() };
     }),
     '-',
+    { text: 'Find in this meeting', key: 'Ctrl+F', run: () => find.show() },
     { text: 'Hide the text', run: () => meet.fold(true) },
   ];
 }

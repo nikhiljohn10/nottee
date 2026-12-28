@@ -13,6 +13,7 @@ const { spawn } = require('node:child_process');
 const configFile = require('./config');
 const privateFolder = require('./private.js');
 const format = require('./format');
+const { zip } = require('./zip.js');
 const { Store } = require('./store');
 const { Drive } = require('./drive');
 const { createV2 } = require('./v2');
@@ -619,6 +620,20 @@ function createHub() {
     child.unref();
   }
 
+  // The text of a meeting as a file: [content, type, ending].
+  function exported(meeting, kind) {
+    const opts = { myName: config.myName };
+    // Exports show the transcript when there is one; the raw data always holds both.
+    const shown = store.effective(meeting);
+    if (kind === 'txt') return [format.toText(shown, opts), 'text/plain', 'txt'];
+    if (kind === 'srt') return [format.toSrt(shown, opts), 'application/x-subrip', 'srt'];
+    if (kind !== 'json') return [format.toMarkdown(shown, opts), 'text/markdown', 'md'];
+    // A draft of the minutes stays here until it is approved.
+    const raw = { ...meeting };
+    delete raw.minutesDraft;
+    return [JSON.stringify(raw, null, 2), 'application/json', 'json'];
+  }
+
   async function api(req, res, url) {
     const parts = url.pathname.split('/').filter(Boolean).slice(1); // drop "api"
     const method = req.method;
@@ -731,6 +746,16 @@ function createHub() {
       return send(res, 200, { ok: true, id: meeting.id, entryCount: meeting.entries.length, status: meeting.status });
     }
 
+    // Several meetings in one ZIP file.
+    if (parts[0] === 'meetings' && parts[1] === 'export' && parts.length === 2 && method === 'POST') {
+      const input = await readJson(req, 1024 * 1024);
+      const ids = Array.isArray(input.ids) ? [...new Set(input.ids)].filter((one) => Store.validId(one)) : [];
+      if (!ids.length || ids.length > 1000) return send(res, 400, { error: 'Choose between 1 and 1000 meetings.' });
+      const found = ids.map((one) => store.get(one)).filter(Boolean);
+      if (!found.length) return send(res, 404, { error: 'Those meetings are gone.' });
+      const packed = zip(found.map((m) => { const [text, , ending] = exported(m, String(input.format || 'md')); return { name: `${format.fileBaseName(m)}.${ending}`, text, at: m.startedAt }; }));
+      return send(res, 200, packed, { 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="nottee meetings.zip"' });
+    }
     if (parts[0] === 'meetings' && parts.length >= 2) {
       const id = parts[1];
       if (!Store.validId(id)) return send(res, 400, { error: 'Invalid meeting id' });
@@ -771,17 +796,7 @@ function createHub() {
         return send(res, 200, { version, has, lines: shown.entries.map((e) => ({ seq: e.seq, speaker: format.speakerName(shown, e.speaker, config.myName), text: e.text, at: e.at, end: e.end || e.at })) });
       }
       if (parts[2] === 'export' && method === 'GET') {
-        const kind = url.searchParams.get('format') || 'md';
-        const opts = { myName: config.myName };
-        // Exports show the transcript when there is one; the raw data always holds both.
-        const shown = store.effective(meeting);
-        // A draft of the minutes stays here until it is approved.
-        const raw = { ...meeting };
-        delete raw.minutesDraft;
-        const out = kind === 'txt' ? [format.toText(shown, opts), 'text/plain', 'txt']
-          : kind === 'srt' ? [format.toSrt(shown, opts), 'application/x-subrip', 'srt']
-          : kind === 'json' ? [JSON.stringify(raw, null, 2), 'application/json', 'json']
-          : [format.toMarkdown(shown, opts), 'text/markdown', 'md'];
+        const out = exported(meeting, url.searchParams.get('format') || 'md');
         const name = `${format.fileBaseName(meeting)}.${out[2]}`;
         return send(res, 200, out[0], {
           'Content-Type': `${out[1]}; charset=utf-8`,

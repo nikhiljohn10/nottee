@@ -8,6 +8,7 @@
 
 import { makeBar, moveBars, showWork, endWork } from './bar.js';
 import * as meet from './meet.js';
+import * as find from './find.js';
 import * as colors from './colors.js';
 
 const LANGUAGES = [['auto', 'Detect automatically (mixed languages)'], ['en', 'English'], ['ml', 'Malayalam'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['ar', 'Arabic'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish']];
@@ -37,7 +38,7 @@ const storedRate = () => {
   }
 };
 const reader = {
-  id: '', view: null, peaks: null, audio: {}, playing: false, span: 0, left: 0, sel: null, cuts: [], savedCuts: '[]', undo: [], redo: [], drafts: new Map(), drag: null, hideCut: false, hear: 'both', current: -1, editing: null, raf: 0, showOriginal: false, canvas: null, keyHandler: null, both: true, hasAudio: false,
+  id: '', view: null, peaks: null, audio: {}, playing: false, span: 0, left: 0, sel: null, cuts: [], savedCuts: '[]', undo: [], redo: [], redoDeeds: [], undoing: false, drafts: new Map(), drag: null, hideCut: false, hear: 'both', current: -1, editing: null, raf: 0, showOriginal: false, canvas: null, keyHandler: null, both: true, hasAudio: false,
   // Playback: the speed, and whether silences are skipped.
   rate: storedRate(), skipSilence: false, quiet: null,
   // Editing: whether edges snap, the edge the nudge keys move, and a selection made of several parts.
@@ -294,6 +295,7 @@ export function leaveReader() {
   reader.savedCuts = '[]';
   reader.undo = [];
   reader.redo = [];
+  reader.redoDeeds = [];
   reader.sel = null;
   reader.multi = null;
   reader.edge = null;
@@ -442,8 +444,10 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
   if (reader.wanted === id && hasAudio) reader.editing = { kind: 'transcribe' };
   reader.wanted = '';
   const typed = typedInReader();
+  find.use({ id, tab: () => reader.shownTab, lines: textLines, changed: () => drawWave(), show: showHit });
   ctx.main.replaceChildren(buildReader(view));
   meet.place();
+  find.painted();
   restoreTyped(typed);
   reader.stale = false;
   reader.current = -1;
@@ -545,6 +549,7 @@ function buildReader(view) {
     'engine-lost': 'The recording engine stopped during this meeting; part of the audio may be missing.',
     'mic-failed': 'The microphone track could not be written to disk for part of this meeting.',
     'system-failed': 'The computer\'s sound could not be written to disk for part of this meeting.',
+    'import-damaged': 'The imported file is damaged in places. The sound there may be missing.',
     'late-start': 'The beginning of this meeting was not recorded: the recording started part-way in.',
     'system-moved': 'The loudspeaker or headset was changed in Windows during this meeting. nottee followed the change; a moment around it may be missing.',
     'system-quiet': 'The computer\'s sound went quiet for a long stretch of this meeting. If people were talking then, the loudspeaker or headset may have been changed during the call.',
@@ -578,6 +583,27 @@ function buildReader(view) {
 function textPanel(view) {
   reader.shownTab = meet.tabOf(view.texts, reader.tab);
   return meet.textPanel({ texts: view.texts, tab: reader.shownTab, pick: pickText, body: () => textBody(view, reader.shownTab) });
+}
+
+// The lines of a text, for "Find in this meeting".
+function textLines(tab) {
+  const { view } = reader;
+  if (!view) return [];
+  if (tab === 'final') return view.lines.map((l) => ({ id: `l${l.seq}`, start: l.start, text: l.text }));
+  if (tab === 'transcribed') {
+    return reader.showOriginal && view.original.length
+      ? view.original.map((l) => ({ id: `o${l.track}${l.start}`, start: l.start, text: l.text }))
+      : view.lines.map((l) => ({ id: `t${l.seq}`, start: l.start, text: l.whisperText }));
+  }
+  return (view.captionLines || []).length ? view.captionLines.map((c) => ({ id: `c${c.seq}`, start: c.start, text: c.text })) : view.captions.map((c) => ({ text: c.text.trim() }));
+}
+
+// A line that was found, on a waveform that is zoomed in: turned to its place.
+function showHit(start, node) {
+  const line = node.id[0] === 'l' && reader.view.lines.find((l) => `l${l.seq}` === node.id);
+  const t = line ? line.start : start;
+  if (Number.isFinite(t) && windowSpan() < totalSeconds() && (t < reader.left || t > reader.left + windowSpan())) reader.left = t - windowSpan() / 3;
+  drawWave();
 }
 
 // Another tab: only the text is drawn anew, so the recording plays on.
@@ -691,8 +717,9 @@ function detailsPanel(view, seconds) {
   const day = new Date(view.startedAt);
   row('Date', `${day.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${ctx.clock(view.startedAt, false)}${view.endedAt ? ` to ${ctx.clock(view.endedAt, false)}` : ''}`);
   if (seconds) row('Recording', `${duration(seconds)}${audio.format ? `, ${audio.format === 'opus' ? 'compressed (Opus)' : 'lossless (FLAC)'}` : ''}`);
-  if (audio.startedAt) row('Your track', audio.mic ? devices.mic || 'recorded' : 'not recorded');
-  if (audio.startedAt) row('The others', audio.system ? devices.system || 'recorded' : 'not recorded');
+  if (audio.importedFrom) row('Imported from', audio.importedFrom);
+  else if (audio.startedAt) row('Your track', audio.mic ? devices.mic || 'recorded' : 'not recorded');
+  if (audio.startedAt && !audio.importedFrom) row('The others', audio.system ? devices.system || 'recorded' : 'not recorded');
   if (view.echo && view.echo.echo) row('Echo', `removed from your track${view.echo.droppedLines ? `, ${ctx.plural(view.echo.droppedLines, 'repeated line')} dropped` : ''}`);
   if (w) {
     row('Transcribed by', `Whisper ${w.model}, ${w.task === 'translate' ? 'written in English' : 'as spoken'}${w.device === 'cpu' ? ', on the processor' : ''}`);
@@ -729,6 +756,7 @@ async function reviewLine(seq, choice, text) {
     const index = view.lines.findIndex((l) => l.seq === seq);
     if (index >= 0 && answer.line) view.lines[index] = answer.line;
     view.review = answer.review;
+    didDeed(answer.undo);
     if (reader.editing && reader.editing.kind === 'text' && reader.editing.seq === seq) reader.editing = null;
     redrawLine(seq);
     const sum = document.getElementById('review-sum');
@@ -876,6 +904,7 @@ function redrawLine(seq) {
   if (wasNow) fresh.classList.add('now');
   if (node.classList.contains('aim')) fresh.classList.add('aim');
   node.replaceWith(fresh);
+  find.painted();
   fresh.classList.toggle('cut', lineIsCut(line.start, line.end));
   markLoop();
   markPicked();
@@ -930,7 +959,9 @@ async function moveLine(seq, cluster) {
   try {
     await ctx.api(`/api/v2/meetings/${id}/segments/${seq}/move`, { method: 'POST', body: { cluster } });
     reader.editing = null;
+    didDeed();
     await renderReader(id, null, true);
+    if (reader.id === id && deedAt()) ctx.toast('The line was moved.', { text: 'Undo', run: undoDeed });
   } catch (err) { ctx.toast(err.message); }
 }
 
@@ -1059,9 +1090,7 @@ function lineIsCut(start, end) {
 }
 
 function changeCuts(next) {
-  reader.undo.push(copyCuts(reader.cuts));
-  if (reader.undo.length > 200) reader.undo.shift();
-  reader.redo = [];
+  remember(copyCuts(reader.cuts));
   reader.cuts = tidyCuts(next);
   afterCutsChanged();
 }
@@ -1293,24 +1322,76 @@ function restoreSpan(from, to) {
   changeCuts(cutsWithout(reader.cuts, from, to));
 }
 
-function undoTrim() {
+// Undo and redo go through the trim (kept here until it is saved) and through
+// the names and lines (kept by the hub, server/undo.js) in the order in which
+// they were done.
+const timed = (cuts) => Object.assign(cuts, { at: Date.now() });
+function remember(cuts) {
+  reader.undo.push(timed(cuts));
+  if (reader.undo.length > 200) reader.undo.shift();
+  reader.redo = [];
+  reader.redoDeeds = [];
+}
+const latest = (list) => (list.length ? list[list.length - 1].at : 0);
+const deedAt = () => (reader.view && reader.view.undo ? reader.view.undo.at : 0);
+
+async function undoLast() {
+  if (deedAt() > latest(reader.undo)) { await undoDeed(); return; }
   if (!reader.undo.length) return;
-  reader.redo.push(copyCuts(reader.cuts));
+  reader.redo.push(timed(copyCuts(reader.cuts)));
   reader.cuts = reader.undo.pop();
   afterCutsChanged();
 }
 
-function redoTrim() {
+async function redoLast() {
+  if (latest(reader.redoDeeds) > latest(reader.redo)) {
+    const deed = reader.redoDeeds.pop();
+    const rest = [reader.redo, reader.redoDeeds];
+    await deedAct(deed.path, deed.body, `Done again: ${deed.what}.`);
+    [reader.redo, reader.redoDeeds] = rest;
+    updateTrimBar();
+    return;
+  }
   if (!reader.redo.length) return;
-  reader.undo.push(copyCuts(reader.cuts));
+  reader.undo.push(timed(copyCuts(reader.cuts)));
   reader.cuts = reader.redo.pop();
   afterCutsChanged();
 }
 
+async function undoDeed() {
+  const { id } = reader;
+  if (reader.undoing) return;
+  reader.undoing = true;
+  try {
+    const done = await ctx.api(`/api/v2/meetings/${id}/undo`, { method: 'POST', body: {} });
+    if (reader.id !== id) return;
+    reader.redoDeeds.push({ ...done.redo, what: done.what, at: Date.now() });
+    ctx.toast(`Undone: ${done.what}.`);
+  } catch (err) { ctx.toast(err.message); } finally { reader.undoing = false; }
+  if (reader.id === id) await renderReader(id, null, true);
+}
+
+// A change of a name or a line that is done again.
+async function deedAct(path, body, message) {
+  const { id } = reader;
+  try {
+    await ctx.api(`/api/v2/meetings/${id}/${path}`, { method: 'POST', body });
+    ctx.toast(message);
+  } catch (err) { ctx.toast(err.message); }
+  if (reader.id === id) await renderReader(id, null, true);
+}
+
+// A new change of a name or a line: what was undone before cannot come back.
+function didDeed(undo) {
+  if (reader.view && undo !== undefined) reader.view.undo = undo;
+  reader.redo = [];
+  reader.redoDeeds = [];
+  updateTrimBar();
+}
+
 function discardTrim() {
   if (!trimDirty()) return;
-  reader.undo.push(copyCuts(reader.cuts));
-  reader.redo = [];
+  remember(copyCuts(reader.cuts));
   reader.cuts = JSON.parse(reader.savedCuts || '[]');
   afterCutsChanged();
 }
@@ -1454,8 +1535,8 @@ function wavePanel(view, seconds) {
       button('trim-restore', 'Restore', 'Bring back what is cut inside the selection. Click a cut to select it.', restoreCut),
       silence),
     el('span', { class: 'trim-group' },
-      button('trim-undo', 'Undo', 'Undo the last trim change (Ctrl+Z)', undoTrim),
-      button('trim-redo', 'Redo', 'Redo (Ctrl+Y)', redoTrim)),
+      button('trim-undo', 'Undo', 'Undo (Ctrl+Z)', undoLast),
+      button('trim-redo', 'Redo', 'Redo (Ctrl+Y)', redoLast)),
     el('span', { class: 'trim-group' }, exportMenu()),
     el('span', { class: 'trim-group trim-save' },
       button('trim-save', 'Save trim', 'Store the cuts with the meeting (Ctrl+S). The recording itself is not changed.', saveTrim, 'btn small primary'),
@@ -1608,7 +1689,8 @@ function keyHelp() {
       ['▭ next to a line', 'select that line; Shift-click a range, Ctrl-click several'],
       ['Delete', 'trim what is selected'],
       ['S', 'snapping on and off; hold Alt while dragging to drag freely'],
-      ['Ctrl+Z / Ctrl+Y', 'undo / redo a trim change'],
+      ['Ctrl+F', 'find words in this meeting'],
+      ['Ctrl+Z / Ctrl+Y', 'undo / redo a trim, a name or a corrected line'],
       ['Ctrl+S', 'save the trim'],
       ['Esc', 'clear the selection'],
       ['Right click', 'everything that can be done with the place under the pointer'],
@@ -1835,8 +1917,10 @@ function updateTrimBar() {
   set('trim-cut', !sel);
   set('trim-keep', !sel);
   set('trim-restore', !(sel ? reader.cuts.some((c) => spans.some((s) => c.end > s.a && c.start < s.b)) : cutAt(currentTime())));
-  set('trim-undo', !reader.undo.length);
-  set('trim-redo', !reader.redo.length);
+  set('trim-undo', !reader.undo.length && !deedAt());
+  set('trim-redo', !reader.redo.length && !reader.redoDeeds.length);
+  const undo = document.getElementById('trim-undo');
+  if (undo) undo.title = `Undo ${deedAt() > latest(reader.undo) ? reader.view.undo.what : reader.undo.length ? 'the last trim change' : ''} (Ctrl+Z)`.replace('  ', ' ');
   set('trim-save', !dirty || Boolean(reader.savingTrim));
   set('trim-discard', !dirty);
   const selText = document.getElementById('trim-sel');
@@ -1955,8 +2039,7 @@ function wavePointer(canvas) {
       const cut = reader.cuts[drag.index];
       reader.edge = cut ? { kind: 'cut', side: drag.edge, at: cut[drag.edge] } : null;
       if (drag.changed) {
-        reader.undo.push(drag.before);
-        reader.redo = [];
+        remember(drag.before);
         reader.cuts = tidyCuts(reader.cuts);
       }
       afterCutsChanged();
@@ -2423,6 +2506,13 @@ function drawWave(playhead = currentTime()) {
     g.fill();
   }
 
+  // What is looked for in the text: a mark at the foot of the ruler.
+  for (const hit of find.times()) {
+    if (hit.t < left || hit.t > left + span) continue;
+    g.fillStyle = action;
+    g.fillRect(Math.round(xOf(hit.t)) - (hit.now ? 2 : 1), RULER - (hit.now ? 14 : 6), hit.now ? 4 : 2.5, hit.now ? 14 : 6);
+  }
+
   // Cuts: faded and hatched, with an edge you can drag.
   for (const cut of reader.cuts) {
     if (cut.end < left || cut.start > left + span) continue;
@@ -2609,10 +2699,11 @@ function onKey(event) {
   const letter = event.key.toLowerCase();
   if (event.ctrlKey || event.metaKey) {
     // Trim editing: undo, redo, save.
+    if (!meet.shown()) return;
+    if (letter === 'z' && !event.shiftKey) { event.preventDefault(); undoLast(); return; }
+    if (letter === 'y' || (letter === 'z' && event.shiftKey)) { event.preventDefault(); redoLast(); return; }
     if (!hasAudio || !reader.canvas || !reader.canvas.isConnected) return;
-    if (letter === 'z' && !event.shiftKey) { event.preventDefault(); undoTrim(); }
-    else if (letter === 'y' || (letter === 'z' && event.shiftKey)) { event.preventDefault(); redoTrim(); }
-    else if (letter === 's') { event.preventDefault(); if (trimDirty()) saveTrim(); }
+    if (letter === 's') { event.preventDefault(); if (trimDirty()) saveTrim(); }
     // Text that is marked on the page is copied by the browser.
     else if (letter === 'c' && picked().length && window.getSelection().isCollapsed) { event.preventDefault(); copyPicked(); }
     // With the keyboard on the waveform: the whole recording, not the page.
@@ -2792,8 +2883,10 @@ async function speakerAct(path, body, message) {
   try {
     await ctx.api(`/api/v2/meetings/${id}/${path}`, { method: 'POST', body });
     reader.editing = null;
-    if (message) ctx.toast(message);
+    didDeed();
+    // Whether the hub kept a way back is known once the meeting was read again.
     await renderReader(id, null, true);
+    if (message) ctx.toast(message, path.startsWith('clusters/') && reader.id === id && deedAt() ? { text: 'Undo', run: undoDeed } : undefined);
   } catch (err) { ctx.toast(err.message); }
 }
 

@@ -7,6 +7,7 @@
 // and v2.js.
 
 import * as appearance from './appearance.js';
+import * as find from './find.js';
 
 // In pixels at the normal text size; they grow with the size of the text.
 const LOW = 760;         // a stacked page lower than this keeps only the play controls at the top
@@ -166,7 +167,9 @@ export function textPanel({ texts, tab, pick, body }) {
       el('div', { class: 'tabs meet-tabs', role: 'tablist', 'aria-label': 'Which text', onkeydown: move }, TEXTS.map(([id, name]) => el('button', {
         class: `tab${texts.has.includes(id) ? '' : ' none'}`, id: `text-tab-${id}`, type: 'button', role: 'tab', 'aria-selected': String(id === tab), 'aria-controls': 'meet-text-body', tabindex: id === tab ? '0' : '-1', title: ABOUT[id], text: name, onclick: () => pick(id),
       }))),
+      el('button', { class: 'linkish small', type: 'button', title: 'Find words in the texts of this meeting (Ctrl+F)', text: 'Find', onclick: () => find.show() }),
       el('button', { class: 'meet-fold linkish small', type: 'button', title: 'Hide the text and give the recording the whole width', text: 'Hide', onclick: () => fold(true) })),
+    find.bar(),
     el('div', { class: 'meet-text-body', id: 'meet-text-body', role: 'tabpanel', 'aria-labelledby': `text-tab-${tab}`, tabindex: '-1' },
       texts.has.includes(tab) ? body() : el('p', { class: 'no-text', text: texts.why[tab] || 'This meeting does not have this text.' })),
   ];
@@ -175,6 +178,7 @@ export function textPanel({ texts, tab, pick, body }) {
 // Only the text panel anew, for a change of tab.
 export function setText(nodes) {
   if (onScreen()) now.text.replaceChildren(...nodes);
+  find.painted();
 }
 
 /* ---------- scrolling ---------- */

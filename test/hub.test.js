@@ -1426,3 +1426,37 @@ test('settings from before: the old update tick is replaced by the choice, whate
   }
   assert.equal(migrate({ settingsVersion: 3, updates: { mode: 'off' } }).config.updates.mode, 'off');
 });
+
+test('several meetings are exported as one ZIP file', async () => {
+  const ids = ['20260320-0900-zip-one-aaaa', '20260320-0900-zip-two-bbbb'];
+  for (const [i, id] of ids.entries()) {
+    await call('PUT', `/api/ingest/${id}`, { title: 'Même réunion', code: 'zip-zip-zip', startedAt: '2026-03-20T09:00:00.000Z', status: 'ended', entries: [{ seq: 0, speaker: 'Alice', text: `words of meeting ${i}`, at: '2026-03-20T09:00:05.000Z' }] });
+  }
+  const pack = (body) => fetch(`${BASE}/api/meetings/export`, { method: 'POST', headers: { 'X-Nottee-Key': hub.key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await pack({ ids: [] })).status, 400);
+  assert.equal((await pack({ ids: ['../../config'] })).status, 400);
+  assert.equal((await pack({ ids: ['20260320-0900-not-there-cccc'] })).status, 404);
+  const res = await pack({ ids: [...ids, ids[0]], format: 'txt' });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'application/zip');
+  // Read back the way an unpacking program does: from the directory at the end.
+  const zip = Buffer.from(await res.arrayBuffer());
+  const end = zip.length - 22;
+  assert.equal(zip.readUInt32LE(end), 0x06054b50);
+  assert.equal(zip.readUInt16LE(end + 10), 2, 'a meeting named twice is in it once');
+  let at = zip.readUInt32LE(end + 16);
+  const files = [];
+  for (let i = 0; i < 2; i += 1) {
+    assert.equal(zip.readUInt32LE(at), 0x02014b50);
+    const name = zip.subarray(at + 46, at + 46 + zip.readUInt16LE(at + 28)).toString('utf8');
+    const head = zip.readUInt32LE(at + 42);
+    assert.equal(zip.readUInt32LE(head), 0x04034b50);
+    const from = head + 30 + zip.readUInt16LE(head + 26);
+    files.push([name, require('node:zlib').inflateRawSync(zip.subarray(from, from + zip.readUInt32LE(at + 20))).toString('utf8')]);
+    at += 46 + zip.readUInt16LE(at + 28);
+  }
+  assert.match(files[0][0], /Même réunion.*\.txt$/);
+  assert.notEqual(files[0][0], files[1][0]);
+  assert.match(files[0][1], /words of meeting 0/);
+  assert.match(files[1][1], /words of meeting 1/);
+});

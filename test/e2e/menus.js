@@ -182,6 +182,94 @@ const person = (id, name) => ({ id, name, color: '#2b4cd9', sampleCount: 1, conf
     await page.goto(`${HUB}/mini.html`);
     await page.waitForSelector('#list');
     step('the key that marks a moment, and no strip in a browser');
+    // Find in this meeting.
+    await page.goto(`${HUB}/#/m/${ID}`);
+    await page.waitForSelector('#l2');
+    await page.locator('canvas.wave').focus();
+    await page.keyboard.press('Control+f');
+    await page.keyboard.type('the');
+    const count = () => page.locator('.find-count').textContent();
+    assert.equal(await count(), '1 of 3');
+    assert.deepEqual(await page.locator('.meet-tabs .tab').evaluateAll((all) => all.map((tab) => tab.dataset.hits)), ['3', '3', '1']);
+    assert.equal(await page.evaluate(() => window.CSS.highlights.get('find').size), 3);
+    await page.keyboard.press('Enter');
+    assert.equal(await count(), '2 of 3');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    assert.equal(await count(), '1 of 3', 'after the last comes the first');
+    await page.click('#text-tab-captions');
+    assert.equal(await count(), '1 of 1');
+    await page.locator('.find input').fill('zebra');
+    assert.equal(await count(), 'Not in this text');
+    await page.locator('.find input').press('Escape');
+    assert.equal(await page.locator('.find').isVisible(), false);
+    assert.equal(await page.evaluate(() => window.CSS.highlights.has('find')), false);
+    await page.click('#text-tab-final');
+    step('find in a meeting: the count, the tabs, the marks');
+
+    // Undo and redo go through trims and lines in the order they were made.
+    const text = (id) => page.locator(`#${id} > div > p`).first().textContent();
+    const was = await text('l2');
+    await page.locator('#l2').click({ button: 'right' });
+    await choose('Check this line', 'Type what was said');
+    await page.locator('#l2 textarea, #l2 input[type="text"]').first().fill('I will do it on Monday.');
+    await page.locator('#l2 textarea, #l2 input[type="text"]').first().press('Control+Enter');
+    await page.waitForFunction(() => document.querySelector('#l2 > div > p').textContent.includes('Monday'));
+    await page.locator('#l1').click({ button: 'right' });
+    await choose('Cut away');
+    const cuts = await sum();
+    await page.locator('canvas.wave').focus();
+    await page.keyboard.press('Control+z');
+    assert.notEqual(await sum(), cuts, 'the trim goes first');
+    assert.match(await text('l2'), /Monday/);
+    await page.keyboard.press('Control+z');
+    await page.waitForFunction((old) => document.querySelector('#l2 > div > p').textContent === old, was);
+    assert.match(await page.locator('#toast').textContent(), /^Undone: the corrected line/);
+    await page.keyboard.press('Control+y');
+    await page.waitForFunction(() => document.querySelector('#l2 > div > p').textContent.includes('Monday'));
+    await page.waitForFunction(() => !document.querySelector('#trim-redo').disabled);
+    await page.keyboard.press('Control+y');
+    assert.equal(await sum(), cuts, 'and the trim comes back after it');
+    await page.click('#trim-discard');
+    step('undo and redo: a trim and a corrected line, in order');
+
+    // Several meetings at once.
+    for (const [i, title] of ['Second call', 'Third call'].entries()) hub.store.ingest({ id: `2026122${i + 1}-0900-many-many-aaaa`, title, status: 'ended', startedAt: `2026-12-2${i + 1}T09:00:00.000Z`, endedAt: `2026-12-2${i + 1}T09:10:00.000Z`, entries: [{ seq: 0, speaker: 'Fernando', text: 'good morning', at: `2026-12-2${i + 1}T09:00:05.000Z` }] });
+    await page.waitForFunction(() => document.querySelectorAll('#list .item').length === 3);
+    const chosen = () => page.locator('#list .item.chosen').count();
+    const here = page.url();
+    await page.locator('#list .item').nth(0).click({ modifiers: ['Control'] });
+    await page.locator('#list .item').nth(2).click({ modifiers: ['Shift'] });
+    assert.equal(await chosen(), 3);
+    assert.equal(page.url(), here, 'choosing opens nothing');
+    await page.locator('#list .item').nth(2).click();
+    assert.equal(await chosen(), 2);
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#list-tools select').selectOption('txt')]);
+    assert.equal(download.suggestedFilename(), 'nottee meetings.zip');
+    await page.locator('#list .item').nth(0).click({ button: 'right' });
+    await has('Download the text of 2 meetings', 'Select nothing', 'Delete 2 meetings');
+    await choose('Delete 2 meetings');
+    assert.match(asked, /^Delete 2 meetings\?/);
+    assert.equal(await page.locator('#list .item').count(), 3, 'Cancel deletes nothing');
+    answer = '';
+    await page.locator('#list-tools button', { hasText: 'Delete' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('#list .item').length === 1);
+    answer = null;
+    assert.equal(fs.readdirSync(path.join(tmp, 'data', 'trash')).filter((name) => name.endsWith('.json')).length, 2);
+    assert.equal(await page.locator('#list.picking').count(), 0);
+    step('several meetings: choose, download, delete into the trash');
+
+    // Import a file. There is no engine here: the page says why it failed.
+    await page.click('#list-tools a');
+    await page.waitForSelector('#import-file');
+    await page.setInputFiles('#import-file', { name: 'Team_call.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('not a sound') });
+    assert.equal(await page.inputValue('#import-title'), 'Team call');
+    assert.match(await page.inputValue('#import-at'), /^\d{4}-\d\d-\d\dT\d\d:\d\d/);
+    await page.click('.import-form button[type="submit"]');
+    await page.waitForSelector('.banner.warn');
+    assert.match(await page.locator('.banner.warn').textContent(), /engine/);
+    assert.equal(await page.inputValue('#import-title'), 'Team call', 'what was typed is kept');
+    step('the page for importing a file');
     assert.deepEqual(errors, []);
     console.log('\nThe menus work.');
   } finally {

@@ -16,6 +16,8 @@ const { spawn } = require('node:child_process');
 
 const configFile = require('./config');
 const { createLog } = require('./log');
+const { createImport } = require('./import.js');
+const { createUndo } = require('./undo.js');
 const v2view = require('./v2view');
 const format = require('./format');
 const minutes = require('./minutes');
@@ -128,6 +130,18 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const result = change(m);
     if (result !== false) denormalize(m);
     return result;
+  });
+
+  // Taking back what was done to names and lines (undo.js).
+  const undo = createUndo({
+    store, mutate, call: (...args) => call(...args),
+    libraryRev: () => v2view.loadPeople(store.dataDir).rev,
+    changed: (id) => rematch(id),
+  });
+
+  const imports = createImport({
+    store, mutate, call: (...args) => call(...args), ready: () => ready(),
+    audioDir: (id) => audioDir(id), transcribe: (id) => queueTranscription(id),
   });
 
   /* ---------- engine process ---------- */
@@ -650,6 +664,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: result.error || 'The transcription failed.' }; });
       return;
     }
+    undo.forget(id);
     const rev = v2view.loadPeople(store.dataDir).rev;
     // The speaker groups are made anew, so the names on the old groups go.
     // The voice samples those names gave to people must go with them, or a
@@ -1422,6 +1437,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       // Where two of the others talk at once; null while that is not known.
       overlaps: Array.isArray(meeting.overlaps) ? meeting.overlaps : null,
       v2: meeting.v2 || null,
+      undo: undo.view(meeting.id),
       job: job ? { state: job.state, progress: job.progress, step: job.step, stalledS: job.stalledS || 0, attempt: job.attempt || 1 } : null,
       selfName: v2view.selfName(meeting, config.myName || ''),
       lines,
@@ -1793,6 +1809,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       return serveAudio(req, res, path.join(store.dataDir, 'audio', '_test'), parts[2]);
     }
 
+    if (parts[0] === 'import' && parts.length === 1 && method === 'POST') return send(res, 200, { ok: true, ...(await imports.take(req)) });
     if (parts[0] === 'record' && parts[1] === 'start' && method === 'POST') {
       await ready();
       if (recording.id) throw fail(409, 'A recording is already running.');
@@ -1826,6 +1843,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       }
       if (parts[1] === 'merge' && method === 'POST') {
         const b = await body();
+        undo.forgetPeople();
         return send(res, 200, { ok: true, person: await mergePeople(String(b.from || ''), String(b.to || '')) });
       }
       if (parts[1] === 'thresholds' && method === 'PUT') {
@@ -1841,11 +1859,13 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         const patch = {};
         if (typeof b.name === 'string') patch.name = b.name;
         if (b.threshold === null || Number.isFinite(b.threshold)) patch.threshold = b.threshold;
+        undo.forgetPeople();
         const person = await call('POST', `/people/${personId}`, patch);
         if (typeof b.name === 'string') store.rebuildAll();
         return send(res, 200, { ok: true, person });
       }
       if (parts.length === 2 && method === 'DELETE') {
+        undo.forgetPeople();
         await deletePerson(personId);
         return send(res, 200, { ok: true, note: 'The person and all their voice data were deleted.' });
       }
@@ -1886,6 +1906,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
           return send(res, 404, { error: 'No waveform for this meeting.' });
         }
       }
+      if (parts[2] === 'undo' && method === 'POST') {
+        const back = await undo.back(id);
+        return send(res, 200, { ok: true, what: back.what, redo: back.redo, undo: undo.view(id) });
+      }
       if (parts[2] === 'cuts' && method === 'PUT') {
         return send(res, 200, { ok: true, ...setCuts(id, (await body()).cuts) });
       }
@@ -1923,32 +1947,35 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         const key = parts[3];
         if (!/^\d{1,4}$/.test(key)) throw fail(400, 'Invalid speaker');
         const b = await body();
+        await ready();
+        const step = (what) => ({ what, dir: audioDir(id), redo: { path: `clusters/${key}/${parts[4]}`, body: b } });
         if (parts[4] === 'name') {
           const name = typeof b.name === 'string' ? b.name.trim() : '';
           const personId = typeof b.personId === 'string' ? b.personId : '';
           if (!name && !personId) throw fail(400, 'Give a name or choose a person.');
-          const person = await nameCluster(id, key, { personId: personId || undefined, name: personId ? undefined : name, kind: ['suggestion', 'auto', 'caption'].includes(b.kind) ? b.kind : 'manual' });
+          const person = await undo.labels(id, step(name ? `the name ${name}` : 'the name'), () => nameCluster(id, key, { personId: personId || undefined, name: personId ? undefined : name, kind: ['suggestion', 'auto', 'caption'].includes(b.kind) ? b.kind : 'manual' }));
           return send(res, 200, { ok: true, person });
         }
         if (parts[4] === 'reject') {
-          await rejectCluster(id, key, String(b.personId || ''));
+          await undo.labels(id, step('“not them”'), () => rejectCluster(id, key, String(b.personId || '')));
           return send(res, 200, { ok: true });
         }
         if (parts[4] === 'unname') {
-          await unnameCluster(id, key);
+          await undo.labels(id, step('removing the name'), () => unnameCluster(id, key));
           return send(res, 200, { ok: true });
         }
         if (parts[4] === 'merge') {
           if (!/^\d{1,4}$/.test(String(b.into))) throw fail(400, 'Not a speaker group.');
-          await mergeClusters(id, key, String(b.into));
+          await undo.labels(id, step('joining two speakers'), () => mergeClusters(id, key, String(b.into)));
           return send(res, 200, { ok: true });
         }
       }
       if (parts[2] === 'segments' && parts[4] === 'review' && method === 'POST') {
         const b = await body();
-        reviewSegment(id, Number(parts[3]), String(b.choice || ''), b.text);
+        const seq = Number(parts[3]);
+        await undo.line(id, seq, { what: b.choice === 'edited' ? 'the corrected line' : 'the check of a line', redo: { path: `segments/${seq}/review`, body: b } }, () => reviewSegment(id, seq, String(b.choice || ''), b.text));
         const line = meetingView(store.get(id)).lines.find((l) => l.seq === Number(parts[3]));
-        return send(res, 200, { ok: true, line, review: reviewCounts(store.get(id)) });
+        return send(res, 200, { ok: true, line, review: reviewCounts(store.get(id)), undo: undo.view(id) });
       }
       if (parts[2] === 'segments' && parts[4] === 'highlight' && method === 'POST') {
         const b = await body();
@@ -1959,7 +1986,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       if (parts[2] === 'segments' && parts[4] === 'move' && method === 'POST') {
         const b = await body();
         if (b.cluster !== 'new' && !/^\d{1,4}$/.test(String(b.cluster))) throw fail(400, 'Not a speaker group.');
-        const created = moveSegment(id, Number(parts[3]), b.cluster === 'new' ? 'new' : String(b.cluster));
+        const created = await undo.labels(id, { what: 'moving a line', redo: { path: `segments/${parts[3]}/move`, body: b } }, () => moveSegment(id, Number(parts[3]), b.cluster === 'new' ? 'new' : String(b.cluster)));
         return send(res, 200, { ok: true, cluster: created });
       }
     }
@@ -1973,6 +2000,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   store.on('change', (event) => {
     if (closed) return;
     if (event.type === 'deleted') {
+      undo.forget(event.id);
       for (const [token, clip] of clips) if (clip.id === event.id) dropClip(token);
       // The audio follows the meeting into the trash folder.
       // A meeting deleted while it is being recorded is closed first.
@@ -2028,6 +2056,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   function busy() {
     if (recording.id || recording.starting) return 'A meeting is being recorded.';
     if (testing) return 'A test recording is running.';
+    if (imports.busy()) return 'A sound file is being imported.';
     if ([...jobs.values()].some((j) => j.state === 'running' || j.state === 'queued')) return 'A meeting is being transcribed.';
     if (setupRun.running) return 'The recording engine is being set up.';
     return '';

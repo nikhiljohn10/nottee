@@ -133,6 +133,13 @@ not have to be running. Only handing in a draft of minutes needs it.
   them (useful for "You" and for people Meet labels oddly).
 - Copy, download as Markdown / text / SRT / JSON, send to Drive, delete
   (deleted meetings move to `data/trash/`, nothing is erased).
+- Several meetings at once: Ctrl+click or Shift+click in the list, or
+  **Select several**. Then download their texts as one ZIP file or delete them.
+- Find in a meeting: Ctrl+F marks the words in the text, counts them on each
+  of the three tabs and shows on the waveform where they are.
+- **Import a file** above the list makes a meeting of a sound or video file
+  that nottee did not record, up to 8 GB. The file is only read. Its sound is
+  kept as one track, so your own voice is one of the speakers there.
 - Light or dark: the button with the sun, moon or half disc next to the search field changes between
   the theme of Windows, light and dark. Settings, Appearance also has the
   size of the text and a switch for less motion.
@@ -236,7 +243,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.13.0.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.14.0.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -438,8 +445,8 @@ of capture, Whisper and the speaker models and writes
   out, and **Keep only selection** takes out everything before and after it.
   **Cut silences** marks every stretch where both tracks stay quiet. A cut
   shows hatched in red; drag its edge to adjust it, or click it and press
-  **Restore** to bring it back. Undo and Redo work on all of this, and
-  nothing is stored until you press **Save trim**. Trimming never changes
+  **Restore** to bring it back. Undo and Redo work on all of this (and on
+  names and corrected lines), and nothing of the trim is stored until you press **Save trim**. Trimming never changes
   the recording: a cut is only a pair of times kept with the meeting.
   Playback skips the cuts, and the lines inside them leave the transcript,
   search, the downloads, Drive and Claude. In the reader they stay visible,
@@ -505,7 +512,7 @@ line, W, M and E check the line being played (Whisper closer, Meet closer,
 edit). For trimming: I and O set the start and the end of the selection where
 the playhead is, Delete cuts the selection, Esc clears it, plus and minus
 zoom (or Ctrl with the mouse wheel; Shift with the wheel scrolls), Ctrl+Z and
-Ctrl+Y undo and redo, Ctrl+S saves the trim, comma and full stop move the
+Ctrl+Y undo and redo, Ctrl+S saves the trim, Ctrl+F finds words, comma and full stop move the
 edge touched last, S switches snapping. J, K and L change the speed and
 pause, Shift+Space plays the selection in a loop, Ctrl+C copies its lines,
 Shift+Home and Shift+End select up to the start or the end, H highlights the line being played. The same list is in the reader

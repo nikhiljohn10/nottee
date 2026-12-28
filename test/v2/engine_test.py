@@ -8,6 +8,7 @@ No audio device, GPU or model file is used: recordings come from WAV files
 played as fake devices, 20 times faster than real time.
 """
 
+import json
 import os
 import shutil
 import sys
@@ -28,7 +29,7 @@ os.environ["NOTTEE_FAKE_SPEED"] = "20"
 
 import preflight  # noqa: E402
 
-from nottee_engine import api, echo, overlap, pipeline  # noqa: E402
+from nottee_engine import api, echo, importer, overlap, pipeline  # noqa: E402
 from nottee_engine import recorder as recorder_module  # noqa: E402
 from nottee_engine.audio_io import Source, compress_track, read_mono16k  # noqa: E402
 from nottee_engine.people import AUTO_START, People  # noqa: E402
@@ -851,6 +852,70 @@ class PeopleTests(unittest.TestCase):
         reopened = People(self.folder)
         self.assertEqual(len(reopened.samples(alice["id"])), 200)
         self.assertEqual(reopened.match(voice(0, 0.9))["personId"], alice["id"])
+
+    def test_undo_puts_back_the_library_and_refuses_after_another_change(self):
+        meeting = self.folder / "meeting"
+        meeting.mkdir()
+        (meeting / "clusters.npz").write_bytes(b"before")
+        alice = self.people.create("Alice")
+        self.people.add_samples(alice["id"], voice(0), refs("m1", 0))
+        kept = self.people.keep(meeting)
+        bob = self.people.create("Bob")
+        self.people.add_samples(alice["id"], voice(1), refs("m2", 0))
+        (meeting / "clusters.npz").write_bytes(b"after")
+        rev = self.people._load_index()["rev"]
+        with self.assertRaises(ValueError):
+            self.people.put_back(kept["token"], meeting, rev - 1)
+        self.assertGreater(self.people.put_back(kept["token"], meeting, rev)["rev"], rev)
+        reopened = People(self.folder)
+        self.assertEqual([p["name"] for p in reopened._load_index()["people"]], ["Alice"])
+        self.assertEqual({one["meeting"] for one in reopened.samples(alice["id"])}, {"m1"})
+        self.assertEqual((meeting / "clusters.npz").read_bytes(), b"before")
+        self.assertFalse(list(self.folder.glob(f"{bob['id']}*")))
+
+    def test_deleting_a_person_forgets_every_kept_voice(self):
+        meeting = self.folder / "meeting"
+        meeting.mkdir()
+        alice = self.people.create("Alice")
+        self.people.add_samples(alice["id"], voice(0), refs("m1", 0))
+        self.people.keep(meeting)
+        self.people.delete(alice["id"])
+        self.assertEqual(self.people.kept, {})
+
+
+class ImportTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="nottee-import-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.folder, ignore_errors=True)
+
+    def test_a_stereo_file_becomes_one_track_with_its_waveform(self):
+        import soundfile as sf
+
+        t = np.arange(44100 * 3) / 44100
+        tone = (0.5 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+        sf.write(str(self.folder / "in.wav"), np.stack([tone, tone], axis=1), 44100)
+        done = importer.convert(self.folder / "in.wav", self.folder / "out")
+        self.assertAlmostEqual(done["durationMs"], 3000, delta=30)
+        data, rate = sf.read(str(self.folder / "out" / "system.flac"), dtype="float32")
+        self.assertEqual((rate, data.ndim), (16000, 1))
+        self.assertAlmostEqual(float(np.abs(data).max()), 0.5, delta=0.05)
+        peaks = json.loads((self.folder / "out" / "peaks.json").read_text("utf-8"))
+        self.assertAlmostEqual(len(peaks["system"]), 75, delta=2)
+        self.assertGreater(min(peaks["system"][2:-2]), 100)
+
+    def test_no_sound_no_file_and_no_playlist(self):
+        cases = {
+            "text.mp3": b"this is not a sound file at all " * 50,
+            "list.m3u8": b"#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:5,\nin.ts\n#EXT-X-ENDLIST\n",
+            "list.txt": b"ffconcat version 1.0\nfile 'in.wav'\n",
+        }
+        for name, content in cases.items():
+            (self.folder / name).write_bytes(content)
+            with self.subTest(name), self.assertRaises(ValueError):
+                importer.convert(self.folder / name, self.folder / "out")
+            self.assertEqual(list((self.folder / "out").glob("*")), [])
 
 
 class RegroupTests(unittest.TestCase):

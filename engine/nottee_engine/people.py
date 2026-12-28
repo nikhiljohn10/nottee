@@ -15,6 +15,7 @@ and more varied, samples of each voice.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -58,6 +59,7 @@ class People:
         self.folder = Path(folder)
         self.lock = threading.RLock()
         self.cache: dict[str, dict] = {}
+        self.kept: dict[str, dict] = {}  # how things were, for undo; in memory only
 
     # --- storage ---
 
@@ -115,6 +117,56 @@ class People:
                 if path.name.startswith(f"{person_id}.") and path.name.endswith(".tmp.npz"):
                     path.unlink(missing_ok=True)
         self.cache.pop(person_id, None)
+
+    # --- undo ---
+
+    KEPT_FILES = ("clusters.npz", "clusters.json")
+
+    def keep(self, folder: Path) -> dict:
+        """Remember the library and the voice samples of one meeting, so that
+        what the owner does next can be taken back. Never written to disk."""
+        with self.lock:
+            data = self._load_index()
+            token = secrets.token_hex(8)
+            self.kept[token] = {
+                "folder": str(folder),
+                "data": copy.deepcopy(data),
+                "voices": {
+                    p["id"]: {**voice, "refs": list(voice["refs"])}
+                    for p in data["people"]
+                    for voice in [self._load_voice(p["id"])]
+                },
+                "files": {name: (folder / name).read_bytes() for name in self.KEPT_FILES if (folder / name).is_file()},
+            }
+            while len(self.kept) > 60:
+                self.kept.pop(next(iter(self.kept)))
+            return {"token": token, "rev": data["rev"]}
+
+    def put_back(self, token: str, folder: Path, rev: int) -> dict:
+        """The library as keep() saw it. Refused when it has changed since the
+        step that is taken back (`rev`), because that change would be lost."""
+        with self.lock:
+            then = self.kept.get(token)
+            now = self._load_index()
+            if then is None or then["folder"] != str(folder) or now["rev"] != rev:
+                raise ValueError("This can no longer be undone.")
+            for person_id, voice in then["voices"].items():
+                current = self._load_voice(person_id)
+                same = current["refs"] == voice["refs"] and np.array_equal(current["neg"], voice["neg"])
+                if not same or not np.array_equal(current["pos"], voice["pos"]):
+                    self._save_voice(person_id, {**voice, "refs": list(voice["refs"])})
+            for person in now["people"]:
+                if person["id"] not in then["voices"]:
+                    self._remove_voice(person["id"])
+            for name, content in then["files"].items():
+                tmp = folder / f"{name}.undo.tmp"
+                tmp.write_bytes(content)
+                os.replace(tmp, folder / name)
+            data = copy.deepcopy(then["data"])
+            data["rev"] = now["rev"]
+            self._save_index(data)
+            del self.kept[token]
+            return {"rev": data["rev"]}
 
     # --- reading ---
 
@@ -186,6 +238,7 @@ class People:
         with self.lock:
             data = self._load_index()
             self._find(data, person_id)
+            self.kept.clear()  # nothing of this person's voice may stay, also not for an undo
             data["people"] = [p for p in data["people"] if p["id"] != person_id]
             data["history"] = [h for h in data["history"] if h.get("person") != person_id]
             self._remove_voice(person_id)
@@ -196,6 +249,7 @@ class People:
         with self.lock:
             if source_id == target_id:
                 raise ValueError("Choose two different people.")
+            self.kept.clear()
             data = self._load_index()
             self._find(data, source_id)
             target = self._find(data, target_id)

@@ -8,6 +8,24 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.14.0 - 2026-12-28
+
+### Added
+- **Find in this meeting** (Ctrl+F): the words are marked in the text, counted
+  on each of the three tabs and shown on the waveform. Enter goes to the next
+  one, Shift+Enter to the one before.
+- **Import a sound file:** nottee makes a meeting of a recording from a phone,
+  a recorder or another program and transcribes it. It takes sound and video
+  files such as MP3, M4A, WAV, FLAC, MP4, MKV and WebM. Your file is only
+  read. The link is above the list of meetings, or drop the file on the window.
+- **Undo for names and lines:** a name, "not them", joining two speakers,
+  moving a line and checking or correcting one can be undone with Ctrl+Z, the
+  Undo button or the message that appears, in one row with the changes of the
+  trim. It works until nottee is closed or the meeting is transcribed again.
+- **Several meetings at once:** Ctrl+click or Shift+click in the list, or
+  "Select several". Download their texts as one ZIP file, or delete them
+  together (they move to the trash folder).
+
 ## 1.13.0 - 2026-12-28
 
 ### Added

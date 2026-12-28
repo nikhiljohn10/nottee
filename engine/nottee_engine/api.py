@@ -395,6 +395,10 @@ class Engine:
         if parts == ["clusters", "merge"]:
             pipeline.merge_clusters(self.inside_data(body["dir"]), int(body["from"]), int(body["to"]))
             return {"ok": True}
+        if parts == ["undo", "keep"]:
+            return people.keep(self.inside_data(body["dir"]))
+        if parts == ["undo", "restore"]:
+            return people.put_back(str(body["token"]), self.inside_data(body["dir"]), int(body["rev"]))
         if parts == ["match"]:
             return {
                 "matches": pipeline.match_clusters(self.inside_data(body["dir"]), people, body.get("rejected")),
@@ -417,6 +421,11 @@ class Engine:
             }
             answer = _own_process("nottee_engine.clip", [], "The export", json.dumps(spec))
             return {"seconds": answer["seconds"], "bytes": answer["bytes"]}
+        if parts == ["import"]:
+            # A file the owner chose becomes the recording of a new meeting.
+            spec = {"file": str(self.inside_data(body["file"])), "dir": str(self.inside_data(body["dir"]))}
+            answer = _own_process("nottee_engine.importer", [], "Reading the file", json.dumps(spec))
+            return {"durationMs": answer["durationMs"], "damaged": answer["damaged"]}
         if parts == ["compress"]:
             folder = self.inside_data(body["dir"])
             done = [r for r in (compress_track(folder, name) for name in ("mic", "system")) if r]

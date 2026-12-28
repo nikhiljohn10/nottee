@@ -147,7 +147,7 @@
       <li>A cut shows hatched in red. Drag its edge to adjust it, or click it and press <strong>Restore</strong>.</li>
       <li>The ▭ next to a line selects that line. Shift-click selects every line up to there, Ctrl-click adds or removes a line. A trimmed line has a <strong>bring back</strong> link.</li>
       <li>An edge you drag lands on the start or end of a line, on the edge of a cut or on the playhead when one is near. Hold <kbd>Alt</kbd> to drag freely.</li>
-      <li>Nothing is stored until you press <strong>Save trim</strong>, and Undo and Redo work on all of it.</li>
+      <li>Nothing is stored until you press <strong>Save trim</strong>, and Undo and Redo work on all of it. They also take back a name, a joined speaker, a moved line and a corrected line, until nottee is closed or the meeting is transcribed again. Audio that was compressed or deleted by the setting for keeping audio does not come back.</li>
     </ul>
     <div class="note">
       <p><strong>Trimming never changes the recording.</strong> A cut is only a pair of times kept with the meeting. Playback skips it, and the lines inside it leave the transcript, search, downloads, Drive and Claude. In the reader they stay visible, struck through, until you hide them.</p>
@@ -171,6 +171,7 @@
       <li><span>Select from the playhead to the start or the end</span><kbd>Shift</kbd> + <kbd>Home</kbd> <kbd>End</kbd></li>
       <li><span>Zoom</span><span><kbd>+</kbd> <kbd>−</kbd></span></li>
       <li><span>Undo and redo</span><span><kbd>Ctrl</kbd>+<kbd>Z</kbd> <kbd>Ctrl</kbd>+<kbd>Y</kbd></span></li>
+      <li><span>Find words in this meeting</span><span><kbd>Ctrl</kbd>+<kbd>F</kbd></span></li>
       <li><span>Save the trim</span><span><kbd>Ctrl</kbd>+<kbd>S</kbd></span></li>
       <li><span>Move the edge touched last by 0.1 second</span><span><kbd>,</kbd> <kbd>.</kbd></span></li>
       <li><span>Move it by 1 second</span><span><kbd>Shift</kbd> + <kbd>,</kbd> <kbd>.</kbd></span></li>
@@ -180,7 +181,13 @@
       <li><span>Leave a line for later (checking line by line)</span><kbd>X</kbd></li>
     </ul>
 
+    <h2 id="import">Import a sound file</h2>
+    <p>nottee can also transcribe a recording it did not make, from a phone, a recorder or another program. Press <strong>Import a file</strong> above the list of meetings, or drop the file on the window. Say what the meeting is called and when it began, and press <strong>Import</strong>. MP3, M4A, WAV, FLAC, MP4, MKV and WebM work, among others, up to 8 GB.</p>
+    <p>Your file is only read. nottee keeps the sound as one track with everybody in it, tells the voices apart, and your own voice is one of the speakers there.</p>
+
     <h2 id="find">Find, rename, export, delete</h2>
+    <p><kbd>Ctrl</kbd>+<kbd>F</kbd> finds words in the open meeting. They are marked in the text and on the waveform, and each of the three tabs says how many it has. <kbd>Enter</kbd> goes to the next one.</p>
+    <p>For several meetings at once, press <strong>Select several</strong>, or hold <kbd>Ctrl</kbd> or <kbd>Shift</kbd> and click in the list. Then download their texts as one ZIP file, or delete them together.</p>
     <ul>
       <li><strong>Search</strong> looks through everything that was said, in every meeting.</li>
       <li>Click a meeting's <strong>title</strong> to rename it.</li>

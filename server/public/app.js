@@ -16,6 +16,8 @@ import * as menu from './menu.js';
 import * as colors from './colors.js';
 import * as readerMenus from './reader-menus.js';
 import * as meet from './meet.js';
+import * as find from './find.js';
+import * as importer from './import.js';
 import { init as initMinutes, minutesSection } from './minutes.js';
 
 
@@ -82,11 +84,12 @@ async function api(path, options = {}) {
 }
 
 let toastTimer;
-function toast(message) {
-  toastEl.textContent = message;
+// `offer`: { text, run }, a button in the message, such as Undo.
+function toast(message, offer) {
+  toastEl.replaceChildren(document.createTextNode(message), ...(offer ? [h('button', { class: 'linkish', type: 'button', text: offer.text, onclick: () => { toastEl.classList.remove('show'); offer.run(); } })] : []));
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3200);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), offer ? 8000 : 3200);
 }
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -140,7 +143,103 @@ function loadList() {
   return mine;
 }
 
+// Several meetings at once. `picking.ids` holds what is chosen; the mode ends
+// with "Done", with Esc, or when nothing is left.
+const picking = { on: false, ids: new Set(), last: '' };
+const livePick = (m) => m.status === 'live';
+const picks = () => state.meetings.filter((m) => picking.ids.has(m.id));
+
+function setPicking(on) {
+  picking.on = on;
+  if (!on) { picking.ids.clear(); picking.last = ''; }
+  renderList();
+}
+
+// A click in the list: with Ctrl one more, with Shift everything up to here.
+function pickMeeting(id, range) {
+  const shown = state.meetings.map((m) => m.id);
+  const from = shown.indexOf(picking.last);
+  if (range && from !== -1) {
+    const to = shown.indexOf(id);
+    for (const one of shown.slice(Math.min(from, to), Math.max(from, to) + 1)) picking.ids.add(one);
+  } else if (!picking.ids.delete(id)) picking.ids.add(id);
+  picking.last = id;
+  picking.on = true;
+  renderList();
+  const node = [...listEl.querySelectorAll('.item')].find((one) => one.dataset.id === id);
+  if (node) node.focus({ preventScroll: true });
+}
+
+listEl.addEventListener('click', (event) => {
+  const item = event.target.closest('.item');
+  if (!item || !(picking.on || event.ctrlKey || event.metaKey || event.shiftKey)) return;
+  event.preventDefault();
+  pickMeeting(item.dataset.id, event.shiftKey);
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !picking.on || !event.target.closest || !event.target.closest('.rail')) return;
+  event.stopPropagation();
+  setPicking(false);
+}, true);
+
+const TEXT_FILES = [['md', 'Markdown (.md)'], ['txt', 'Plain text (.txt)'], ['srt', 'Subtitles (.srt)'], ['json', 'Raw data (.json)']];
+
+async function exportPicked(kind) {
+  const ids = picks().map((m) => m.id);
+  try {
+    const answer = await fetch('/api/meetings/export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, format: kind }) });
+    if (!answer.ok) throw new Error((await answer.json()).error);
+    const address = URL.createObjectURL(await answer.blob());
+    h('a', { href: address, download: 'nottee meetings.zip' }).click();
+    setTimeout(() => URL.revokeObjectURL(address), 60000);
+    toast(`${plural(ids.length, 'meeting')} exported in one ZIP file.`);
+  } catch (err) { toast(err.message); }
+}
+
+async function deletePicked() {
+  const chosen = picks();
+  const going = chosen.filter((m) => !livePick(m));
+  const left = chosen.length - going.length;
+  if (!going.length) { toast('That meeting is still going on.'); return; }
+  const some = going.slice(0, 5).map((m) => `“${m.title}”`).join('\n');
+  if (!window.confirm(`Delete ${plural(going.length, 'meeting')}?\n\n${some}${going.length > 5 ? `\nand ${going.length - 5} more` : ''}\n\nThey move to the trash folder inside your nottee data folder.${left ? ' A meeting that is still going on is left out.' : ''}`)) return;
+  let done = 0;
+  let problem = '';
+  for (const m of going) {
+    try { await api(`/api/meetings/${m.id}`, { method: 'DELETE' }); done += 1; } catch (err) { problem = err.message; }
+  }
+  toast(problem ? `${done} of ${going.length} deleted. ${problem}` : `${plural(done, 'meeting')} deleted`);
+  const gone = going.some((m) => m.id === state.currentId);
+  setPicking(false);
+  await loadList();
+  if (gone) await showHome();
+}
+
+function renderListTools() {
+  const box = document.getElementById('list-tools');
+  // Only what is still in the list counts as chosen.
+  for (const id of [...picking.ids]) if (!state.meetings.some((m) => m.id === id)) picking.ids.delete(id);
+  const n = picking.ids.size;
+  if (!picking.on) {
+    box.replaceChildren(
+      h('a', { class: 'linkish small', href: '#/import', title: 'Make a meeting of a sound or video file', text: 'Import a file' }),
+      state.meetings.length > 1 && h('button', { class: 'linkish small', type: 'button', id: 'pick-start', title: 'Export or delete several meetings together (Ctrl+click or Shift+click in the list)', text: 'Select several', onclick: () => setPicking(true) }));
+    return;
+  }
+  const save = h('select', { class: 'btn small', 'aria-label': 'Download the chosen meetings', disabled: !n }, h('option', { value: '', text: 'Download' }), TEXT_FILES.map(([value, text]) => h('option', { value, text })));
+  save.addEventListener('change', () => { const kind = save.value; save.value = ''; if (kind) exportPicked(kind); });
+  box.replaceChildren(
+    h('strong', { role: 'status', text: n ? `${n} selected` : 'Choose in the list' }),
+    h('span', { class: 'list-acts' },
+      n < state.meetings.length && h('button', { class: 'btn small', type: 'button', text: 'All', title: 'Select every meeting in the list', onclick: () => { for (const m of state.meetings) picking.ids.add(m.id); renderList(); } }),
+      save,
+      h('button', { class: 'btn small danger', type: 'button', text: 'Delete', disabled: !n, onclick: deletePicked }),
+      h('button', { class: 'btn small', type: 'button', text: 'Done', title: 'Back to the list (Esc)', onclick: () => setPicking(false) })));
+}
+
 function renderList() {
+  renderListTools();
+  listEl.classList.toggle('picking', picking.on);
   listEl.replaceChildren();
   if (!state.meetings.length) {
     listEl.append(h('p', { class: 'empty-list', text: state.query ? `Nothing said in any meeting matches “${state.query}”.` : 'No transcripts yet. Join a Google Meet with the extension installed and it shows up here.' }));
@@ -158,7 +257,9 @@ function renderList() {
     const meta = v2.listMeta(m) || (m.status === 'live'
       ? `Live since ${clock(m.startedAt, false)}, ${plural(m.entryCount, 'line')} so far`
       : `${clock(m.startedAt, false)}, ${plural(m.minutes, 'minute')}, ${plural(m.speakers.length, 'speaker')}`);
-    listEl.append(h('a', { class: 'item', 'data-id': m.id, href, 'aria-current': m.id === state.currentId ? 'true' : null },
+    const chosen = picking.ids.has(m.id);
+    listEl.append(h('a', { class: `item${chosen ? ' chosen' : ''}`, 'data-id': m.id, href, 'aria-current': m.id === state.currentId ? 'true' : null },
+      picking.on && h('span', { class: 'visually-hidden', text: chosen ? 'Selected: ' : 'Not selected: ' }),
       h('div', { class: 'item-title' }, h('span', {}, highlight(m.title, state.query)), m.status === 'live' && h('span', { class: 'livedot', title: 'In progress' })),
       h('div', { class: 'item-meta', text: meta }),
       m.minutesState === 'draft' && h('div', { class: 'item-wait', text: 'Draft minutes to check' }),
@@ -356,8 +457,10 @@ async function renderReader(id, focusSeq) {
   const places = same ? meet.keepScroll() : null;
   state.currentId = id;
   state.plain = { id, meeting, entries, nameOf, voices };
+  find.use({ id, tab: () => 'captions', lines: (tab) => (tab === 'captions' ? entries.map((e) => ({ text: e.text })) : []) });
   main.replaceChildren(meet.frame({ top, below, text: text() }));
   meet.place();
+  find.painted();
   if (focusSeq != null) jumpTo(focusSeq);
   else if (places) {
     meet.putScroll(places);
@@ -475,7 +578,7 @@ function renderWelcome() {
     h('h1', { text: 'Welcome to nottee' }),
     h('div', { id: 'finish-box' }, finishNow()),
     h('p', { class: 'lede', text: 'Join a Google Meet call and nottee records it. The captions appear here while people talk, and the transcript follows when you leave.' }),
-    h('p', {}, 'For any other call press ', h('strong', { text: 'Record now' }), ' at the top left. Microphone, language and everything else is in ', h('a', { href: '#/settings', text: 'Settings' }), '.'),
+    h('p', {}, 'For any other call press ', h('strong', { text: 'Record now' }), ' at the top left. For a recording you already have, ', h('a', { href: '#/import', text: 'import the file' }), '. Microphone, language and everything else is in ', h('a', { href: '#/settings', text: 'Settings' }), '.'),
   ));
 }
 
@@ -859,6 +962,7 @@ async function route() {
   if (section === 'setup') { window.location.replace('#/settings'); return; }
   if (section === 'settings') { state.currentId = ''; tab = id; renderSettings(); }
   else if (section === 'actions') { state.currentId = ''; await actions.renderActions(); }
+  else if (section === 'import') { state.currentId = ''; importer.renderImport(); }
   else if (section === 'people') { state.currentId = ''; await v2.renderPeople(); } // v2 hook
   else if (section === 'm' && id) await renderReader(id, seq != null && seq !== '' ? Number(seq) : null);
   else if (state.meetings.length && !state.query) { await renderReader(state.meetings[0].id); }
@@ -1004,6 +1108,14 @@ function generalMenu(target) {
 function listMenu(node) {
   const m = state.meetings.find((one) => one.id === node.dataset.id);
   if (!m) return null;
+  if (picking.ids.size > 1 && picking.ids.has(m.id)) {
+    return [
+      { text: `Download the text of ${picking.ids.size} meetings`, items: TEXT_FILES.map(([kind, text]) => ({ text, run: () => exportPicked(kind) })) },
+      { text: 'Select nothing', key: 'Esc', run: () => setPicking(false) },
+      '-',
+      { text: `Delete ${picking.ids.size} meetings`, danger: true, run: deletePicked },
+    ];
+  }
   const phase = (m.v2 && m.v2.state) || '';
   const busy = m.status === 'live' || phase === 'recording' ? 'The meeting is still going on.' : '';
   const silent = busy || (!m.v2 || phase === 'not-recorded' ? 'This meeting was not recorded.' : '');
@@ -1015,7 +1127,8 @@ function listMenu(node) {
       try { await api(`/api/meetings/${m.id}`, { method: 'PATCH', body: { title } }); toast('Renamed'); } catch (err) { toast(err.message); }
     } },
     '-',
-    { text: 'Download the text', items: [['md', 'Markdown (.md)'], ['txt', 'Plain text (.txt)'], ['srt', 'Subtitles (.srt)'], ['json', 'Raw data (.json)']]
+    { text: picking.ids.has(m.id) ? 'Take it out of the selection' : 'Select it with others', key: 'Ctrl+click', run: () => pickMeeting(m.id) },
+    { text: 'Download the text', items: TEXT_FILES
       .map(([kind, text]) => ({ text, run: () => { window.location.href = `/api/meetings/${m.id}/export?format=${kind}`; } })) },
     { text: 'Export the audio', off: silent, items: [['mp3', 'MP3'], ['flac', 'FLAC, lossless']].map(([kind, text]) => ({ text, run: () => v2.exportMeeting(m.id, kind) })) },
     { text: 'Transcribe again', off: silent || (phase === 'transcribing' || phase === 'recorded' ? 'It is being transcribed.' : ''), run: () => v2.askTranscribe(m.id) },
@@ -1098,6 +1211,9 @@ window.addEventListener('nottee-look', () => {
   else if (showing('actions') || showing('people')) route();
 });
 meet.init(context);
+context.unfold = () => { if (meet.folded()) meet.fold(false); };
+find.init(context);
+importer.init(context);
 menu.menuFor('input, textarea, [contenteditable]', (node) => (menu.isTextField(node) ? menu.textFieldMenu(node, toast) : null));
 menu.menuFor('body', (node, event) => generalMenu(event.target instanceof Element ? event.target : node));
 v2.init({ minutesSection, h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, rerenderSettings: (saved) => { if (showing('settings')) renderSettings(saved); }, redrawSettings });

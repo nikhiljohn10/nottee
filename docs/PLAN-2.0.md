@@ -187,6 +187,57 @@ Shift+F10 open the same menu at the element that has the keyboard.
 - A live Whisper transcript during the call.
 - Training on the owner's checked lines (v3).
 
+## Phase 6: one recording, several meetings (1.15)
+
+The last phase of 2.0. The owner asked for it on 28 December 2026.
+The meeting of 23 December 2026 is an example: the owner left after 70 minutes
+and joined again 7 minutes later, and it is one recording of 88 minutes.
+
+**Why it is needed.** When a Meet link is joined again within 10 minutes, the
+extension continues the same meeting (`RESUME_WINDOW_MS` in
+`extension/src/background.js`). That is right after a lost connection and
+wrong when the next meeting uses the same link. Nobody can tell the two apart
+at that moment, so nottee keeps joining them and lets the owner split them
+afterwards. After more than 10 minutes a new meeting begins, also on the same
+day. Staying in the call between two meetings gives one recording too.
+
+**In the window**
+- Menu of the waveform, on a selection: "Make this part a meeting of its own".
+  On an empty place: "Split the meeting here". Both are buttons too.
+- A panel lists the parts that come out of it (before, the selection, after),
+  each with its name, start, length and first words, and a tick for "keep as a
+  meeting". Nothing happens before "Split".
+- nottee offers the places by itself: where the meeting was left and joined
+  again, and where both tracks were quiet for 3 minutes or more. It only
+  offers; it never splits without the owner.
+
+**What happens**
+1. The engine cuts both tracks into new files, without loss, in a process of
+   its own, together with the waveform data of each part.
+2. Each part becomes a meeting with its own id, start and end. Captions,
+   transcript, checks, highlights, cuts, speakers and their names go with the
+   part they lie in, with their times moved. Nothing has to be transcribed
+   again. A line across the border goes to the part that holds most of it.
+3. Minutes and their draft stay with none of the parts silently: the panel
+   asks which part gets them.
+4. Only when every part is complete on disk does the original move to the
+   trash, whole. Splitting is undone by taking it back from there.
+
+**To settle while building**
+- The extension may push the old meeting again. The hub must remember that it
+  was split and not make it anew.
+- Voice samples in `data/people` name the meeting they came from. They have to
+  follow the part, or deleting a person would miss them.
+- The recorder should keep when a meeting was left and joined again. Today
+  `merge_parts()` joins the parts and the times are lost, so for meetings
+  recorded before this phase only the quiet stretches can be offered.
+- A meeting that is being recorded or transcribed cannot be split.
+- Room on the disk is checked first: for a while the audio is there twice.
+
+**Tests:** a meeting that was left and joined again; a selection in the
+middle; a line across the border; a push after the split; a stop in the middle
+of the split (the original must be whole); the original brought back.
+
 ## Rules that stay
 
 Everything under "Rules that must hold" in `CLAUDE.md` holds. The ones this
@@ -209,4 +260,5 @@ work comes close to:
 | 2 Meeting page, three texts, MCP | built on 28 Dec 2026 as 1.11.0, not released. Tried in a browser on simulated meetings, from 840 x 560 to 1920 x 1040. Not tried: in the app's window, on a real meeting. The pictures of the website still show the old page; they are made again before 2.0. |
 | 3 Menus everywhere | built on 28 Dec 2026 as 1.12.0, not released; the menu of the mini window comes with phase 4. Tried in a browser on simulated meetings (`test/e2e/menus.js`). Not tried: in the app's window, on a real meeting, exporting the audio from the list with a running engine. |
 | 4 Mini window | built on 28 Dec 2026 as 1.13.0, not released. Tried with a test copy of the app and simulated sound: shrinking, marking, stopping, a missing microphone, a hub that dies, larger text, the light theme. **Glass:** the acrylic starts on the owner's Windows 10 and stays on while the strip is not the active window, and a transparent page runs over it; what it looks like was not seen, because a screen saver was on. The text keeps a contrast of at least 5 to 1 by calculation, whatever is behind. Not tried: a real call, dragging with a real mouse, the key pressed on a real keyboard, two screens, Windows 11. |
-| 5 Additions and "must be right" | the name-list fault is fixed in 1.9.3, not released |
+| 5 Additions and "must be right" | The four additions are built on 28 Dec 2026 as 1.14.0, not released. Tried in a browser and with the real engine on simulated meetings. Not tried: in the app's window, on real meetings, a real recording from a phone. The name-list fault is fixed in 1.9.3. The 88-minute meeting: transcribed on a copy on 28 Dec 2026 with the real models, to the end, in 14 minutes; the crash of 23 December did not come back in two such runs and its cause stays unknown. A second try and a log are in place since then. "Transcribe again" on the meeting itself is left to the owner. Still open: the real-call checks, the signed installer, the pictures of the website. |
+| 6 One recording, several meetings | planned |

@@ -1029,3 +1029,76 @@ v2test('a broken engine does not break caption capture', async () => {
   assert.equal(res.status, 200);
   assert.equal((await call('GET', '/api/meetings?q=carry%20on')).json.meetings.length, 1);
 });
+
+/* ---------- undo, import (1.14) ---------- */
+
+const post = (id, what, body = {}) => call('POST', `/api/v2/meetings/${id}/${what}`, body);
+const people = async () => (await call('GET', '/api/v2/people')).json.people;
+
+v2test('names, joined speakers, moved lines and corrected lines can be undone in turn, with the voices', async () => {
+  const id = '20260308-1000-undo-ffff';
+  const done = await runMeeting(id, { seconds: 30 });
+  const before = stored(id);
+  const library = await people();
+  const [one, two] = done.clusters;
+  const line = done.lines.find((l) => l.track === 'system');
+  assert.equal(done.undo, null);
+  assert.equal((await post(id, 'undo')).status, 409, 'nothing to undo yet');
+
+  assert.equal((await post(id, `clusters/${one.id}/name`, { name: 'Erin Undo' })).status, 200);
+  assert.equal((await post(id, `segments/${line.seq}/review`, { choice: 'edited', text: 'What was really said.' })).status, 200);
+  assert.equal((await post(id, `segments/${line.seq}/move`, { cluster: 'new' })).status, 200);
+  assert.equal((await post(id, `clusters/${two.id}/merge`, { into: one.id })).status, 200);
+  assert.ok((await people()).some((p) => p.name === 'Erin Undo'));
+
+  const undone = [];
+  for (let i = 0; i < 4; i += 1) {
+    const res = await post(id, 'undo');
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    undone.push(res.json.what);
+    if (i === 1) assert.equal(stored(id).segments.find((s) => s.id === line.seq).review.text, 'What was really said.', 'only the last change goes');
+  }
+  assert.deepEqual(undone, ['joining two speakers', 'moving a line', 'the corrected line', 'the name Erin Undo']);
+  const after = stored(id);
+  const shape = (m) => m.segments.map((s) => [s.id, s.cluster, s.text, s.review || null, s.moved || null]);
+  assert.deepEqual(shape(after), shape(before));
+  assert.deepEqual(Object.keys(after.clusters), Object.keys(before.clusters));
+  assert.deepEqual((await people()).map((p) => [p.name, p.sampleCount]), library.map((p) => [p.name, p.sampleCount]));
+  assert.equal((await view(id)).undo, null);
+
+  // The way forward again is the same request.
+  const again = await post(id, `clusters/${one.id}/name`, { name: 'Erin Undo' });
+  assert.equal(again.status, 200);
+  // Deleting a person takes every way back to that voice with it.
+  assert.equal((await call('DELETE', `/api/v2/people/${again.json.person.id}`)).status, 200);
+  assert.equal((await post(id, 'undo')).status, 409);
+});
+
+async function importFile(bytes, headers = {}) {
+  const res = await fetch(`${BASE}/api/v2/import`, { method: 'POST', body: bytes, headers: {
+    'X-Nottee-Key': hub.key, 'Content-Type': 'application/octet-stream', 'X-Nottee-File': encodeURIComponent('Gespräch 1.wav'), 'X-Nottee-Title': '', 'X-Nottee-At': '2026-02-03T09:15:00.000Z', ...headers } });
+  return { status: res.status, json: await res.json() };
+}
+
+v2test('a sound file is imported as a meeting and transcribed; a file without sound leaves nothing', async () => {
+  const count = () => fs.readdirSync(path.join(tmp, 'data', 'meetings')).length + fs.readdirSync(path.join(tmp, 'data', 'audio')).length;
+  const before = count();
+  const refused = await importFile(Buffer.from('no sound here '.repeat(200)));
+  assert.equal(refused.status, 400, JSON.stringify(refused.json));
+  assert.match(refused.json.error, /cannot read this file/);
+  assert.equal((await importFile(Buffer.from('x'), { 'Content-Type': 'text/plain' })).status, 415);
+  assert.equal((await importFile(Buffer.from('x'), { 'X-Nottee-At': 'yesterday' })).status, 400);
+  assert.equal((await importFile(Buffer.from('x'), { 'X-Nottee-Key': 'wrong' })).status, 401);
+  assert.equal(count(), before, 'nothing is left of a refused file');
+
+  const res = await importFile(fs.readFileSync(path.join(fake, 'system.wav')));
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  const { id } = res.json;
+  assert.match(id, /^20260203-\d{4}-import-[0-9a-f]{6}$/);
+  const v = await waitFor(async () => { const one = await view(id); return one.v2.state === 'done' ? one : null; }, 'the transcript of the imported file');
+  assert.equal(v.title, 'Gespräch 1');
+  assert.ok(v.lines.length > 0 && v.lines.every((l) => l.track === 'system'));
+  assert.equal(v.audio.importedFrom, 'Gespräch 1.wav');
+  assert.equal(Date.parse(v.endedAt) - Date.parse(v.startedAt), v.audio.durationMs);
+  assert.equal(fs.existsSync(path.join(tmp, 'data', 'imports')), false, 'the copy is removed');
+});

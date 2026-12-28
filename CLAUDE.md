@@ -103,6 +103,11 @@ server/public/meet.js    the frame of a meeting's page, for both readers: the th
 server/backup.js    backup and restore: the three checks, the copy, the manifest
 server/v2.js        v2 on the hub: engine process, recording, transcription queue,
                     labels, people, retention, /api/v2 routes
+server/undo.js      undo for names and lines, in memory; the voices' part is keep() and
+                    put_back() in people.py
+server/import.js    a sound file becomes a meeting; importer.py in the engine decodes it
+server/zip.js       a ZIP file from a few texts (several meetings exported at once)
+server/public/find.js, import.js   "Find in this meeting"; the page for importing a file
 server/minutes.js   minutes of a meeting: the draft, the approval
 server/updates.js   newer versions: the check, the download, the start of an update
 server/update-run.js   the helper that runs the installer after nottee has closed
@@ -122,7 +127,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (66 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (70 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -163,7 +168,9 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - No runtime dependencies. Ask before adding one.
 - Listens on 127.0.0.1 only. `guard()` in `server/index.js` checks Host,
   Origin and Sec-Fetch-Site so other websites cannot reach the API. Do not
-  add permissive CORS headers. Request bodies must be `application/json`.
+  add permissive CORS headers. Request bodies must be `application/json`;
+  the one exception is `POST /api/v2/import`, which takes only
+  `application/octet-stream` (both make a browser ask before another site may send).
 - A browser extension (an `Origin` of `chrome-extension://` or
   `moz-extension://`) may only call `GET /api/health`, `POST /api/pair`,
   `POST /api/enter-code` and `PUT /api/ingest/:id` (`extensionMay()` in
@@ -577,6 +584,9 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
   page, as a temporary add-on.
 
 **Can be done without a call.**
+- Release 2.0, phase 5: importing a real recording from a phone, a very large
+  file, undo of a name on a real meeting, all of it in the app's window
+  (dropping a file there too). Tried on simulated meetings only.
 - Release 2.0, phase 4 (the strip): the look of the glass (the trial of
   28 December 2026 could not be photographed, a screen saver was on), a real
   call, dragging with a mouse, the key on a real keyboard, two screens,
@@ -795,6 +805,17 @@ could read it before.
   meetings (2.8% and 6.2% of the others' speech) are why nottee marks and
   does not separate: do not add a separation model without a new
   measurement.
+- **Undo.** A new change of names or lines goes through `undo.labels()` or
+  `undo.line()` in `server/undo.js`, or it cannot be taken back and undoing an
+  older one would destroy it. Voices are kept in the engine's memory only,
+  never on disk; deleting, joining or renaming a person forgets them all.
+  `put_back()` refuses when the library changed in between. Keep both.
+- **Import.** The hub never opens a path that a request names: the window
+  sends the bytes. `importer.py` opens only the container formats in
+  `FORMATS` and lets the decoder open no other file, because a playlist could
+  name one. The sound is the system track (`platform: 'import'`), so that its
+  speakers are told apart. A file that fails leaves nothing behind.
+- **Find** marks words with CSS highlights and changes no node of the text.
 - **Listening aids change nothing.** Speed, "Skip silence", hearing one
   speaker alone and skipping a speaker only move the playhead in the reader
   (`skipTarget()` in `server/public/v2.js`). They store nothing on the
