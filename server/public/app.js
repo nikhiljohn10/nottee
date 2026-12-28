@@ -11,6 +11,8 @@ import * as connect from './connect.js';
 import * as updates from './updates.js';
 import { makeBar, showWork, endWork } from './bar.js';
 import { drawn } from './frame.js';
+import * as appearance from './appearance.js';
+import * as menu from './menu.js';
 import { init as initMinutes, minutesSection } from './minutes.js';
 
 const VOICE_COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];
@@ -350,7 +352,7 @@ async function renderReader(id, focusSeq) {
 function jumpTo(seq) {
   const line = document.getElementById(`l${seq}`);
   if (!line) return;
-  line.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  line.scrollIntoView({ block: 'center', behavior: appearance.lessMotion() ? 'auto' : 'smooth' });
   line.classList.add('flash');
   setTimeout(() => line.classList.remove('flash'), 1800);
 }
@@ -459,10 +461,10 @@ function renderWelcome() {
 
 /* ---------- settings ---------- */
 
-// Four tabs. All of them are on the page and only one is shown, so changing
+// Five tabs. All of them are on the page and only one is shown, so changing
 // tabs loses nothing that was typed. The address names the tab
 // (#/settings/files), so a link can lead to the right one.
-const TABS = [['recording', 'Recording'], ['connections', 'Connections'], ['files', 'Files and backup'], ['engine', 'Engine and updates']];
+const TABS = [['recording', 'Recording'], ['connections', 'Connections'], ['files', 'Files and backup'], ['engine', 'Engine and updates'], ['appearance', 'Appearance']];
 let tab = 'recording';
 
 function showTab(next, focus) {
@@ -648,6 +650,7 @@ function renderSettings(saved) {
         h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'button', text: 'Copy config', onclick: async () => { try { await navigator.clipboard.writeText(snippet); toast('Copied config'); } catch { toast('Select the text and copy it by hand.'); } } })))),
     panel('files', h('h2', { text: 'Files' }), filesForm, backupSection()),
     panel('engine', v2.engineSection(), updates.versionSection()), // v2 hook
+    panel('appearance', ...appearance.section()),
   ));
   reopen(main, open);
   for (const [id, value] of typed) {
@@ -816,6 +819,7 @@ async function loadSettings() {
   state.paths = data.paths;
   state.updates = data.updates || null;
   state.paired = data.paired || [];
+  appearance.use(data.settings.appearance);
   renderHubLine();
   await v2.refresh(); // v2 hook: the recording bar
 }
@@ -936,6 +940,37 @@ actions.init(context);
 connect.init(context);
 updates.init(context);
 initMinutes(context);
+appearance.init(context);
+
+/* ---------- menus of the right mouse button ---------- */
+
+// Phase 1 of docs/PLAN-2.0.md: text fields, marked text, and the general
+// menu for every other place. The browser's own menu never shows.
+function generalMenu(target) {
+  const theme = appearance.current().theme;
+  const go = (hash) => { window.location.hash = hash; };
+  const marked = menu.markedText(target);
+  const short = marked.replace(/\s+/g, ' ').slice(0, 80);
+  return [
+    marked && { text: 'Copy', key: 'Ctrl+C', run: async () => {
+      try { await navigator.clipboard.writeText(marked); toast('Copied'); } catch { toast('Could not copy. Press Ctrl+C.'); }
+    } },
+    marked && { text: `Search the meetings for “${short.length > 28 ? `${short.slice(0, 27)}…` : short}”`, run: () => {
+      searchEl.value = short;
+      searchEl.dispatchEvent(new Event('input'));
+      searchEl.focus();
+    } },
+    marked && '-',
+    { text: 'Theme', items: appearance.themes().map(([id, text]) => ({ text, checked: theme === id, run: () => appearance.choose({ theme: id }) })) },
+    { text: 'Appearance', run: () => go('#/settings/appearance') },
+    '-',
+    { text: 'Settings', run: () => go('#/settings') },
+    { text: 'Updates', run: () => go('#/settings/engine') },
+  ];
+}
+menu.init();
+menu.menuFor('input, textarea, [contenteditable]', (node) => (menu.isTextField(node) ? menu.textFieldMenu(node, toast) : null));
+menu.menuFor('body', (node, event) => generalMenu(event.target instanceof Element ? event.target : node));
 v2.init({ minutesSection, h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, rerenderSettings: (saved) => { if (showing('settings')) renderSettings(saved); }, redrawSettings });
 
 (async function start() {

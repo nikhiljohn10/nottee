@@ -1,0 +1,92 @@
+// How the window looks: the theme, the size of the text and how much moves.
+// The hub keeps the choices (config.appearance); theme.js puts them on the
+// page. Each choice is saved the moment it is made: it is seen at once, and
+// nothing is lost by it.
+
+const KEY = 'nottee-appearance';
+const THEMES = [['system', 'As Windows'], ['light', 'Light'], ['dark', 'Dark']];
+const SIZES = [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large'], ['larger', 'Larger']];
+const MOTION = [['system', 'As Windows'], ['less', 'Less: nothing pulses or glides']];
+const host = window.chrome && window.chrome.webview;
+
+let ctx;
+let look = { theme: 'system', textSize: 'normal', motion: 'system' };
+
+export const themes = () => THEMES;
+export const current = () => ({ ...look });
+export const lessMotion = () => document.documentElement.dataset.motion === 'less';
+
+function show() {
+  window.notteeLook(look);
+  try { window.localStorage.setItem(KEY, JSON.stringify(look)); } catch { /* a browser that keeps nothing */ }
+  // The app paints its frame, its three buttons and its splash screen to match.
+  if (host) host.postMessage({ theme: look.theme });
+  const button = document.getElementById('theme-button');
+  if (button) {
+    const name = THEMES.find(([id]) => id === look.theme)[1];
+    const next = THEMES[(THEMES.findIndex(([id]) => id === look.theme) + 1) % THEMES.length][1];
+    button.dataset.choice = look.theme;
+    button.title = `Theme: ${name}. Press for ${next.toLowerCase()}.`;
+    button.setAttribute('aria-label', button.title);
+  }
+  for (const [id, key] of [['look-theme', 'theme'], ['look-size', 'textSize'], ['look-motion', 'motion']]) {
+    const field = document.getElementById(id);
+    if (field && field.value !== look[key]) field.value = look[key];
+  }
+  // Whatever is drawn with the page's colours (the waveform) draws again.
+  window.dispatchEvent(new Event('nottee-look'));
+}
+
+// The choices as the hub has them.
+export function use(stored) {
+  look = { ...look, ...(stored || {}) };
+  show();
+}
+
+// One choice changed by the owner: shown at once, then saved.
+export async function choose(patch) {
+  const before = look;
+  look = { ...look, ...patch };
+  show();
+  try {
+    const answer = await ctx.api('/api/settings', { method: 'PUT', body: { appearance: patch } });
+    if (ctx.state.settings) ctx.state.settings.appearance = answer.settings.appearance;
+  } catch (err) {
+    look = before;
+    show();
+    ctx.toast(`The choice was not saved: ${err.message}`);
+  }
+}
+
+export function nextTheme() {
+  const at = THEMES.findIndex(([id]) => id === look.theme);
+  return choose({ theme: THEMES[(at + 1) % THEMES.length][0] });
+}
+
+export function init(context) {
+  ctx = context;
+  const button = document.getElementById('theme-button');
+  if (button) button.addEventListener('click', nextTheme);
+  // "As Windows" follows Windows while the page is open.
+  for (const query of ['(prefers-color-scheme: dark)', '(prefers-reduced-motion: reduce)']) {
+    window.matchMedia(query).addEventListener('change', show);
+  }
+  try { look = { ...look, ...(JSON.parse(window.localStorage.getItem(KEY)) || {}) }; } catch { /* nothing kept */ }
+  show();
+}
+
+// The Appearance tab of Settings.
+export function section() {
+  const { h } = ctx;
+  const list = (id, key, choices) => h('select', { id, onchange: (event) => choose({ [key]: event.target.value }) },
+    choices.map(([value, text]) => h('option', { value, text, selected: look[key] === value })));
+  const field = (id, label, hint, input) => h('div', { class: 'field' }, h('label', { for: id, text: label }), input, hint && h('small', { text: hint }));
+  return [
+    h('h2', { text: 'Appearance' }),
+    h('p', { class: 'seen', text: 'Each choice counts at once and is kept. There is nothing to save.' }),
+    h('div', { class: 'fields' },
+      field('look-theme', 'Theme', 'The round button next to the search field changes the same choice.', list('look-theme', 'theme', THEMES)),
+      field('look-size', 'Text size', 'Makes everything in the window smaller or larger.', list('look-size', 'textSize', SIZES)),
+      field('look-motion', 'Motion', 'Windows has its own switch for this: Settings, Ease of Access, Display, “Show animations in Windows”.', list('look-motion', 'motion', MOTION))),
+  ];
+}

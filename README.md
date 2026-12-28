@@ -131,6 +131,12 @@ not have to be running. Only handing in a draft of minutes needs it.
   them (useful for "You" and for people Meet labels oddly).
 - Copy, download as Markdown / text / SRT / JSON, send to Drive, delete
   (deleted meetings move to `data/trash/`, nothing is erased).
+- Light or dark: the round button next to the search field changes between
+  the theme of Windows, light and dark. Settings, Appearance also has the
+  size of the text and a switch for less motion.
+- The right mouse button opens nottee's own menus, never the browser's: cut,
+  copy and paste in a text field, copy or search for marked text, and the
+  theme and Settings everywhere else. The Menu key and Shift+F10 do the same.
 
 ## Backup and restore
 
@@ -217,7 +223,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.9.3.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.10.0.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it

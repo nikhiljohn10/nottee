@@ -110,6 +110,14 @@ function defaults() {
     updates: {
       mode: 'install',
     },
+    // How the window looks. `theme`: 'system' (as Windows), 'light' or 'dark'.
+    // `textSize`: 'small', 'normal', 'large' or 'larger'. `motion`: 'system'
+    // (as Windows) or 'less'. See server/public/appearance.js.
+    appearance: {
+      theme: 'system',
+      textSize: 'normal',
+      motion: 'system',
+    },
     drive: {
       enabled: false,
       autoUpload: true,
@@ -181,6 +189,7 @@ function publicView(config) {
     settingsVersion: config.settingsVersion,
     backup: { dir: (config.backup && config.backup.dir) || '' },
     updates: { mode: (config.updates && config.updates.mode) || 'install' },
+    appearance: appearanceOf(config),
     engine: { ...config.engine },
     drive: {
       enabled: config.drive.enabled,
@@ -192,6 +201,23 @@ function publicView(config) {
       connected: Boolean(config.drive.refreshToken),
     },
   };
+}
+
+// The choices of how the window looks, each one of the values the page knows;
+// the first of each list is the default. A value this version does not know
+// (written by a newer one, or by hand) reads as the default and stays in the
+// file.
+const APPEARANCE = {
+  theme: ['system', 'light', 'dark'],
+  textSize: ['normal', 'small', 'large', 'larger'],
+  motion: ['system', 'less'],
+};
+
+function appearanceOf(config) {
+  const stored = (config && config.appearance) || {};
+  const out = {};
+  for (const [key, values] of Object.entries(APPEARANCE)) out[key] = values.includes(stored[key]) ? stored[key] : values[0];
+  return out;
 }
 
 // The file with the hub's key (see "the hub's key" in index.js). The MCP
@@ -218,4 +244,4 @@ async function hubHoldsKey(address, key) {
   return Boolean(health) && health.proof === crypto.createHmac('sha256', key).update(nonce).digest('hex');
 }
 
-module.exports = { hubHoldsKey, keyFilePath, logDir, ROOT, HOME, CONFIG_PATH, SETTINGS_VERSION, defaults, load, save, merge, migrate, publicView };
+module.exports = { hubHoldsKey, keyFilePath, logDir, ROOT, HOME, CONFIG_PATH, SETTINGS_VERSION, APPEARANCE, defaults, load, save, merge, migrate, publicView };

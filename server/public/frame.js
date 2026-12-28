@@ -12,6 +12,11 @@ export function drawn() {
   if (host) window.requestAnimationFrame(() => window.requestAnimationFrame(() => host.postMessage({ drawn: true })));
 }
 
+// Something that takes clicks came or went at the top of the window.
+export function relayout() {
+  if (host) report();
+}
+
 function report() {
   if (!bar) return;
   const scale = window.devicePixelRatio;
@@ -19,7 +24,7 @@ function report() {
   root.classList.add('own-bar');
   root.style.setProperty('--bar', `${bar.height / scale}px`);
   root.style.setProperty('--bar-right', `${bar.right / scale}px`);
-  const clicks = [...document.querySelectorAll('.rail-head a, dialog[open]')].map((node) => node.getBoundingClientRect())
+  const clicks = [...document.querySelectorAll('.rail-head a, dialog[open], .menu')].map((node) => node.getBoundingClientRect())
     .filter((r) => r.width > 0 && r.top * scale < bar.height)
     .map((r) => [r.left, r.top, r.width, r.height].map((n) => Math.round(n * scale)));
   host.postMessage({ clicks });

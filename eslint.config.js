@@ -99,6 +99,7 @@ const browser = readonly([
   'cancelAnimationFrame', 'URL', 'URLSearchParams', 'AbortController', 'TextEncoder',
   'TextDecoder', 'crypto', 'Blob', 'Event', 'EventSource', 'MutationObserver',
   'AbortSignal', 'KeyboardEvent', 'Audio', 'matchMedia', 'getComputedStyle',
+  'Element', 'HTMLElement',
 ]);
 
 module.exports = [

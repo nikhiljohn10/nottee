@@ -174,6 +174,27 @@ test('other websites cannot use the API', async () => {
   assert.equal((await call('GET', '/..%2f..%2fpackage.json')).status, 404);
 });
 
+test('appearance: the theme, the text size and the motion are kept, and only known choices are taken', async () => {
+  const look = async () => (await call('GET', '/api/settings')).json.settings.appearance;
+  assert.deepEqual(await look(), { theme: 'system', textSize: 'normal', motion: 'system' });
+  const saved = await call('PUT', '/api/settings', { appearance: { theme: 'dark', textSize: 'large' } });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.json.settings.appearance, { theme: 'dark', textSize: 'large', motion: 'system' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(tmp, 'config.json'), 'utf8')).appearance, { theme: 'dark', textSize: 'large', motion: 'system' });
+  // A choice the page does not know is refused, and nothing changes.
+  const refused = await call('PUT', '/api/settings', { appearance: { theme: 'purple', motion: 'less' } });
+  assert.equal(refused.status, 400);
+  assert.match(refused.json.error, /purple/);
+  assert.deepEqual(await look(), { theme: 'dark', textSize: 'large', motion: 'system' });
+  assert.equal((await call('PUT', '/api/settings', { appearance: { theme: 'system', textSize: 'normal' } })).status, 200);
+  // The page reads the choice before its style sheet, so the wrong colours never show first.
+  const page = (await call('GET', '/')).text;
+  assert.ok(page.indexOf('src="/theme.js"') > 0 && page.indexOf('src="/theme.js"') < page.indexOf('href="/app.css"'));
+  assert.equal((await call('GET', '/theme.js')).status, 200);
+  // Nothing in the style sheet asks Windows for its colours any more.
+  assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', 'server', 'public', 'app.css'), 'utf8'), /prefers-color-scheme/);
+});
+
 test('finished transcripts are copied to the mirror folder', async () => {
   const mirror = path.join(tmp, 'My Drive', 'nottee');
   assert.equal((await call('PUT', '/api/settings', { mirrorDir: mirror })).status, 200);

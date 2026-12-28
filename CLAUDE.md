@@ -11,6 +11,9 @@ them with voiceprints.
 Since version 1.1.0 (24 December 2026) there is no captions-only mode and no
 switch: nottee always records, and the captions are the live view and the
 lines shown next to the transcript. The owner asked for that removal.
+The roadmap of release 2.0 (the window, menus, themes, the meeting page) is
+`docs/PLAN-2.0.md`; read it before work on any of those. "2.0" is a release,
+"v2" is the recording side.
 The plan is in `docs/PLAN-v2.md`; its "As built" section says what exists,
 how it was verified and where it differs from the plan. Read it before any
 v2 work.
@@ -87,6 +90,10 @@ server/private.js   closes nottee's folder in the profile to other accounts
 server/log.js       a log file that starts again at 1 MB (engine-setup.log)
 server/public/bar.js   the one progress bar: makeBar, moveBars, showWork, endWork
 server/public/frame.js   the top of the app's window: which places take clicks
+server/public/theme.js   loaded before the style sheet: puts theme, text size and
+                    motion on the root of the page
+server/public/appearance.js   those choices: the theme button, the Appearance tab
+server/public/menu.js    the menus of the right mouse button, for every place
 server/backup.js    backup and restore: the three checks, the copy, the manifest
 server/v2.js        v2 on the hub: engine process, recording, transcription queue,
                     labels, people, retention, /api/v2 routes
@@ -327,6 +334,21 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - No frameworks, no build step, no network fonts. The page must work offline.
 - The served pages carry a Content-Security-Policy with `default-src 'self'`.
 
+- **The theme is the owner's choice** (`config.appearance`: theme, text size,
+  motion; the known values are `APPEARANCE` in `server/config.js`). `theme.js`
+  puts it on the root of the page as `data-theme`, `data-size` and
+  `data-motion` before the style sheet is read. `app.css` never asks Windows
+  for its colours or its motion setting (`prefers-color-scheme`,
+  `prefers-reduced-motion`): use those attributes. A hub test checks it.
+  Whatever is drawn with the page's colours draws again on the `nottee-look`
+  event. The app keeps the theme in `theme.txt` in its state folder for its
+  frame and its splash screen.
+- **The browser's own menu never shows.** `menu.js` gives every place its own
+  menu (`menuFor()`); a place without one gets the general menu. Every item of
+  a menu must also be reachable with a button or a key, an item that cannot be
+  used stays in the menu, grey, with its reason, and items that remove
+  something come last. The planned menus are in `docs/PLAN-2.0.md`.
+
 ### Website (`docs/`)
 - Hand-written static pages: no build step, no script, no framework. The
   header, the guide's side navigation and the footer are repeated in every
@@ -526,6 +548,10 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
   page, as a temporary add-on.
 
 **Can be done without a call.**
+- Release 2.0, phase 1, in the app's window: the frame and the splash screen
+  in a theme other than Windows' own, a right click (no browser menu), and
+  Paste from a menu. In a browser all of it was tried on simulated meetings;
+  the app was only seen to start in the chosen theme and to keep it.
 - Refusing the administrator prompt of an update: nottee must open again
   unchanged, with the reason. (The update itself was done, see below.)
 - The engine really updated after an update of nottee (stand-in setup only).
@@ -630,9 +656,10 @@ could read it before.
   paths and output belong in the log file. The parts that change by themselves
   are drawn on their own (`redrawSettings()` in `app.js`), never by drawing the
   page again, so that nothing typed is lost.
-- **Settings has four tabs** (`TABS` in `app.js`): Recording, Connections, Files
-  and backup, Engine and updates; `#/settings/<tab>` leads to one. All four are
-  on the page and three are hidden, so changing tabs keeps what was typed. A
+- **Settings has five tabs** (`TABS` in `app.js`): Recording, Connections, Files
+  and backup, Engine and updates, Appearance; `#/settings/<tab>` leads to one.
+  All five are on the page and four are hidden, so changing tabs keeps what was
+  typed. The choices of Appearance are saved the moment they are made. A
   tab is marked when something in it waits for the owner or is not saved
   (`markTabs()`). Keep each tab short: steps that are followed once are folded
   away; a warning about private data is never folded away.

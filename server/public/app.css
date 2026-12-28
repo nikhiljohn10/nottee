@@ -19,20 +19,27 @@
   --s3: 1.0625rem;
   --s4: 1.375rem;
   --s5: 1.875rem;
-  color-scheme: light dark;
+  color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --paper: #12151c;
-    --surface: #1a1f2a;
-    --ink: #e8ecf4;
-    --muted: #98a3b8;
-    --line: #2c3444;
-    --action: #9db0ff;
-    --live: #ff7b7b;
-  }
+/* The theme is the owner's choice (Settings, Appearance, and the button at
+   the top). theme.js puts it on the root before this file is read, also when
+   the choice is "as Windows"; nothing here asks Windows for its colours. */
+:root[data-theme="dark"] {
+  --paper: #12151c;
+  --surface: #1a1f2a;
+  --ink: #e8ecf4;
+  --muted: #98a3b8;
+  --line: #2c3444;
+  --action: #9db0ff;
+  --live: #ff7b7b;
+  color-scheme: dark;
 }
+
+/* Text size: everything on the page is measured in rem, so it all follows. */
+:root[data-size="small"] { font-size: 87.5%; }
+:root[data-size="large"] { font-size: 112.5%; }
+:root[data-size="larger"] { font-size: 125%; }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -86,7 +93,8 @@ button, input, select { font: inherit; color: inherit; }
 .rail-nav a:hover { color: var(--ink); }
 .rail-nav a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--marker); }
 
-.search { padding: 0 1.25rem; }
+.search { display: flex; align-items: center; gap: 0.35rem; padding: 0 1.25rem; }
+.search label { flex: 1; min-width: 0; }
 .search input {
   width: 100%;
   padding: 0.55rem 0.75rem;
@@ -116,7 +124,7 @@ button, input, select { font: inherit; color: inherit; }
 .item-hit b { color: var(--ink); font-weight: 400; }
 mark { background: var(--marker); color: var(--marker-ink); padding: 0 0.1em; border-radius: 2px; }
 .livedot { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--live); align-self: center; }
-@media (prefers-reduced-motion: no-preference) { .livedot { animation: pulse 1.6s ease-in-out infinite; } }
+:root:not([data-motion="less"]) .livedot { animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.25; } }
 .empty-list { margin: 1.5rem 0.75rem; color: var(--muted); font-size: var(--s1); }
 
@@ -191,7 +199,7 @@ select.btn { appearance: auto; }
 .line .who { font-weight: 600; font-size: var(--s2); color: var(--c); }
 .line p { margin: 0.1rem 0 0; font: var(--s3)/1.62 var(--read); max-width: 68ch; overflow-wrap: anywhere; }
 .line.flash p { background: color-mix(in srgb, var(--marker) 45%, transparent); }
-@media (prefers-color-scheme: dark) { .line .who { filter: brightness(1.45) saturate(0.85); } }
+[data-theme="dark"] .line .who { filter: brightness(1.45) saturate(0.85); }
 .no-captions { font: var(--s3)/1.6 var(--read); color: var(--muted); }
 
 /* ---------- setup & settings ---------- */
@@ -212,7 +220,7 @@ code, .path {
 pre { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 0.9rem 1rem; overflow-x: auto; font: var(--s1)/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; }
 .seen { font-size: var(--s1); color: var(--muted); }
 .seen.ok { color: #1c7a4a; }
-@media (prefers-color-scheme: dark) { .seen.ok { color: #6fd39c; } }
+[data-theme="dark"] .seen.ok { color: #6fd39c; }
 
 .field { display: grid; gap: 0.3rem; margin: 1.1rem 0; max-width: 34rem; }
 .field label { font-weight: 600; }
@@ -269,7 +277,8 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 .progress > span { display: block; height: 100%; background: var(--action); border-radius: 3px; transition: width 0.3s linear; }
 .progress.moving > span { background: repeating-linear-gradient(-45deg, var(--action) 0 10px, color-mix(in srgb, var(--action) 45%, var(--line)) 10px 20px); background-size: 28.28px 100%; animation: work-moves 0.9s linear infinite; }
 @keyframes work-moves { to { background-position: 28.28px 0; } }
-@media (prefers-reduced-motion: reduce) { .progress > span { transition: none; } .progress.moving > span { animation: none; } }
+[data-motion="less"] .progress > span { transition: none; }
+[data-motion="less"] .progress.moving > span { animation: none; }
 .work { max-width: 34rem; margin: 0.4rem 0 0.8rem; }
 .work p { margin: 0 0 0.35rem; font-size: var(--s2); font-variant-numeric: tabular-nums; }
 .rail .work p { font-size: inherit; }
@@ -399,7 +408,8 @@ canvas.wave-over { display: block; width: 100%; height: 26px; background: var(--
 .check-ok strong { color: #1c7a4a; }
 .check-warn strong { color: #a36100; }
 .check-block strong { color: var(--live); }
-@media (prefers-color-scheme: dark) { .check-ok strong { color: #6fd39c; } .check-warn strong { color: #f0b860; } }
+[data-theme="dark"] .check-ok strong { color: #6fd39c; }
+[data-theme="dark"] .check-warn strong { color: #f0b860; }
 
 /* The page was not opened by nottee: nothing of the owner's is shown. */
 .locked-note {
@@ -517,7 +527,8 @@ dialog.connect .formrow { margin-top: 1rem; }
 .mirror summary { cursor: pointer; color: var(--muted); font-size: var(--s2); }
 
 /* ---------- the tabs of Settings ---------- */
-.tabs { display: flex; gap: clamp(0.9rem, 2vw, 1.5rem); margin: 1.25rem 0 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+/* Five tabs do not fit in one row of a narrow window: they go on to a second. */
+.tabs { display: flex; flex-wrap: wrap; gap: 0 clamp(0.9rem, 2vw, 1.5rem); margin: 1.25rem 0 0; border-bottom: 1px solid var(--line); }
 .tab { flex: none; display: flex; align-items: center; gap: 0.4rem; padding: 0.6rem 0.1rem; background: none; border: 0; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 600; white-space: nowrap; cursor: pointer; }
 .tab:hover { color: var(--ink); }
 .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--action); }
@@ -573,3 +584,30 @@ dialog.connect .formrow { margin-top: 1rem; }
   .own-bar .rail-head { padding-right: calc(var(--bar-right) + 0.5rem); }
   .own-bar .main { margin-top: 0; }
 }
+
+/* ---------- theme button ---------- */
+
+/* A disc: empty for light, full for dark, half for "as Windows". */
+.theme-button { flex: none; align-self: center; display: grid; place-items: center; width: 1.6rem; height: 1.6rem; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.theme-button::before { content: ""; width: 0.8rem; height: 0.8rem; border: 1.5px solid var(--muted); border-radius: 50%; background: linear-gradient(90deg, var(--muted) 50%, transparent 50%); }
+.theme-button[data-choice="light"]::before { background: none; }
+.theme-button[data-choice="dark"]::before { background: var(--muted); }
+.theme-button:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
+.theme-button:hover::before { border-color: var(--ink); }
+.theme-button:hover:not([data-choice="light"])::before { background-color: var(--ink); }
+
+/* ---------- menus of the right mouse button (menu.js) ---------- */
+
+.menu { position: fixed; z-index: 60; min-width: 12.5rem; max-width: 22rem; padding: 0.3rem; background: var(--surface); border: 1px solid var(--line); border-radius: 7px; box-shadow: 0 8px 28px rgb(0 0 0 / 0.22); font: var(--s1)/1.35 var(--ui); color: var(--ink); outline: none; user-select: none; }
+.menu[hidden] { display: none; }
+.menu [role^="menuitem"] { position: relative; display: flex; align-items: baseline; gap: 1.5rem; width: 100%; padding: 0.38rem 0.7rem 0.38rem 1.7rem; border: 0; border-radius: 4px; background: none; text-align: left; cursor: default; }
+.menu [role^="menuitem"]:hover, .menu [role^="menuitem"]:focus, .menu [aria-expanded="true"] { background: color-mix(in srgb, var(--action) 15%, var(--surface)); outline: none; }
+.menu-text { flex: 1; }
+.menu-text small { display: block; color: var(--muted); font-size: 0.6875rem; }
+.menu kbd { font: inherit; color: var(--muted); white-space: nowrap; }
+.menu [aria-disabled="true"] { color: var(--muted); }
+.menu [aria-disabled="true"]:hover { background: none; }
+.menu [aria-checked="true"]::before { content: ""; position: absolute; left: 0.65rem; top: 50%; width: 0.4rem; height: 0.4rem; margin-top: -0.2rem; border-radius: 50%; background: currentColor; }
+.menu [aria-haspopup]::after { content: ""; align-self: center; padding: 2.5px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.menu [role="separator"] { height: 1px; margin: 0.3rem 0.25rem; background: var(--line); }
+.menu .danger { color: var(--live); }

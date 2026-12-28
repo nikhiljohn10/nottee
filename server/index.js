@@ -548,6 +548,16 @@ function createHub() {
       else next.backup = { ...(next.backup || {}), dir: dir ? path.resolve(dir) : '' };
     }
     if (MODES.includes(patch.updateMode)) next.updates = { ...(next.updates || {}), mode: patch.updateMode };
+    if (patch.appearance && typeof patch.appearance === 'object') {
+      // Only the choices the page knows; anything else in the file is kept.
+      const look = { ...(next.appearance || {}) };
+      for (const [key, values] of Object.entries(configFile.APPEARANCE)) {
+        if (patch.appearance[key] === undefined) continue;
+        if (values.includes(patch.appearance[key])) look[key] = patch.appearance[key];
+        else errors.push(`"${String(patch.appearance[key]).slice(0, 40)}" is not a choice for ${key}.`);
+      }
+      next.appearance = look;
+    }
     let reopen = false;
     if (typeof patch.dataDir === 'string' && patch.dataDir.trim() && path.resolve(patch.dataDir.trim()) !== config.dataDir) {
       const dir = path.resolve(patch.dataDir.trim());

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>nottee</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="/theme.js"></script>
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -20,10 +21,13 @@
         </nav>
       </header>
       <div id="recbar" class="recbar" hidden></div>
-      <label class="search">
-        <span class="visually-hidden">Search transcripts</span>
-        <input id="search" type="search" placeholder="Search everything that was said" autocomplete="off">
-      </label>
+      <div class="search">
+        <label>
+          <span class="visually-hidden">Search transcripts</span>
+          <input id="search" type="search" placeholder="Search everything that was said" autocomplete="off">
+        </label>
+        <button id="theme-button" class="theme-button" type="button"></button>
+      </div>
       <p id="hub-line" class="hub-line" role="status"></p>
       <p id="update-line" class="hub-line update-line" role="status" hidden></p>
       <div id="work-line" class="hub-line work-line" hidden></div>

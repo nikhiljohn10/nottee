@@ -1,0 +1,212 @@
+# nottee 2.0: roadmap
+
+Written on 28 December 2026, after version 1.9.2. The owner agreed to this
+plan on that day. "2.0" is the release number. It is not "v2": that name is
+used in the code and in `docs/PLAN-v2.md` for the recording side, which
+exists since version 1.0.
+
+Release 2.0 changes how nottee looks and is handled. It changes nothing in
+how a meeting is recorded, transcribed or stored: no key of a stored meeting
+is renamed, and a meeting written by 1.x opens in 2.0 as it is.
+
+## Decisions
+
+| | Decision | Decided |
+|---|---|---|
+| R1 | The window becomes a small borderless strip while a recording runs, with a glass surface where Windows offers one. | 28 Dec 2026 |
+| R2 | A right click never shows the browser's own menu in a nottee window. Every place has a menu of its own, planned below. | 28 Dec 2026 |
+| R3 | The theme (as Windows, light, dark) is the owner's choice, with a button at the top and an Appearance tab in Settings. | 28 Dec 2026 |
+| R4 | The meeting page has panels that can be resized: the waveform with the analysis and the details under it, and the text in a panel at the right with three tabs. | 28 Dec 2026 |
+| R5 | A meeting has up to three texts: **final**, **transcribed** and **captions**. Each of them may be missing. | 28 Dec 2026 |
+| R6 | **The final text comes first.** Wherever nottee hands out one text of a meeting, it is the final one; without it the transcribed one; without that the captions. | 28 Dec 2026 |
+| R7 | The MCP server can fetch each of the three by name, and says which of them a meeting has. | 28 Dec 2026 |
+| R8 | Each phase gets its own version number (1.10, 1.11 and so on) and its own commit. Nothing is pushed, tagged or released before 2.0.0, which has all of them and the list under "Must be right". | 28 Dec 2026 |
+
+## The three texts (R5, R6)
+
+| Text | What it is | Where it is stored today | Missing when |
+|---|---|---|---|
+| **Captions** | The lines Google Meet showed, with the names Meet gave. | `meeting.entries` | No captions arrived (a manual recording, captions switched off). |
+| **Transcribed** | What Whisper wrote from the recording, with the speaker groups. Never changed by the owner. | `meeting.segments`, `meeting.clusters` | The meeting was not recorded, or is not transcribed yet. |
+| **Final** | The owner's version: the transcribed text with every checked or corrected line (`segment.review`), the confirmed names and the trim (`meeting.cuts`) applied. | Made from the above when it is read (`asCaptionShape()` in `server/v2view.js`) | There is no transcribed text. |
+
+- The final text exists as soon as a meeting is transcribed. Before the owner
+  changed anything it reads like the transcribed text; every check, name and
+  cut then shows in it and never in the transcribed text.
+- **Order (R6):** final, then transcribed, then captions. `store.effective()`
+  already follows it and stays the one way to read a meeting for people: the
+  Markdown copy, search, the exports, Drive, the mirror folder, minutes and the
+  default answer of the MCP server.
+- In the reader the tab that opens is the first of the three that exists, in
+  the same order. A tab without text stays in its place and says why it is
+  empty.
+- Nothing new is stored for this. The three are read through one function,
+  `texts(meeting)`, next to `effective()`; the hub's API and the MCP server
+  both use it.
+
+**A recording does not always exist.** nottee keeps a meeting that could not
+be recorded, with its captions and the reason (a rule in `CLAUDE.md`). On such
+a meeting the centre panel shows the reason and the text panel takes the room.
+
+## Phase 1: themes, Appearance, the base for menus (1.10)
+
+**Theme**
+- `config.appearance.theme`: `system` (the default, as Windows), `light`,
+  `dark`. The page carries the result as `data-theme="light"` or `"dark"` on
+  its root; the style sheet no longer asks Windows directly.
+- A small script that is loaded before the style sheet sets the attribute from
+  a copy of the choice in the browser's storage, so the page never shows the
+  wrong colours first.
+- A button at the top of the side bar, next to the search field, changes it:
+  as Windows, light, dark. (The strip above it has no room left for a button
+  at the smallest size of the window.)
+- The app's window is told the choice by the page. Its frame, its three
+  buttons and its splash screen follow it, and the app remembers it for its
+  next start.
+
+**Appearance tab** (a fifth tab of Settings)
+- Theme.
+- Text size: small, normal, large, larger. It scales the whole page.
+- Less motion: as Windows, always.
+- Later phases add their choices here: the speaker colours of the waveform
+  (phase 3), glass and "shrink the window when a recording starts" (phase 4).
+- These choices are saved at once, without a Save button: they are seen at
+  once and nothing is lost by them.
+
+**Menus: the base**
+- One module, `server/public/menu.js`: a menu at the pointer or at the element
+  that has the keyboard, with `role="menu"`, arrow keys, Home, End, Escape,
+  first letters, one level of sub-menus, shortcuts shown at the right, and an
+  item that cannot be used shown grey with its reason.
+- The browser's own menu is switched off on the whole page and in the app's
+  window.
+- A place gets its menu by registering a function for a CSS selector; the
+  innermost match wins. Phase 1 registers: text fields (cut, copy, paste,
+  select all), marked text (copy, search the meetings for it), and everything
+  else (theme, Appearance, Settings, Updates).
+
+## Phase 2: the meeting page (1.11)
+
+- Three areas in the main part: the **waveform** at the top of the centre, the
+  **analysis and details** under it, the **text panel** at the right. The list
+  of meetings stays where it is.
+- The dividers are dragged, or moved with the arrow keys
+  (`role="separator"`); a double click sets a divider back. The sizes are part
+  of `config.appearance.layout`. The text panel can be folded away.
+- In a window narrower than the two panels need, the text panel goes under
+  the waveform. The smallest size of the app's window (840 x 560) stays.
+- The waveform no longer sticks to the top of a scrolling page: it has its own
+  panel and takes the height it is given, with higher speaker lanes.
+- **Text panel:** tabs Final, Transcribed, Captions. Checking, correcting,
+  highlights and names work in Final. Transcribed and Captions are for reading
+  and for playing a line.
+- **Analysis:** talk time for each speaker, a strip of who spoke when,
+  highlights by kind, lines checked, two voices at once, silence. All of it
+  counted from what is stored; nothing is sent anywhere.
+- **Details:** date, length, devices, the Whisper settings of the last run,
+  warnings, the minutes.
+- **Hub:** `GET /api/meetings/:id/text?version=final|transcribed|captions`.
+- **MCP:** `get_transcript` takes `version` (`final` is the default and is
+  what it gives today); `list_meetings` and `search_transcripts` say which of
+  the three a meeting has. A missing text is answered in words, not as an
+  error. Drafts of minutes are made from the final text.
+
+## Phase 3: menus everywhere (1.12)
+
+Rules for every menu: each item is also reached with a button or a key; the
+key is shown at the right; an item that cannot be used is grey and says why;
+items that remove something come last, after a line; the Menu key and
+Shift+F10 open the same menu at the element that has the keyboard.
+
+| Where | Items |
+|---|---|
+| Waveform, an empty place | Play from here · Zoom in, Zoom out, Show everything · Select the line here, Select from the start to here, Select from here to the end · Speed · Skip silence |
+| Waveform, on a selection | Play the selection, Play it in a loop · Zoom to it · Cut it away (trim) · Copy its text · Mark its lines · Export it as audio · Clear the selection |
+| Waveform, on a cut | Play through it · Bring this part back · Bring everything back |
+| Waveform, on a speaker's lane | Play this line, Play it in a loop · Hear only this speaker, Skip this speaker · Name the speaker · Select all lines of this speaker · Show the line in the text |
+| Overview strip | Zoom here · Show everything |
+| A line of text | Play, Play in a loop · Copy, Copy with time and name · Check or correct · Mark as action item, decision, question, note · Change the speaker · Cut away or bring back · Show on the waveform · Export its audio |
+| A speaker's name | Rename · Confirm or refuse a suggested name · Join with another speaker · Hear only, Skip · Listen to a sample |
+| A meeting in the list | Open · Rename · Export (Markdown, text, SRT, JSON, audio) · Transcribe again · Delete (to the trash) |
+| People | Rename · Listen · Join with another person · Delete the person and the voiceprint |
+| Actions | Mark as done or open · Open the meeting at this line · Copy |
+| Minutes | Copy · Approve · Discard the draft |
+| Mini window | Stop the recording · Mark this moment · Show the whole window · Stay on top · Open the meeting |
+
+- The speaker colours of the waveform get a second set that is safe for
+  colour-blind readers (Appearance).
+
+## Phase 4: the mini window (1.13)
+
+- **First a trial build:** a transparent page over Windows' acrylic blur
+  (`DesktopAcrylicController`, which Microsoft documents for Windows 10 from
+  version 1809) on the owner's Windows 10 PC. If the page cannot be made
+  transparent there, the strip gets a solid surface in the theme's colour and
+  the plan goes on without glass.
+- **When:** a recording starts and the window is open. The window becomes a
+  strip without a frame that stays on top and is dragged by its surface; it
+  remembers its place for each screen layout. When the recording ends, or with
+  the strip's button, the whole window comes back on that meeting. A choice in
+  Appearance switches the shrinking off. A window that was hidden stays hidden.
+- **What it shows:** the word "nottee" upright at the left edge; the live
+  waveform of both tracks; the time recorded; the title; a warning as soon as
+  a source is missing, silent or lost (never record silently holds here too);
+  Stop, Mark this moment, and Show the whole window.
+- **Live waveform:** the recorder already keeps the levels of each track in
+  memory. The engine hands out the newest of them with its status; nothing is
+  added to the capture loop.
+- **Mark this moment:** a highlight at the current second, by the button or a
+  key that works in every program (the owner chooses the key; none is set
+  until then).
+- With a contrast theme, with "transparency effects" off in Windows and on
+  battery saver the surface is solid. In a browser there is no mini window;
+  the recording bar stays.
+
+## Phase 5: what else belongs in 2.0
+
+**Additions**
+- **Find in this meeting:** hits shown in all three tabs and on the waveform.
+- **Import a sound file** as a meeting, to transcribe a call nottee did not
+  record. The file is copied; the original is not touched.
+- **Undo** for names and corrected lines, as trimming has.
+- **Several meetings at once** in the list: export or delete together.
+
+**Must be right before the number 2.0**
+- Transcripts without the name-list fault (found on the real meeting of
+  28 December 2026; fixed in 1.9.3).
+- "Transcribe again" on the meeting of 23 December 2026 (88 minutes), which
+  ends with exit code 3221226505.
+- The real-call checks of "Not yet verified" in `CLAUDE.md`: the real
+  microphone with echo removal, a headset plugged in during a call, Firefox.
+- A signed installer. It needs a certificate the owner buys.
+- Guide, website, README and screenshots say what 2.0 does; the screenshots
+  show simulated meetings.
+
+**Not in 2.0**
+- Recording only the browser's sound (needs a native helper).
+- A live Whisper transcript during the call.
+- Training on the owner's checked lines (v3).
+
+## Rules that stay
+
+Everything under "Rules that must hold" in `CLAUDE.md` holds. The ones this
+work comes close to:
+- The page loads nothing from another site, has no framework and no build
+  step, and everything from a meeting goes in with `textContent`.
+- The app is a shell: the mini window is the same page in a small window, not
+  a second user interface in XAML.
+- Listening aids, menus and layouts store nothing on a meeting. Only the
+  existing writers (`reviewSegment()`, `setCuts()`, `setHighlight()`,
+  `mutate()`) change one.
+- Closing the window hides it; only "Quit" in the tray menu ends nottee. The
+  tray icon keeps showing a recording.
+
+## Progress
+
+| Phase | State |
+|---|---|
+| 1 Themes, Appearance, menu base | built on 28 Dec 2026 as 1.10.0, not released. Tried in a browser on simulated meetings; in the app only that it starts in the chosen theme and keeps it. Not tried in the app: the frame's colours, a right click, Paste. |
+| 2 Meeting page, three texts, MCP | not started |
+| 3 Menus everywhere | not started |
+| 4 Mini window | not started |
+| 5 Additions and "must be right" | the name-list fault is fixed in 1.9.3, not released |

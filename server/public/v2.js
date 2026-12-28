@@ -55,6 +55,9 @@ const recbar = () => document.getElementById('recbar');
 
 export function init(context) {
   ctx = context;
+  // The waveform is drawn with the page's colours: draw it again when the
+  // theme changes.
+  window.addEventListener('nottee-look', () => drawWave());
 }
 
 // Called by app.js whenever it reloads its settings.

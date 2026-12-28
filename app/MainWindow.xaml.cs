@@ -31,6 +31,7 @@ public sealed partial class MainWindow : Window
         _app = app;
         _paths = paths;
         InitializeComponent();
+        ReadTheme();
         var icon = Path.Combine(AppContext.BaseDirectory, "nottee.ico");
         if (File.Exists(icon)) AppWindow.SetIcon(icon);
         var scale = KeepMinimumSize();
@@ -99,6 +100,7 @@ public sealed partial class MainWindow : Window
             using var message = JsonDocument.Parse(json);
             if (message.RootElement.TryGetProperty("ready", out _)) { TellBar(); return; }
             if (message.RootElement.TryGetProperty("drawn", out _)) { PageDrawn("page drawn"); return; }
+            if (message.RootElement.TryGetProperty("theme", out var theme)) { UseTheme(theme.GetString() ?? ""); return; }
             if (!message.RootElement.TryGetProperty("clicks", out var clicks) || clicks.GetArrayLength() > 20) return;
             var places = new List<RectInt32>();
             foreach (var r in clicks.EnumerateArray()) places.Add(new RectInt32(r[0].GetInt32(), r[1].GetInt32(), r[2].GetInt32(), r[3].GetInt32()));
@@ -115,10 +117,44 @@ public sealed partial class MainWindow : Window
     private bool _dark;
     private bool? _forced;   // self-test: true is dark, false is light
 
+    // The owner's theme: "dark", "light", or "" for the one Windows has. The
+    // page says it (appearance.js) whenever it is loaded or the choice changes.
+    // It is kept in a file of the app, so that the next start paints its frame
+    // and its splash screen right before there is a page to ask.
+    private string _theme = "";
+    private string ThemeFile => Path.Combine(_paths.StateDir, "theme.txt");
+
+    private void ReadTheme()
+    {
+        try
+        {
+            var kept = File.ReadAllText(ThemeFile).Trim();
+            if (kept is "dark" or "light") _theme = kept;
+        }
+        catch { /* no choice was made yet */ }
+    }
+
+    private void UseTheme(string theme)
+    {
+        theme = theme is "dark" or "light" ? theme : "";
+        if (theme == _theme) return;
+        _theme = theme;
+        try
+        {
+            Directory.CreateDirectory(_paths.StateDir);
+            File.WriteAllText(ThemeFile, theme);
+        }
+        catch (Exception ex) { _app.Log.Write("window: the theme could not be kept: " + ex.Message); }
+        PaintFrame();
+    }
+
     private void PaintFrame()
     {
         var back = _ui.GetColorValue(Windows.UI.ViewManagement.UIColorType.Background);
-        var dark = _forced ?? back.R + back.G + back.B < 384;
+        var dark = _forced ?? (_theme == "" ? back.R + back.G + back.B < 384 : _theme == "dark");
+        // The app's own notices (a hub that does not start) in the same theme.
+        if (Content is FrameworkElement root)
+            root.RequestedTheme = _forced == null && _theme != "" ? (dark ? ElementTheme.Dark : ElementTheme.Light) : ElementTheme.Default;
         _dark = dark;
         SetLoading();
         var contrast = new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast;
@@ -331,6 +367,15 @@ public sealed partial class MainWindow : Window
             if (!_loaded)
             {
                 core.Settings.IsStatusBarEnabled = false;
+                // The page has a menu of its own for every place (menu.js);
+                // the browser's menu never shows.
+                core.Settings.AreDefaultContextMenusEnabled = false;
+                // "Paste" in those menus reads the clipboard. Only nottee's own
+                // page may, and only the clipboard: nothing else is allowed here.
+                core.PermissionRequested += (_, e) =>
+                {
+                    if (e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead && IsHub(e.Uri)) e.State = CoreWebView2PermissionState.Allow;
+                };
                 // The browser's developer tools (F12, "Inspect") are off. A
                 // developer sets NOTTEE_APP_DEVTOOLS=1 to have them.
                 core.Settings.AreDevToolsEnabled = Environment.GetEnvironmentVariable("NOTTEE_APP_DEVTOOLS") == "1";

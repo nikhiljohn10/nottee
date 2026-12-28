@@ -8,6 +8,20 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.10.0 - 2026-12-28
+
+### Added
+- **Light or dark is your choice.** A round button next to the search field
+  changes between the theme of Windows, light and dark. The window's frame and
+  its start screen follow.
+- **An Appearance tab in Settings:** the theme, the size of the text (small to
+  larger) and less motion. Each choice counts at once.
+- **nottee's own menus on the right mouse button.** The browser's menu no
+  longer shows anywhere in the window. A text field offers cut, copy, paste
+  and select all; marked text can be copied or searched for in all meetings;
+  every other place offers the theme and Settings. The Menu key and Shift+F10
+  open the same menus. More places follow (see `docs/PLAN-2.0.md`).
+
 ## 1.9.3 - 2026-12-28
 
 ### Fixed
