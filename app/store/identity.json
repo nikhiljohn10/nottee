@@ -1,6 +1,8 @@
 {
-  "note": "Partner Center, nottee, Product identity shows these three. They are public. Until the name is reserved they are placeholders.",
-  "name": "nottee.placeholder",
-  "publisher": "CN=nottee-placeholder",
-  "publisherDisplayName": "nottee"
+  "note": "Partner Center, nottee, Product identity. Public values, reserved by the owner on 28 December 2026. familyName is there to check the others: its last part is worked out from the publisher.",
+  "name": "NikhilJohn.nottee",
+  "publisher": "CN=364B8318-37FA-42A0-9764-6287E2C1E61D",
+  "publisherDisplayName": "Nikhil John",
+  "familyName": "NikhilJohn.nottee_sga5g0p56afwc",
+  "storeId": "9MX8C4Q7RPVR"
 }

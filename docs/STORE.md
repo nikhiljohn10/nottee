@@ -71,8 +71,9 @@ Get-AppxPackage nottee.trial | Remove-AppxPackage
 
 ## Still needed
 
-1. The owner registers (personal account, free) and reserves the name. The
-   three values under Product identity go into `app/store/identity.json`.
+1. **Done on 28 December 2026:** the owner registered (personal account) and
+   reserved the name "nottee" (Store ID 9MX8C4Q7RPVR). The values are in
+   `app/store/identity.json`; a test checks them against each other.
 2. `app/store/parts.json` with the official Node.js and Python and their
    checksums, and the licences of both in the package.
 3. The privacy policy: it speaks of GitHub's update check only.

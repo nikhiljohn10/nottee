@@ -51,6 +51,11 @@ test('the package: every name in the manifest is filled in, every logo is there,
   const script = read('scripts', 'build-store.js');
   const known = [...Object.keys(JSON.parse(read('app', 'store', 'identity.json'))), 'version', 'display', 'alias'];
   for (const [, name] of manifest.matchAll(/\{\{(\w+)\}\}/g)) assert.ok(known.includes(name), name);
+  // A mistyped publisher makes a package the Store refuses. Windows works out
+  // the end of the family name from it, so the two check each other.
+  const identity = JSON.parse(read('app', 'store', 'identity.json'));
+  const bits = [...require('node:crypto').createHash('sha256').update(Buffer.from(identity.publisher, 'utf16le')).digest().subarray(0, 8)].map((b) => b.toString(2).padStart(8, '0')).join('') + '0';
+  assert.equal(`${identity.name}_${bits.match(/.{5}/g).map((five) => '0123456789abcdefghjkmnpqrstvwxyz'[parseInt(five, 2)]).join('')}`, identity.familyName);
   const images = fs.readdirSync(path.join(ROOT, 'app', 'store', 'images'));
   for (const [, name] of manifest.matchAll(/images\\(\w+)\.png/g)) assert.ok(images.includes(`${name}.scale-100.png`), name);
   assert.deepEqual([...manifest.matchAll(/Capability Name="(\w+)"/g)].map((m) => m[1]), ['runFullTrust', 'microphone']);
