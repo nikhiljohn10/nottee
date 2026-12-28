@@ -9,6 +9,11 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+### Changed
+- The README has a logo, badges and pictures of the window, and begins with the
+  installer. It and the website now say that the extension is in the Chrome Web
+  Store.
+
 ## 1.15.1 - 2026-12-28
 
 ### Fixed

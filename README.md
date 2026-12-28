@@ -1,81 +1,184 @@
-# nottee
+<div align="center">
 
-Automatic transcripts of your Google Meet calls, kept on your own computer.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/img/readme/logo-dark.svg">
+  <img src="docs/assets/img/readme/logo-light.svg" alt="nottee" height="88">
+</picture>
 
-nottee records your Google Meet calls on your own computer, transcribes them
-with Whisper and recognises the speakers by voice. Each meeting is saved as a
-Markdown file with speaker names and timestamps. No bot joins the call, and
-nothing leaves your machine unless you choose to sync to Google Drive.
+### Google Meet, recorded and written down on your own PC
 
-Website and guide: <https://nottee.nikz.in/> (the files are
-in [`docs/`](docs/); see [The website](#the-website)).
+nottee records your calls, transcribes them with Whisper on your graphics card<br>
+and learns who is speaking by voice. No bot joins the call.
 
-A small browser extension tells nottee when a meeting starts and ends and
-hands over the live captions Meet shows. The captions are the live view during
-the call and are kept next to the transcript; the transcript itself is made
-from the recording. Recording is described [further down](#recording).
+[![Release](https://img.shields.io/github/v/release/nikhiljohn10/nottee?label=release&color=FFE14A&labelColor=1B2233)](https://github.com/nikhiljohn10/nottee/releases/latest)
+[![CI](https://github.com/nikhiljohn10/nottee/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/nikhiljohn10/nottee/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/nikhiljohn10/nottee/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/nikhiljohn10/nottee/actions/workflows/codeql.yml)
+[![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-2B4FD8?labelColor=1B2233)](#install)
+[![Node.js 20 or newer](https://img.shields.io/badge/Node.js-20%2B-1F7A4A?labelColor=1B2233)](https://nodejs.org)
+[![MIT licence](https://img.shields.io/github/license/nikhiljohn10/nottee?label=licence&color=C2327A&labelColor=1B2233)](LICENSE)
 
-Up to version 1.0 nottee also had a captions-only mode with a switch in the
-window. Version 1.1 removed it: nottee always records. If the recording engine
-is not installed or fails, a meeting still keeps its captions and says why it
-was not recorded.
+**[Download for Windows](https://github.com/nikhiljohn10/nottee/releases/latest)** &nbsp;·&nbsp;
+[Add to Chrome](https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk) &nbsp;·&nbsp;
+[Website](https://nottee.nikz.in/) &nbsp;·&nbsp;
+[Guide](https://nottee.nikz.in/guide/) &nbsp;·&nbsp;
+[Changelog](CHANGELOG.md)
 
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/img/readme/reader-dark.png">
+  <img src="docs/assets/img/readme/reader-light.png" alt="A meeting in nottee: the waveform with your microphone on top and the others below in one colour per speaker, the play and trim buttons, and the transcript with a name on every line." width="900">
+</picture>
+
+<sub>The pictures on this page show simulated meetings with made-up names.</sub>
+
+</div>
+
+## Why nottee
+
+<table>
+<tr>
+<td width="33%" valign="top"><b>Stays on your PC</b><br>Recordings, transcripts and voiceprints are plain files in a folder you choose. They leave it only if you switch on Google Drive or a copy folder.</td>
+<td width="33%" valign="top"><b>Knows who spoke</b><br>Name a speaker once. nottee proposes that person by voice in later meetings, and you confirm or reject with one click.</td>
+<td width="33%" valign="top"><b>English, whatever was spoken</b><br>Meetings that mix languages come out in English by default. "As spoken" is one setting away.</td>
+</tr>
+<tr>
+<td width="33%" valign="top"><b>Works with loudspeakers</b><br>The others' voices are taken out of your microphone's track, so nobody's words should appear twice.</td>
+<td width="33%" valign="top"><b>Every line can be heard</b><br>Click a line to play it, correct it, or mark it as a decision, an action item or a question.</td>
+<td width="33%" valign="top"><b>Ready for Claude</b><br>A small MCP server lets Claude search your meetings and draft minutes. Only you can approve them.</td>
+</tr>
+</table>
+
+## A closer look
+
+**While you talk**, the window shrinks to a strip with the sound of both sides.
+**Mark** highlights what is being said.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/img/readme/strip-dark.png">
+  <img src="docs/assets/img/readme/strip-light.png" alt="The strip shown during a recording: the title, the time, the sound of both sides with a marked moment, and the buttons Mark and Stop." width="580">
+</picture>
+
+<table>
+<tr>
+<td width="50%"><img src="docs/assets/img/readme/menu.png" alt="A selection on the waveform with its menu: play it, loop it, copy its text, mark its lines, export it as audio, make it a meeting of its own, cut it away."></td>
+<td width="50%"><img src="docs/assets/img/readme/split.png" alt="The panel that splits one recording into two meetings, each part with its own title and first words."></td>
+</tr>
+<tr>
+<td><b>Select, then right-click.</b> Play, loop, copy, export or cut any part. Cuts never change the recording.</td>
+<td><b>Two calls in one recording?</b> Split it without losing sound quality, and put it back together if you change your mind.</td>
+</tr>
+</table>
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph B["Your browser"]
+    M["Google Meet tab"] --> E["nottee extension<br/>start, end, live captions"]
+  end
+  subgraph P["Your PC"]
+    H["nottee hub<br/>127.0.0.1 only"]
+    R["Recording engine<br/>Whisper, voices, echo removal"]
+    W["nottee window"]
+    F[("Your folder<br/>Markdown, audio")]
+    H <--> R
+    H <--> W
+    H --> F
+  end
+  E --> H
+  H -.->|only if you connect it| G["Google Drive"]
+  F -.->|only if you add it| C["Claude, through MCP"]
 ```
- Chrome / Brave / Firefox                     your computer
-┌──────────────────────────┐   127.0.0.1    ┌───────────────────────────────┐
-│ Google Meet tab          │ ─────────────▶ │ nottee hub (Node.js)          │
-│  └ nottee extension      │   :4317        │  ├ data/transcripts/*.md      │──▶ Google Drive (optional)
-│    start, end, captions  │                │  ├ web GUI  http://127.0.0.1:4317
-└──────────────────────────┘                │  ├ MCP server ──▶ Claude      │
-                                            │  └ recording engine (Python)  │
-                                            └───────────────────────────────┘
-```
 
-## Quick start
+The extension tells nottee when a meeting starts and ends and hands over the
+live captions Meet shows. The captions are the live view during the call and are
+kept next to the transcript; the transcript itself is made from the recording.
+If the recording engine is not installed or fails, a meeting still keeps its
+captions and says why it was not recorded.
+
+> [!IMPORTANT]
+> Tell the people in the call that you record it. In some places the law asks for
+> their consent.
+
+> [!NOTE]
+> nottee was tested mostly on simulated meetings. What was tried on real ones, and
+> what was not, is listed under
+> [What has been tested, and what has not](#what-has-been-tested-and-what-has-not).
+
+## Install
+
+You need Windows 10 or 11. An NVIDIA graphics card is recommended: without one
+Whisper runs on the processor and is much slower.
+
+1. **Install nottee.** Download `nottee-setup-<version>.exe` from the
+   [latest release](https://github.com/nikhiljohn10/nottee/releases/latest) and run it. Its page "Programs nottee
+   needs" shows what is missing on the PC and installs what you tick. The installer is not
+   signed, so Windows shows a blue warning: choose **More info**, then **Run
+   anyway**. [How to check the file first](https://nottee.nikz.in/guide/index.html#warning).
+2. **Add the extension.** In Chrome and Brave press **Add to Chrome** in the
+   [Chrome Web Store](https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk). Edge and Firefox are [below](#the-browser-extension).
+3. **Connect the browser**, once. nottee asks "Connect Chrome to nottee?": press
+   **Connect**. Until then nothing from that browser is recorded.
+4. **Set up recording**, once. Press **Install engine** on the first page or in
+   Settings. It downloads about 3 GB (see [Recording](#recording)).
+5. **Join a Google Meet.** nottee switches captions on, shows a short "nottee is
+   capturing" note in the tab, and starts recording. When you leave, the
+   recording is transcribed and saved.
+
+More about the installer, updates and removing nottee is under
+[The installer](#the-installer).
+
+<details>
+<summary><b>On this page</b></summary>
+
+- [Install](#install), [from the source](#run-it-from-the-source), [the browser extension](#the-browser-extension)
+- [Where the transcripts go](#where-the-transcripts-go) and [Claude](#claude)
+- [The window](#the-web-gui)
+- [Backup and restore](#backup-and-restore)
+- [The Windows app](#the-windows-app) and [its installer](#the-installer)
+- [Recording](#recording): [set-up](#set-it-up-once), [use](#use-it), [audio and voiceprints](#your-audio-and-voiceprints), [what has been tested](#what-has-been-tested-and-what-has-not)
+- [What to know before relying on it](#what-to-know-before-relying-on-it) and [Troubleshooting](#troubleshooting)
+- [Development](#development) and [Licence](#licence)
+
+</details>
+
+### Run it from the source
 
 You need [Node.js](https://nodejs.org) 20 or newer. There is nothing to `npm install`.
 
-1. **Start the hub.** Double-click `start-nottee.cmd` (or run `npm start`). The
-   web GUI opens at <http://127.0.0.1:4317>. Keep the window open during meetings.
-2. **Install the extension** in each browser you use for Meet. Settings,
-   under Connections, has a button that opens the folder to pick; the steps for
-   each browser are [below](#chrome-and-brave).
-3. **Connect the browser** to nottee, once. An installed nottee asks "Connect
-   Chrome to nottee?" by itself after you added the extension: press
-   **Connect**. nottee started from its source folder uses a code: in
-   Settings, under Connections, open **Use a pairing code instead**, press **Show
-   a code**, click the
-   nottee button in the browser's toolbar and paste it under "Pairing code".
-   Until then nothing from that browser is recorded.
-4. **Set up recording** once: press **Install engine** on the first page or
-   in Settings (see [Recording](#recording)).
-5. **Join a Google Meet.** nottee switches captions on, shows a short
-   "nottee is capturing" note in the tab, and starts recording. The captions
-   appear in the web GUI while people talk. When you leave, the recording is
-   transcribed and the meeting is saved to `data/transcripts/`.
+```
+git clone https://github.com/nikhiljohn10/nottee.git
+cd nottee
+npm start
+```
 
-nottee cannot add its extension to a browser by itself. Chrome and Edge do
-that only for extensions published in their stores (through a registry entry
-that needs administrator rights), Chrome ignores the `--load-extension` switch
-since version 137, and Firefox refuses an extension Mozilla has not signed.
-For Firefox the extension is on [Mozilla's site](https://addons.mozilla.org/firefox/addon/nottee/).
-It is in no other store, so in Chrome, Edge and Brave the last clicks are
-yours: Developer mode, Load unpacked, pick the folder.
+`start-nottee.cmd` does the same with a double-click. The window opens in your
+browser at <http://127.0.0.1:4317>; keep the terminal open during meetings.
+Without the installer a browser is connected with a code: in Settings, under
+Connections, open **Use a pairing code instead**, press **Show a code**, click the
+nottee button in the browser's toolbar and paste it under "Pairing code".
 
-### Chrome and Brave
+### The browser extension
 
-1. Open `chrome://extensions` (Brave: `brave://extensions`).
+| Browser | How |
+| --- | --- |
+| **Chrome, Brave** | **Add to Chrome** in the [Chrome Web Store](https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk). |
+| **Edge** | The same page, after Edge's own "Allow extensions from other stores". |
+| **Firefox** | [Mozilla's site](https://addons.mozilla.org/firefox/addon/nottee/), as soon as Mozilla has reviewed it (submitted on 27 December 2026). Until then load it by hand, see below. |
+
+<details>
+<summary><b>Load it by hand</b> (for development, or while a store does not have it)</summary>
+
+**Chrome, Edge and Brave**
+
+1. Open `chrome://extensions` (Edge: `edge://extensions`, Brave: `brave://extensions`).
 2. Switch on **Developer mode**.
-3. **Load unpacked** and pick the folder `extension/chromium`.
+3. **Load unpacked** and pick the folder `extension/chromium`. In nottee,
+   Settings, Connections has a button that opens it.
 4. Pin nottee to the toolbar.
 
-### Firefox
-
-Open <https://addons.mozilla.org/firefox/addon/nottee/> in Firefox and
-press **Add to Firefox**. nottee then asks whether to connect it.
-
-Mozilla reviews the extension first (submitted on 27 December 2026). While the
-page is not shown yet, load it by hand:
+**Firefox**
 
 1. Open `about:debugging#/runtime/this-firefox`.
 2. **Load Temporary Add-on** and pick `extension/firefox/manifest.json`.
@@ -92,6 +195,8 @@ without Mozilla's page, either
 - use Firefox Developer Edition, Nightly or ESR, set
   `xpinstall.signatures.required` to `false` in `about:config`, and install the
   zip from `about:addons`.
+
+</details>
 
 ## Where the transcripts go
 
@@ -316,8 +421,9 @@ app\build-installer.cmd
   one-time setup: press
   **Install engine** in Settings, or start "Set up
   recording" from the Start menu.
-- **The browser extension** is loaded from the program folder
-  (`extension\chromium`); Settings has a button that opens it.
+- **The browser extension** comes from the browser's store (see
+  [The browser extension](#the-browser-extension)). A copy to load by hand is in
+  the program folder (`extension\chromium`); Settings has a button that opens it.
 - **The installer is not signed.** On the PC that built it Windows shows no
   warning. A copy downloaded from the internet on another PC gets the blue
   "Windows protected your PC" box (choose More info, then Run anyway); only a

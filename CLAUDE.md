@@ -218,7 +218,8 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - **The extension's ids are in `connector/chromium.json` and
   `firefox.json`** and must match the manifests (`key`, `gecko.id`); a hub
   test checks it. A store that gives its own id needs that id added there. The
-  Chrome Web Store's is `blobjoldhbdfnabdhljghmmimnhnkglk` (added in 1.9.2).
+  Chrome Web Store's is `blobjoldhbdfnabdhljghmmimnhnkglk` (added in 1.9.2);
+  its page is live since 28 December 2026 or earlier, with version 1.4.2.
 - The installer registers the connector under `NativeMessagingHosts` for
   Chrome, Edge and Firefox, and removes it. The owner agreed to these entries
   on 27 December 2026. They install no extension and set no policy.
@@ -396,6 +397,8 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - It says what the README says. When a feature, a limit or the list of what
   is tested changes, change the guide too; never claim more on the site
   than "Not yet verified" below allows.
+- The pictures and the logo of the README are in `docs/assets/img/readme`, light
+  and dark. GitHub draws the README; the installed copy has the text only.
 - Screenshots and sample text show simulated meetings with made-up names
   (made with `NOTTEE_KEEP_TMP=1 npm run test:v2-real`), never the owner's
   meetings.
@@ -616,6 +619,8 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
 - Refusing the administrator prompt of an update: nottee must open again
   unchanged, with the reason. (The update itself was done, see below.)
 - The engine really updated after an update of nottee (stand-in setup only).
+- The Chrome extension installed from the Chrome Web Store, and connected to an
+  installed nottee.
 - The Firefox extension from addons.mozilla.org: submitted on 27 December 2026
   (1.4.2), waiting for Mozilla. Then: install it from there in Firefox and
   connect it to an installed nottee 1.8.1.

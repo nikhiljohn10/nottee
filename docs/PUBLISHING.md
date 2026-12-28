@@ -5,8 +5,8 @@ Mozilla, so a browser installs it with one click instead of "Load unpacked".
 Written on 24 December 2026 from the stores' own documentation (links at the
 end). The accounts, the fee and the submit buttons are the owner's. State on
 28 December 2026: submitted to addons.mozilla.org as a public listing, waiting
-for Mozilla; the item in the Chrome Web Store is made, not known to be
-submitted. The sections below are the plan as it was written.
+for Mozilla; **live in the Chrome Web Store** with version 1.4.2
+(<https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk>). The sections below are the plan as it was written.
 
 ## What publishing gives
 
