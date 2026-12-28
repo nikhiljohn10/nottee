@@ -207,6 +207,6 @@ work comes close to:
 |---|---|
 | 1 Themes, Appearance, menu base | built on 28 Dec 2026 as 1.10.0, not released. Tried in a browser on simulated meetings; in the app only that it starts in the chosen theme and keeps it. Not tried in the app: the frame's colours, a right click, Paste. |
 | 2 Meeting page, three texts, MCP | built on 28 Dec 2026 as 1.11.0, not released. Tried in a browser on simulated meetings, from 840 x 560 to 1920 x 1040. Not tried: in the app's window, on a real meeting. The pictures of the website still show the old page; they are made again before 2.0. |
-| 3 Menus everywhere | not started |
+| 3 Menus everywhere | built on 28 Dec 2026 as 1.12.0, not released; the menu of the mini window comes with phase 4. Tried in a browser on simulated meetings (`test/e2e/menus.js`). Not tried: in the app's window, on a real meeting, exporting the audio from the list with a running engine. |
 | 4 Mini window | not started |
 | 5 Additions and "must be right" | the name-list fault is fixed in 1.9.3, not released |

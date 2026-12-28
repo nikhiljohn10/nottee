@@ -85,7 +85,7 @@ connector/          the program the browser starts to connect the extension
 mcp/server.js       stdio MCP server: list_meetings, search_transcripts, get_transcript,
                     list_highlights, save_minutes_draft
 test/hub.test.js    node:test suite
-test/e2e/           Playwright runner and the simulated Meet page
+test/e2e/           Playwright runner and the simulated Meet page; menus.js for the menus
 server/private.js   closes nottee's folder in the profile to other accounts
 server/log.js       a log file that starts again at 1 MB (engine-setup.log)
 server/public/bar.js   the one progress bar: makeBar, moveBars, showWork, endWork
@@ -94,6 +94,9 @@ server/public/theme.js   loaded before the style sheet: puts theme, text size an
                     motion on the root of the page
 server/public/appearance.js   those choices: the theme button, the Appearance tab
 server/public/menu.js    the menus of the right mouse button, for every place
+server/public/reader-menus.js   the menus of a recorded meeting's page (those of the other
+                    places are at the end of app.js)
+server/public/colors.js   the two sets of colours for speakers and marks
 server/public/meet.js    the frame of a meeting's page, for both readers: the three parts,
                     their dividers, the tabs of the text, what scrolls
 server/backup.js    backup and restore: the three checks, the copy, the manifest
@@ -356,7 +359,12 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   menu (`menuFor()`); a place without one gets the general menu. Every item of
   a menu must also be reachable with a button or a key, an item that cannot be
   used stays in the menu, grey, with its reason, and items that remove
-  something come last. The planned menus are in `docs/PLAN-2.0.md`.
+  something come last. The planned menus are in `docs/PLAN-2.0.md`. A menu has
+  no logic of its own: `reader-menus.js` calls `readerTools` (end of `v2.js`),
+  the functions the buttons call. `test/e2e/menus.js` tries them.
+- **Colours of speakers and marks come from `colors.js`**, never from a list of
+  one's own. The set for colour-blind readers was calculated: change it only
+  with the same calculation, for both themes.
 
 ### Website (`docs/`)
 - Hand-written static pages: no build step, no script, no framework. The
@@ -557,6 +565,8 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
   page, as a temporary add-on.
 
 **Can be done without a call.**
+- Release 2.0, phase 3 (the menus) in the app's window and on a real meeting;
+  exporting the audio from the list with a running engine.
 - Release 2.0, phase 2 (the page of a meeting in three parts) in the app's
   window and on a real meeting. In a browser it was tried on simulated ones.
 - Release 2.0, phase 1, in the app's window: the frame and the splash screen

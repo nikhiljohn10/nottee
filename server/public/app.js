@@ -13,10 +13,11 @@ import { makeBar, showWork, endWork } from './bar.js';
 import { drawn } from './frame.js';
 import * as appearance from './appearance.js';
 import * as menu from './menu.js';
+import * as colors from './colors.js';
+import * as readerMenus from './reader-menus.js';
 import * as meet from './meet.js';
 import { init as initMinutes, minutesSection } from './minutes.js';
 
-const VOICE_COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];
 
 const state = {
   meetings: [], query: '', settings: null, status: null, paths: null, currentId: '',
@@ -157,7 +158,7 @@ function renderList() {
     const meta = v2.listMeta(m) || (m.status === 'live'
       ? `Live since ${clock(m.startedAt, false)}, ${plural(m.entryCount, 'line')} so far`
       : `${clock(m.startedAt, false)}, ${plural(m.minutes, 'minute')}, ${plural(m.speakers.length, 'speaker')}`);
-    listEl.append(h('a', { class: 'item', href, 'aria-current': m.id === state.currentId ? 'true' : null },
+    listEl.append(h('a', { class: 'item', 'data-id': m.id, href, 'aria-current': m.id === state.currentId ? 'true' : null },
       h('div', { class: 'item-title' }, h('span', {}, highlight(m.title, state.query)), m.status === 'live' && h('span', { class: 'livedot', title: 'In progress' })),
       h('div', { class: 'item-meta', text: meta }),
       m.minutesState === 'draft' && h('div', { class: 'item-wait', text: 'Draft minutes to check' }),
@@ -239,17 +240,19 @@ function meetingActions(id, titleText, meeting, copyText, rerender) {
     } }),
     meeting.drive && meeting.drive.link && h('a', { class: 'btn', href: meeting.drive.link, target: '_blank', rel: 'noopener', text: 'Open in Google Drive' }),
     /^https:\/\//i.test(meeting.url || '') && h('a', { class: 'btn', href: meeting.url, target: '_blank', rel: 'noopener', text: 'Open meeting link' }),
-    h('button', { class: 'btn danger', text: 'Delete', onclick: async () => {
-      if (!window.confirm(`Delete “${titleText}”? It moves to the trash folder inside your nottee data folder.`)) return;
-      try {
-        await api(`/api/meetings/${id}`, { method: 'DELETE' });
-        toast('Deleted');
-        // The list first, so that the home page does not open the meeting that was just deleted.
-        await loadList();
-        await showHome();
-      } catch (err) { toast(err.message); }
-    } }),
+    h('button', { class: 'btn danger', text: 'Delete', onclick: () => deleteMeeting(id, titleText) }),
   ];
+}
+
+async function deleteMeeting(id, titleText) {
+  if (!window.confirm(`Delete “${titleText}”? It moves to the trash folder inside your nottee data folder.`)) return;
+  try {
+    await api(`/api/meetings/${id}`, { method: 'DELETE' });
+    toast('Deleted');
+    // The list first, so that the home page does not open the meeting that was just deleted.
+    await loadList();
+    if (id === state.currentId) await showHome();
+  } catch (err) { toast(err.message); }
 }
 
 async function renderReader(id, focusSeq) {
@@ -274,7 +277,7 @@ async function renderReader(id, focusSeq) {
   const voices = new Map();
   for (const e of entries) {
     const name = nameOf(e);
-    if (!voices.has(name)) voices.set(name, { name, raw: e.speaker, words: 0, color: VOICE_COLORS[voices.size % VOICE_COLORS.length] });
+    if (!voices.has(name)) voices.set(name, { name, raw: e.speaker, words: 0, color: colors.speaker(voices.size) });
     voices.get(name).words += e.text.split(/\s+/).filter(Boolean).length;
   }
   const totalWords = [...voices.values()].reduce((sum, v) => sum + v.words, 0);
@@ -320,7 +323,7 @@ async function renderReader(id, focusSeq) {
     }
     const legend = h('ul', { class: 'voices', 'aria-label': 'Speakers. Select one to rename.' });
     for (const voice of voices.values()) {
-      legend.append(h('li', {}, h('button', { type: 'button', title: 'Rename this speaker', onclick: () => renameSpeaker(id, meeting, voice) },
+      legend.append(h('li', { 'data-voice': voice.name }, h('button', { type: 'button', title: 'Rename this speaker', onclick: () => renameSpeaker(id, meeting, voice) },
         h('span', { class: 'swatch', style: { '--c': voice.color } }),
         h('span', { class: 'voice-name', text: voice.name }),
         h('span', { class: 'voice-share', text: `${Math.round((voice.words / Math.max(1, totalWords)) * 100)}%` }),
@@ -352,6 +355,7 @@ async function renderReader(id, focusSeq) {
   const stick = same && live && meet.atEnd();
   const places = same ? meet.keepScroll() : null;
   state.currentId = id;
+  state.plain = { id, meeting, entries, nameOf, voices };
   main.replaceChildren(meet.frame({ top, below, text: text() }));
   meet.place();
   if (focusSeq != null) jumpTo(focusSeq);
@@ -960,23 +964,34 @@ appearance.init(context);
 
 /* ---------- menus of the right mouse button ---------- */
 
-// Phase 1 of docs/PLAN-2.0.md: text fields, marked text, and the general
-// menu for every other place. The browser's own menu never shows.
-function generalMenu(target) {
-  const theme = appearance.current().theme;
-  const go = (hash) => { window.location.hash = hash; };
+// The menus of a recorded meeting's page are in reader-menus.js. Here are
+// those of the other places, and the general menu for the rest. The browser's
+// own menu never shows. The list of all menus is in docs/PLAN-2.0.md.
+
+const go = (hash) => { window.location.hash = hash; };
+
+// What can be done with text that is marked under the pointer; empty when none is.
+function markedItems(target) {
   const marked = menu.markedText(target);
+  if (!marked) return [];
   const short = marked.replace(/\s+/g, ' ').slice(0, 80);
   return [
-    marked && { text: 'Copy', key: 'Ctrl+C', run: async () => {
+    { text: 'Copy the marked text', key: 'Ctrl+C', run: async () => {
       try { await navigator.clipboard.writeText(marked); toast('Copied'); } catch { toast('Could not copy. Press Ctrl+C.'); }
     } },
-    marked && { text: `Search the meetings for “${short.length > 28 ? `${short.slice(0, 27)}…` : short}”`, run: () => {
+    { text: `Search the meetings for “${short.length > 28 ? `${short.slice(0, 27)}…` : short}”`, run: () => {
       searchEl.value = short;
       searchEl.dispatchEvent(new Event('input'));
       searchEl.focus();
     } },
-    marked && '-',
+    '-',
+  ];
+}
+
+function generalMenu(target) {
+  const { theme } = appearance.current();
+  return [
+    ...markedItems(target),
     { text: 'Theme', items: appearance.themes().map(([id, text]) => ({ text, checked: theme === id, run: () => appearance.choose({ theme: id }) })) },
     { text: 'Appearance', run: () => go('#/settings/appearance') },
     '-',
@@ -984,7 +999,104 @@ function generalMenu(target) {
     { text: 'Updates', run: () => go('#/settings/engine') },
   ];
 }
+
+// A meeting in the list at the left.
+function listMenu(node) {
+  const m = state.meetings.find((one) => one.id === node.dataset.id);
+  if (!m) return null;
+  const phase = (m.v2 && m.v2.state) || '';
+  const busy = m.status === 'live' || phase === 'recording' ? 'The meeting is still going on.' : '';
+  const silent = busy || (!m.v2 || phase === 'not-recorded' ? 'This meeting was not recorded.' : '');
+  return [
+    { text: 'Open', key: 'Enter', run: () => go(node.getAttribute('href')) },
+    { text: 'Rename', run: async () => {
+      const title = (window.prompt('Name of the meeting:', m.title) || '').replace(/\s+/g, ' ').trim();
+      if (!title || title === m.title) return;
+      try { await api(`/api/meetings/${m.id}`, { method: 'PATCH', body: { title } }); toast('Renamed'); } catch (err) { toast(err.message); }
+    } },
+    '-',
+    { text: 'Download the text', items: [['md', 'Markdown (.md)'], ['txt', 'Plain text (.txt)'], ['srt', 'Subtitles (.srt)'], ['json', 'Raw data (.json)']]
+      .map(([kind, text]) => ({ text, run: () => { window.location.href = `/api/meetings/${m.id}/export?format=${kind}`; } })) },
+    { text: 'Export the audio', off: silent, items: [['mp3', 'MP3'], ['flac', 'FLAC, lossless']].map(([kind, text]) => ({ text, run: () => v2.exportMeeting(m.id, kind) })) },
+    { text: 'Transcribe again', off: silent || (phase === 'transcribing' || phase === 'recorded' ? 'It is being transcribed.' : ''), run: () => v2.askTranscribe(m.id) },
+    '-',
+    { text: 'Delete', danger: true, run: () => deleteMeeting(m.id, m.title) },
+  ];
+}
+
+// A caption, or a speaker, of a meeting that was not recorded.
+function captionMenu(node, event) {
+  const { plain } = state;
+  if (v2.readerTools.view() || !plain || plain.id !== state.currentId) return null;
+  const e = plain.entries.find((one) => `l${one.seq}` === node.id);
+  if (!e) return null;
+  const name = plain.nameOf(e);
+  const said = e.text.trim();
+  return [
+    ...markedItems(event.target),
+    { text: 'Copy the text', run: () => readerMenus.copy(said, 'Copied') },
+    { text: 'Copy with time and name', run: () => readerMenus.copy(`${clock(e.at)} ${name}: ${said}`, 'Copied') },
+    '-',
+    { text: `Rename ${name}`, run: () => renameSpeaker(plain.id, plain.meeting, plain.voices.get(name)) },
+  ];
+}
+function voiceMenu(node) {
+  const voice = state.plain && state.plain.voices.get(node.dataset.voice);
+  return voice ? [{ text: `Rename ${voice.name}`, run: () => renameSpeaker(state.plain.id, state.plain.meeting, voice) }] : null;
+}
+
+// The title of a meeting. While it is being typed it is a text field.
+function titleMenu(node, event) {
+  if (node.isContentEditable) return null;
+  return [...markedItems(event.target),
+    { text: 'Rename', key: 'Enter', run: () => node.click() },
+    { text: 'Copy the title', run: () => readerMenus.copy(node.textContent, 'Copied') }];
+}
+
+// A person in People: the controls of their row.
+function personMenu(row) {
+  const name = row.querySelector('input[type="text"]');
+  const [listen] = row.querySelectorAll('.formrow .btn');
+  const join = row.querySelector('.formrow select');
+  const others = join ? [...join.options].filter((o) => o.value) : [];
+  return [
+    { text: 'Rename', run: () => { name.focus(); name.select(); } },
+    { text: listen.textContent, run: () => listen.click() },
+    { text: 'Same person as', off: others.length ? '' : 'There is nobody else.', items: others.map((o) => ({ text: o.text, run: () => { join.value = o.value; join.dispatchEvent(new Event('change')); } })) },
+    '-',
+    { text: 'Delete the person and the voiceprint', danger: true, run: () => row.querySelector('.formrow .danger').click() },
+  ];
+}
+
+// A marked line on the Actions page.
+function actionMenu(row, event) {
+  const tick = row.querySelector('input[type="checkbox"]');
+  const said = [...row.querySelectorAll('p')].map((p) => p.textContent).join('\n');
+  return [
+    ...markedItems(event.target),
+    tick && { text: 'Done', on: tick.checked, run: () => tick.click() },
+    { text: 'Open the meeting at this line', run: () => go(row.querySelector('.tstamp').getAttribute('href')) },
+    { text: 'Copy', run: () => readerMenus.copy(said, 'Copied') },
+  ];
+}
+
+Object.assign(context, { markedItems });
 menu.init();
+menu.menuFor('#list .item', listMenu);
+menu.menuFor('.script .line', captionMenu);
+menu.menuFor('.voices > li', voiceMenu);
+menu.menuFor('h1.title', titleMenu);
+menu.menuFor('.people .person', personMenu);
+menu.menuFor('.act-list > li', actionMenu);
+readerMenus.init(context, v2.readerTools);
+// Another set of colours: the open meeting is drawn with it.
+let painted = colors.inUse();
+window.addEventListener('nottee-look', () => {
+  if (painted === colors.inUse()) return;
+  painted = colors.inUse();
+  if (meet.shown() && !state.editing) { if (v2.readerTools.view()) v2.renderReader(state.currentId, null, true); else renderReader(state.currentId); }
+  else if (showing('actions') || showing('people')) route();
+});
 meet.init(context);
 menu.menuFor('input, textarea, [contenteditable]', (node) => (menu.isTextField(node) ? menu.textFieldMenu(node, toast) : null));
 menu.menuFor('body', (node, event) => generalMenu(event.target instanceof Element ? event.target : node));

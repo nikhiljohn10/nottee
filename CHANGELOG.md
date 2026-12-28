@@ -8,6 +8,30 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.12.0 - 2026-12-28
+
+### Added
+- **A menu of its own on the right mouse button for every place.** On the
+  waveform it depends on what is under the pointer: an empty place, the
+  selection, a cut or a speaker's lane. The strip under the waveform, a line,
+  a speaker, the tabs of the text, the minutes, the title, a meeting in the
+  list, a person in People and a line on the Actions page have one too. An
+  item that cannot be used is grey and says why.
+- **From the list of meetings:** rename, download, export the audio, transcribe
+  again and delete, without opening the meeting.
+- **More to do with a selection:** play it in a loop (Shift+Space), copy its
+  lines with time and name (Ctrl+C) and mark all its lines at once. Shift+Home
+  and Shift+End select from the playhead to the start or the end; Ctrl+A
+  selects everything while the waveform has the keyboard.
+- **Colours for colour-blind readers** (Settings, Appearance): a second set for
+  the waveform, the names and the marked lines, for the light and the dark
+  theme.
+- A draft of minutes can be copied.
+
+### Changed
+- While a menu is open the keys belong to it: Space chooses an item and no
+  longer plays the meeting.
+
 ## 1.11.0 - 2026-12-28
 
 ### Added

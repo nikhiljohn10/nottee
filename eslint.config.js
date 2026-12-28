@@ -120,7 +120,7 @@ module.exports = [
   {
     // The end-to-end runner holds functions that Playwright runs inside the page.
     files: ['test/e2e/**/*.js'],
-    languageOptions: { globals: readonly(['window', 'document', 'chrome']) },
+    languageOptions: { globals: readonly(['window', 'document', 'chrome', 'navigator']) },
   },
   {
     files: ['extension/src/**/*.js'],

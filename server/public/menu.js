@@ -8,8 +8,8 @@
 //
 // An item is { text, run } and may have: key (the shortcut, shown at the
 // right), off (a sentence: the item is grey and says why), checked (true or
-// false: one of a set of choices), items (a sub-menu, one level) and
-// danger (it removes something). The string '-' is a line.
+// false: one of a set of choices), on (true or false: a switch), items (a
+// sub-menu, one level) and danger (it removes something). The string '-' is a line.
 // Rules: every item can also be reached with a button or a key; items that
 // remove something come last, after a line.
 
@@ -51,8 +51,9 @@ function build(items, top) {
     const row = document.createElement('button');
     row.type = 'button';
     row.tabIndex = -1;
-    row.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemradio');
-    if (item.checked !== undefined) row.setAttribute('aria-checked', String(Boolean(item.checked)));
+    row.setAttribute('role', item.on !== undefined ? 'menuitemcheckbox' : item.checked === undefined ? 'menuitem' : 'menuitemradio');
+    const state = item.on === undefined ? item.checked : item.on;
+    if (state !== undefined) row.setAttribute('aria-checked', String(Boolean(state)));
     if (item.danger) row.classList.add('danger');
     const label = document.createElement('span');
     label.className = 'menu-text';
@@ -115,6 +116,8 @@ function unfold(row, focus) {
 
 function onKey(event) {
   const menu = event.currentTarget;
+  // The page's own keys (Space plays, Delete cuts) rest while a menu is open.
+  event.stopPropagation();
   if (event.target.closest('[role="menu"]') !== menu && event.target !== menu) return;
   const rows = itemsOf(menu);
   const at = rows.indexOf(document.activeElement);
@@ -131,6 +134,7 @@ function onKey(event) {
     fold(inner);
     row.focus();
   } else if (key === 'Escape' || key === 'Tab') closeMenu();
+  else if (key === ' ' && at >= 0) rows[at].click();
   else if (key.length === 1 && /\S/.test(key) && !event.ctrlKey && !event.altKey && !event.metaKey) {
     // The first letter leads to the next item that starts with it.
     const order = [...rows.slice(at + 1), ...rows.slice(0, at + 1)];
@@ -138,7 +142,6 @@ function onKey(event) {
     if (hit) hit.focus();
   } else return;
   event.preventDefault();
-  event.stopPropagation();
 }
 
 // Show a menu at a place of the window (x, y), or at an element.

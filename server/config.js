@@ -117,6 +117,7 @@ function defaults() {
       theme: 'system',
       textSize: 'normal',
       motion: 'system',
+      colors: 'usual',
     },
     drive: {
       enabled: false,
@@ -211,6 +212,7 @@ const APPEARANCE = {
   theme: ['system', 'light', 'dark'],
   textSize: ['normal', 'small', 'large', 'larger'],
   motion: ['system', 'less'],
+  colors: ['usual', 'safe'],
 };
 
 // The sizes of the meeting page, in pixels: how wide the text panel is and

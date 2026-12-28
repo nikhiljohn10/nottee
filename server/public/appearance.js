@@ -7,10 +7,11 @@ const KEY = 'nottee-appearance';
 const THEMES = [['system', 'As Windows'], ['light', 'Light'], ['dark', 'Dark']];
 const SIZES = [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large'], ['larger', 'Larger']];
 const MOTION = [['system', 'As Windows'], ['less', 'Less: nothing pulses or glides']];
+const COLORS = [['usual', 'Usual'], ['safe', 'For colour-blind readers']];
 const host = window.chrome && window.chrome.webview;
 
 let ctx;
-let look = { theme: 'system', textSize: 'normal', motion: 'system', layout: {} };
+let look = { theme: 'system', textSize: 'normal', motion: 'system', colors: 'usual', layout: {} };
 
 export const themes = () => THEMES;
 export const current = () => ({ ...look });
@@ -29,7 +30,7 @@ function show() {
     button.title = `Theme: ${name}. Press for ${next.toLowerCase()}.`;
     button.setAttribute('aria-label', button.title);
   }
-  for (const [id, key] of [['look-theme', 'theme'], ['look-size', 'textSize'], ['look-motion', 'motion']]) {
+  for (const [id, key] of [['look-theme', 'theme'], ['look-size', 'textSize'], ['look-motion', 'motion'], ['look-colors', 'colors']]) {
     const field = document.getElementById(id);
     if (field && field.value !== look[key]) field.value = look[key];
   }
@@ -88,6 +89,7 @@ export function section() {
     h('div', { class: 'fields' },
       field('look-theme', 'Theme', 'The button next to the search field changes the same choice.', list('look-theme', 'theme', THEMES)),
       field('look-size', 'Text size', 'Makes everything in the window smaller or larger.', list('look-size', 'textSize', SIZES)),
+      field('look-colors', 'Colours of speakers', 'The second set can be told apart with red, green or blue blindness too. It colours the waveform, the names and the marked lines.', list('look-colors', 'colors', COLORS)),
       field('look-motion', 'Motion', 'Windows has its own switch for this: Settings, Ease of Access, Display, “Show animations in Windows”.', list('look-motion', 'motion', MOTION))),
   ];
 }

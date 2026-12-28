@@ -101,6 +101,7 @@ function body(id, data, title, draw) {
         el('div', { class: 'min-row' },
           button('Approve', () => store('', draft.text, 'Minutes approved. They are in the transcript file now.'), 'btn small primary'),
           button('Edit', () => start(draft.text)),
+          button('Copy draft', () => copy(draft.text, 'Copied the draft')),
           button('Discard draft', () => { if (window.confirm('Discard this draft? It cannot be brought back.')) store('/draft', '', 'Draft discarded'); }, 'btn small danger')));
     }
     if (minutes) {

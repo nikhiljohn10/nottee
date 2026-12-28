@@ -8,9 +8,8 @@
 
 import { makeBar, moveBars, showWork, endWork } from './bar.js';
 import * as meet from './meet.js';
+import * as colors from './colors.js';
 
-const COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];
-const SELF_COLOR = '#1b7a4a';
 const LANGUAGES = [['auto', 'Detect automatically (mixed languages)'], ['en', 'English'], ['ml', 'Malayalam'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['ar', 'Arabic'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish']];
 const RETENTION = [
   ['compress', 'Keep all compressed', 'After a meeting is labelled its audio is converted to a small file (about 15 MB per hour) and kept.'],
@@ -27,7 +26,6 @@ const jobs = new Map();     // meeting id -> { progress, step, state }
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 // The kinds of highlight a line can get, and the colour of each.
 const HIGHLIGHTS = [['star', 'Highlight'], ['decision', 'Decision'], ['action', 'Action item'], ['question', 'Question']];
-const HL_COLOR = { star: '#c98a00', decision: '#1b7a4a', action: '#d13b3b', question: '#7a4bd1' };
 const hlLabel = (kind) => (HIGHLIGHTS.find(([value]) => value === kind) || HIGHLIGHTS[0])[1];
 // The speed chosen last is used again; it is a preference, not meeting data.
 const storedRate = () => {
@@ -432,6 +430,8 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
     reader.peaks = null;
   }
 
+  if (reader.wanted === id && hasAudio) reader.editing = { kind: 'transcribe' };
+  reader.wanted = '';
   const typed = typedInReader();
   ctx.main.replaceChildren(buildReader(view));
   meet.place();
@@ -466,18 +466,17 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
 }
 
 function colorOf(view, line) {
-  if (line.track === 'mic') return SELF_COLOR;
+  if (line.track === 'mic') return colors.self();
   if (line.personId) {
     const person = view.people.find((p) => p.id === line.personId);
-    if (person) return person.color;
+    if (person) return colors.person(person.color);
   }
   const cluster = view.clusters.find((c) => c.id === line.cluster);
-  return cluster ? COLORS[(cluster.number - 1 + COLORS.length) % COLORS.length] : '#888';
+  return cluster ? colors.speaker(cluster.number - 1) : '#888';
 }
 
 function clusterColor(view, cluster) {
-  if (cluster.color) return cluster.color;
-  return COLORS[(cluster.number - 1 + COLORS.length) % COLORS.length];
+  return cluster.color ? colors.person(cluster.color) : colors.speaker(cluster.number - 1);
 }
 
 function buildReader(view) {
@@ -612,7 +611,7 @@ function textBody(view, tab) {
     const row = (key, line, who, text, color) => el('div', { class: 'line', id: key, 'data-start': String(line.start), 'data-end': String(line.end), style: { '--c': color } },
       hasAudio ? lineSide(key, line.start, line.end) : el('time', { text: stamp(line.start) }),
       el('div', {}, el('div', { class: 'who' }, el('span', { text: who })), el('p', { text })));
-    if (spoken) for (const line of view.original) script.append(row(`o${line.track}${line.start}`, line, line.track === 'mic' ? view.selfName : 'Others', line.text, line.track === 'mic' ? SELF_COLOR : '#888'));
+    if (spoken) for (const line of view.original) script.append(row(`o${line.track}${line.start}`, line, line.track === 'mic' ? view.selfName : 'Others', line.text, line.track === 'mic' ? colors.self() : '#888'));
     else for (const line of view.lines) script.append(row(`t${line.seq}`, line, line.group || line.speaker, line.whisperText, colorOf(view, line)));
     return script;
   }
@@ -638,7 +637,7 @@ function textBody(view, tab) {
 // Meet's captions while there is no transcript yet: the live view.
 function liveCaptions(view) {
   const names = [...new Set(view.captions.map((c) => c.speaker))];
-  return view.captions.map((caption) => el('div', { class: 'line', style: { '--c': COLORS[names.indexOf(caption.speaker) % COLORS.length] } },
+  return view.captions.map((caption) => el('div', { class: 'line', style: { '--c': colors.speaker(names.indexOf(caption.speaker)) } },
     el('time', { datetime: caption.at, text: ctx.clock(caption.at) }),
     el('div', {}, el('div', { class: 'who', text: caption.speaker }), el('p', { text: caption.text.trim() }))));
 }
@@ -705,7 +704,7 @@ function reviewSummary(review) {
 
 // A caption Meet showed, placed on the recording (about a second late).
 function captionRow(view, caption, hasAudio) {
-  return el('div', { class: 'line meet-row', id: `c${caption.seq}`, 'data-start': String(caption.start), 'data-end': String(caption.end), style: { '--c': caption.self ? SELF_COLOR : '#888' } },
+  return el('div', { class: 'line meet-row', id: `c${caption.seq}`, 'data-start': String(caption.start), 'data-end': String(caption.end), style: { '--c': caption.self ? colors.self() : '#888' } },
     hasAudio ? lineSide(`c${caption.seq}`, caption.start, caption.end) : el('time', { text: stamp(caption.start) }),
     el('div', {}, el('div', { class: 'who' }, el('span', { text: caption.speaker }), el('span', { class: 'tag', text: 'Meet caption' })), el('p', { text: caption.text })));
 }
@@ -824,7 +823,7 @@ function highlightRow(line) {
   const kind = el('select', { class: 'btn small', 'aria-label': 'Kind of highlight' },
     HIGHLIGHTS.map(([value, label]) => el('option', { value, text: label, selected: value === line.highlight.kind })));
   kind.addEventListener('change', () => markLine(line.seq, kind.value, line.highlight.note));
-  const row = el('div', { class: 'hl-row', style: { '--hl': HL_COLOR[line.highlight.kind] } }, kind);
+  const row = el('div', { class: 'hl-row', style: { '--hl': colors.mark(line.highlight.kind) } }, kind);
   if (noting) {
     const input = el('input', { class: 'hl-note-in', type: 'text', maxlength: '500', value: line.highlight.note, placeholder: 'Note', 'aria-label': 'Note for this highlight', 'data-typing': `note:${line.seq}`, autocomplete: 'off' });
     input.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); noteLine(line.seq); } });
@@ -849,7 +848,7 @@ function fillHighlights() {
   if (!list.length) { box.replaceChildren(); return; }
   box.replaceChildren(
     el('h2', { text: `Highlights (${list.length})` }),
-    el('ul', { class: 'hl-list' }, list.map((mark) => el('li', { class: mark.cut ? 'cut' : '', style: { '--hl': HL_COLOR[mark.kind] } },
+    el('ul', { class: 'hl-list' }, list.map((mark) => el('li', { class: mark.cut ? 'cut' : '', style: { '--hl': colors.mark(mark.kind) } },
       master()
         ? el('button', { class: 'tstamp', type: 'button', title: 'Play from here', text: stamp(mark.start), onclick: () => { seek(mark.start, true); if (mark.seq != null) jumpToLine(mark.seq, true); } })
         : el('time', { text: stamp(mark.start) }),
@@ -916,6 +915,16 @@ function textForm(view, line) {
       el('button', { class: 'btn small', type: 'button', text: 'Cancel', onclick: () => editLine(line.seq) })));
 }
 
+// A line that belongs to another speaker of the meeting, or to a new one ('new').
+async function moveLine(seq, cluster) {
+  const { id } = reader;
+  try {
+    await ctx.api(`/api/v2/meetings/${id}/segments/${seq}/move`, { method: 'POST', body: { cluster } });
+    reader.editing = null;
+    await renderReader(id, null, true);
+  } catch (err) { ctx.toast(err.message); }
+}
+
 function lineRow(view, line, hasAudio) {
   const editing = reader.editing && reader.editing.kind === 'move' && reader.editing.seq === line.seq;
   const typing = reader.editing && reader.editing.kind === 'text' && reader.editing.seq === line.seq;
@@ -943,15 +952,11 @@ function lineRow(view, line, hasAudio) {
       el('option', { value: 'new', text: 'Someone not in the list (new speaker)' }));
     select.addEventListener('change', async () => {
       if (!select.value) return;
-      try {
-        await ctx.api(`/api/v2/meetings/${view.id}/segments/${line.seq}/move`, { method: 'POST', body: { cluster: select.value === 'new' ? 'new' : Number(select.value) } });
-        reader.editing = null;
-        await renderReader(view.id, null, true);
-      } catch (err) { ctx.toast(err.message); }
+      await moveLine(line.seq, select.value === 'new' ? 'new' : Number(select.value));
     });
     body.append(el('div', { class: 'inline-form' }, select, el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { reader.editing = null; renderReader(view.id, null, true); } })));
   }
-  return el('div', { class: `line${line.highlight ? ' marked' : ''}`, id: `l${line.seq}`, 'data-start': String(line.start), 'data-end': String(line.end), style: { '--c': colorOf(view, line), '--hl': line.highlight ? HL_COLOR[line.highlight.kind] : 'transparent' } },
+  return el('div', { class: `line${line.highlight ? ' marked' : ''}`, id: `l${line.seq}`, 'data-start': String(line.start), 'data-end': String(line.end), style: { '--c': colorOf(view, line), '--hl': line.highlight ? colors.mark(line.highlight.kind) : 'transparent' } },
     hasAudio ? lineSide(`l${line.seq}`, line.start, line.end, line) : el('time', { text: stamp(line.start) }),
     body);
 }
@@ -1099,6 +1104,14 @@ function clearSelection() {
   reader.sel = null;
   reader.multi = null;
   reader.playUntil = 0;
+  endSelectionLoop();
+}
+
+// A loop of the selection ends when the selection is another one.
+function endSelectionLoop() {
+  const { loop } = reader;
+  const sel = validSel();
+  if (loop && loop.key === 'sel' && !(sel && sel.a === loop.of.a && sel.b === loop.of.b)) { reader.loop = null; markLoop(); }
 }
 
 // In time order, touching stretches joined.
@@ -1117,20 +1130,63 @@ function joinSpans(spans) {
 // would trim.
 function markPicked() {
   for (const node of document.querySelectorAll('.line.picked')) node.classList.remove('picked');
-  const spans = picked();
-  const view = reader.view;
-  if (!spans.length || !view) return;
-  for (const line of view.lines) {
-    let inside = 0;
-    for (const span of spans) inside += Math.max(0, Math.min(span.b, line.end) - Math.max(span.a, line.start));
-    if (inside <= (line.end - line.start) / 2) continue;
+  for (const line of pickedLines()) {
     const node = document.getElementById(`l${line.seq}`);
     if (node) node.classList.add('picked');
   }
 }
 
+function pickedLines() {
+  const spans = picked();
+  if (!spans.length || !reader.view) return [];
+  return reader.view.lines.filter((line) => {
+    let inside = 0;
+    for (const span of spans) inside += Math.max(0, Math.min(span.b, line.end) - Math.max(span.a, line.start));
+    return inside > (line.end - line.start) / 2;
+  });
+}
+
+// Select one stretch, given by its two ends.
+function selectSpan(a, b) {
+  reader.multi = null;
+  reader.sel = { a: clamp(Math.min(a, b), 0, totalSeconds()), b: clamp(Math.max(a, b), 0, totalSeconds()) };
+  reader.edge = { kind: 'sel', side: 'b' };
+  reader.playUntil = 0;
+  if (!reader.playing) seek(reader.sel.a, false);
+  selectionChanged();
+}
+
+// Play the selection over and over, or pause that.
+function loopSelection() {
+  const sel = validSel();
+  if (!sel) { ctx.toast(reader.multi ? 'Several parts are selected. Only one part can play in a loop.' : 'Drag over the waveform to select what to play in a loop.'); return; }
+  playLoop('sel', sel.a, sel.b);
+}
+
+// The lines in the selection, each with its time and name.
+async function copyPicked() {
+  const lines = pickedLines();
+  if (!lines.length) { ctx.toast('No line of the transcript lies in the selection.'); return; }
+  try {
+    await navigator.clipboard.writeText(lines.map((l) => `${stamp(l.start)} ${l.speaker}: ${l.text}`).join('\n'));
+    ctx.toast(`Copied ${ctx.plural(lines.length, 'line')}`);
+  } catch { ctx.toast('Copying is blocked in this browser.'); }
+}
+
+// The same mark on every line in the selection. A note that is there stays.
+async function markPickedLines(kind) {
+  const { view } = reader;
+  const lines = pickedLines();
+  if (lines.length > 10 && !window.confirm(kind === 'none' ? `Take the highlight away from ${lines.length} lines?` : `Mark ${lines.length} lines as “${hlLabel(kind)}”?`)) return;
+  for (const line of lines) {
+    if (reader.view !== view) return;
+    if (kind !== 'none' || line.highlight) await markLine(line.seq, kind, line.highlight ? line.highlight.note : '');
+  }
+}
+
 // After the selection changed by anything but a drag on the waveform.
 function selectionChanged() {
+  endSelectionLoop();
   markPicked();
   updateTrimBar();
   drawWave();
@@ -1442,25 +1498,64 @@ function wavePanel(view, seconds) {
 
 /* ----- export as an audio file ----- */
 
+// What is left between two times when the cuts are taken out.
+function spansWithout(cuts, from, to) {
+  const kept = [];
+  let at = from;
+  for (const c of cuts) {
+    if (c.end <= at || c.start >= to) continue;
+    if (c.start > at) kept.push({ start: at, end: c.start });
+    at = Math.max(at, c.end);
+  }
+  if (at < to) kept.push({ start: at, end: to });
+  // An edge that lies on a cut leaves a sliver of a few milliseconds.
+  return kept.filter((s) => s.end - s.start >= 0.05);
+}
+
 // What would be exported: the selection, or the whole meeting, without what
 // is cut. A selection that lies inside a cut is taken as it is.
 function exportSpans(what) {
-  const without = (from, to) => {
-    const kept = [];
-    let at = from;
-    for (const c of reader.cuts) {
-      if (c.end <= at || c.start >= to) continue;
-      if (c.start > at) kept.push({ start: at, end: c.start });
-      at = Math.max(at, c.end);
-    }
-    if (at < to) kept.push({ start: at, end: to });
-    // An edge that lies on a cut leaves a sliver of a few milliseconds.
-    return kept.filter((s) => s.end - s.start >= 0.05);
-  };
+  const without = (from, to) => spansWithout(reader.cuts, from, to);
   if (what === 'meeting') return without(0, totalSeconds());
   const spans = joinSpans(picked());
   const kept = spans.flatMap((s) => without(s.a, s.b));
   return kept.length ? kept : spans.map((s) => ({ start: s.a, end: s.b }));
+}
+
+// Make the file and hand it to the browser. Without `spans` it is the open
+// meeting or its selection, with the tracks chosen next to Play.
+async function exportAudio({ id = reader.id, what, kind, spans = exportSpans(what), track = reader.hear }) {
+  if (!spans.length) { ctx.toast(what === 'selection' ? 'Select a part of the waveform first.' : 'Everything is cut: there is nothing to export.'); return; }
+  showWork('export', { text: 'Making the audio file', moving: true });
+  try {
+    const made = await ctx.api(`/api/v2/meetings/${id}/clip`, { method: 'POST', body: { what, spans, track, format: kind } });
+    const link = el('a', { href: made.url, download: made.name });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    ctx.toast(`Exported ${lengthOf(made.seconds)}${track === 'both' ? '' : track === 'mic' ? ', only your track' : ', only the others'} (${made.bytes < 1e6 ? `${Math.max(1, Math.round(made.bytes / 1000))} kB` : megabytes(made.bytes)}).`);
+  } catch (err) {
+    ctx.toast(err.message);
+  } finally {
+    endWork('export');
+  }
+}
+
+// The audio of a meeting in the list, without its saved cuts.
+export async function exportMeeting(id, kind) {
+  try {
+    const { audio, cuts } = await ctx.api(`/api/v2/meetings/${id}`);
+    const total = audio && (audio.mic || audio.system) && audio.durationMs ? audio.durationMs / 1000 : 0;
+    if (!total) { ctx.toast('The audio of this meeting is no longer there.'); return; }
+    await exportAudio({ id, what: 'meeting', kind, spans: spansWithout(cuts || [], 0, total), track: 'both' });
+  } catch (err) { ctx.toast(err.message); }
+}
+
+// Open a meeting with the choices for transcribing it again.
+export function askTranscribe(id) {
+  reader.wanted = id;
+  if (reader.id === id && meet.shown()) renderReader(id);
+  else window.location.hash = `#/m/${id}`;
 }
 
 function exportMenu() {
@@ -1474,24 +1569,9 @@ function exportMenu() {
     const [what, kind] = menu.value.split(' ');
     menu.value = '';
     if (!what) return;
-    const id = reader.id;
-    const spans = exportSpans(what);
-    if (!spans.length) { ctx.toast(what === 'selection' ? 'Select a part of the waveform first.' : 'Everything is cut: there is nothing to export.'); return; }
     menu.disabled = true;
-    showWork('export', { text: 'Making the audio file', moving: true });
-    try {
-      const made = await ctx.api(`/api/v2/meetings/${id}/clip`, { method: 'POST', body: { what, spans, track: reader.hear, format: kind } });
-      const link = el('a', { href: made.url, download: made.name });
-      document.body.append(link);
-      link.click();
-      link.remove();
-      ctx.toast(`Exported ${lengthOf(made.seconds)}${reader.hear === 'both' ? '' : reader.hear === 'mic' ? ', only your track' : ', only the others'} (${made.bytes < 1e6 ? `${Math.max(1, Math.round(made.bytes / 1000))} kB` : megabytes(made.bytes)}).`);
-    } catch (err) {
-      ctx.toast(err.message);
-    } finally {
-      menu.disabled = false;
-      endWork('export');
-    }
+    await exportAudio({ what, kind });
+    menu.disabled = false;
   });
   return menu;
 }
@@ -1501,6 +1581,7 @@ function keyHelp() {
   const rows = [
     ['Play', [
       ['Space', 'play and pause'],
+      ['Shift + Space', 'play the selection in a loop'],
       ['J / L', 'slower / faster, from 0.5× to 2×'],
       ['K', 'pause; pressed again, back to normal speed'],
       ['← / →', 'move 5 seconds; with Shift 1 second'],
@@ -1510,6 +1591,9 @@ function keyHelp() {
     ]],
     ['Select and trim', [
       ['Drag', 'select a stretch of the waveform'],
+      ['Shift + Home / End', 'select from the start to the playhead / from the playhead to the end'],
+      ['Ctrl+A', 'select everything, with the keyboard on the waveform'],
+      ['Ctrl+C', 'copy the lines in the selection, with time and name'],
       ['I / O', 'start / end of the selection at the playhead'],
       [', / .', 'move the edge touched last by 0.1 second; with Shift 1 second'],
       ['▭ next to a line', 'select that line; Shift-click a range, Ctrl-click several'],
@@ -1518,6 +1602,7 @@ function keyHelp() {
       ['Ctrl+Z / Ctrl+Y', 'undo / redo a trim change'],
       ['Ctrl+S', 'save the trim'],
       ['Esc', 'clear the selection'],
+      ['Right click', 'everything that can be done with the place under the pointer'],
     ]],
     ['Zoom', [
       ['+ / −', 'zoom in / out'],
@@ -1586,7 +1671,7 @@ function speakerChips() {
   return reader.speakers.map((who) => {
     const alone = reader.solo === who.key;
     const skip = reader.skipped.has(who.key);
-    return el('span', { class: `chip${alone ? ' alone' : ''}${skip ? ' skipped' : ''}`, style: { '--c': who.color } },
+    return el('span', { class: `chip${alone ? ' alone' : ''}${skip ? ' skipped' : ''}`, 'data-key': who.key, style: { '--c': who.color } },
       el('button', { class: 'chip-name', type: 'button', 'aria-pressed': String(alone), title: alone ? 'Hear everyone again' : `Hear only ${who.name}: playback jumps over everything else`, onclick: () => soloSpeaker(who.key) },
         el('span', { class: 'swatch' }), el('span', { text: who.name }), el('span', { class: 'chip-time', text: duration(who.seconds) })),
       el('button', { class: 'chip-act', type: 'button', 'aria-pressed': String(skip), title: skip ? `Play what ${who.name} says again` : `Skip what ${who.name} says while playing`, text: skip ? 'skipped' : 'skip', onclick: () => skipSpeaker(who.key) }),
@@ -1784,14 +1869,18 @@ function edgeAt(clientX) {
   return null;
 }
 
-// The line said at time `t` by the speaker whose lane is at this height of
-// the screen, or null when the pointer is not on a line in a lane.
-function lineInLane(t, clientY) {
+// The speaker whose lane is at this height of the screen, or null.
+function laneAt(clientY) {
   const rows = laneRows();
   if (!rows.length || !reader.canvas) return null;
   const y = clientY - reader.canvas.getBoundingClientRect().top;
-  const index = Math.floor((y - laneTop(0)) / laneHeight());
-  const who = index >= 0 ? rows[index] : null;
+  return rows[Math.floor((y - laneTop(0)) / laneHeight())] || null;
+}
+
+// The line said at time `t` by the speaker whose lane is at this height of
+// the screen, or null when the pointer is not on a line in a lane.
+function lineInLane(t, clientY) {
+  const who = laneAt(clientY);
   if (!who) return null;
   return reader.view.lines.find((l) => (l.speakerKey || (l.track === 'mic' ? 'self' : `c:${l.cluster}`)) === who.key && t >= l.start && t <= l.end) || null;
 }
@@ -1883,6 +1972,7 @@ function wavePointer(canvas) {
       if (reader.sel && reader.sel.b - reader.sel.a < 0.05) reader.sel = null;
       // The side that was dragged is the one the nudge keys move next.
       reader.edge = reader.sel ? { kind: 'sel', side: Math.abs(reader.sel.a - drag.anchor) < 0.001 ? 'b' : 'a' } : null;
+      endSelectionLoop();
       if (reader.sel && !reader.playing) seek(reader.sel.a, false);
       markPicked();
       updateTrimBar();
@@ -1984,10 +2074,12 @@ function playLoop(key, start, end) {
     return;
   }
   const total = totalSeconds();
-  const a = Math.max(0, start - 0.15);
-  const b = Math.min(total, Math.max(end + 0.2, a + 0.4));
-  reader.sel = null;
-  reader.loop = { key, a, b };
+  // A little room around a line; a selection is played exactly.
+  const a = key === 'sel' ? start : Math.max(0, start - 0.15);
+  const b = key === 'sel' ? end : Math.min(total, Math.max(end + 0.2, a + 0.4));
+  // A loop of the selection keeps it on the waveform.
+  if (key !== 'sel') reader.sel = null;
+  reader.loop = { key, a, b, of: { a: start, b: end } };
   seek(a, true, true);
   markLoop();
 }
@@ -2312,7 +2404,7 @@ function drawWave(playhead = currentTime()) {
   for (const mark of view.highlights || []) {
     if (mark.start < left || mark.start > left + span) continue;
     const x = Math.round(xOf(mark.start));
-    g.fillStyle = HL_COLOR[mark.kind] || HL_COLOR.star;
+    g.fillStyle = colors.mark(mark.kind);
     g.fillRect(x, RULER - 9, 1.5, 9);
     g.beginPath();
     g.moveTo(x, RULER - 9);
@@ -2458,7 +2550,7 @@ function drawOverview(playhead, colours) {
   g.globalAlpha = 1;
   // Highlights: a tick in the colour of its kind.
   for (const mark of (reader.view && reader.view.highlights) || []) {
-    g.fillStyle = HL_COLOR[mark.kind] || HL_COLOR.star;
+    g.fillStyle = colors.mark(mark.kind);
     g.fillRect(Math.round(xOf(mark.start)) - 1, 0, 2.5, OVERVIEW);
   }
   const span = windowSpan();
@@ -2512,6 +2604,10 @@ function onKey(event) {
     if (letter === 'z' && !event.shiftKey) { event.preventDefault(); undoTrim(); }
     else if (letter === 'y' || (letter === 'z' && event.shiftKey)) { event.preventDefault(); redoTrim(); }
     else if (letter === 's') { event.preventDefault(); if (trimDirty()) saveTrim(); }
+    // Text that is marked on the page is copied by the browser.
+    else if (letter === 'c' && picked().length && window.getSelection().isCollapsed) { event.preventDefault(); copyPicked(); }
+    // With the keyboard on the waveform: the whole recording, not the page.
+    else if (letter === 'a' && target === reader.canvas) { event.preventDefault(); selectSpan(0, totalSeconds()); }
     return;
   }
   if (hasAudio && (event.key === 'Delete' || event.key === 'Backspace') && picked().length) {
@@ -2576,7 +2672,11 @@ function onKey(event) {
     // Space always plays and pauses, also when a button has the focus
     // (Enter still presses the button).
     event.preventDefault();
-    togglePlay();
+    if (event.shiftKey) loopSelection();
+    else togglePlay();
+  } else if (hasAudio && event.shiftKey && (event.key === 'Home' || event.key === 'End')) {
+    event.preventDefault();
+    selectSpan(currentTime(), event.key === 'Home' ? 0 : totalSeconds());
   } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && hasAudio) {
     event.preventDefault();
     seek(currentTime() + (event.key === 'ArrowRight' ? 1 : -1) * (event.shiftKey ? 1 : 5), reader.playing);
@@ -2594,8 +2694,7 @@ function onKey(event) {
     const line = lines[reader.line >= 0 ? reader.line : -1];
     if (line && line.track === 'system' && line.cluster != null) {
       event.preventDefault();
-      reader.editing = { kind: 'name', cluster: line.cluster };
-      renderReader(reader.id, null, true).then(() => { const input = document.getElementById('name-input'); if (input) input.focus(); });
+      nameSpeaker(line.cluster);
     }
   } else if (['w', 'm', 'e'].includes(event.key.toLowerCase()) && reader.view.whisper && document.getElementById('review-sum')) {
     // Check the line that is marked on the page: see checkTarget().
@@ -2678,31 +2777,43 @@ export function onHub(connected) {
 
 /* ---------- speakers of one meeting ---------- */
 
+// An answer about a speaker of the open meeting: a name, a refusal, a join.
+async function speakerAct(path, body, message) {
+  const { id } = reader;
+  try {
+    await ctx.api(`/api/v2/meetings/${id}/${path}`, { method: 'POST', body });
+    reader.editing = null;
+    if (message) ctx.toast(message);
+    await renderReader(id, null, true);
+  } catch (err) { ctx.toast(err.message); }
+}
+
+// Open the field for the name of a speaker, or close it (null).
+async function nameSpeaker(cluster) {
+  reader.editing = cluster == null ? null : { kind: 'name', cluster };
+  await renderReader(reader.id, null, true);
+  const input = document.getElementById('name-input');
+  if (input) input.focus();
+}
+
 function speakerPanel(view) {
   const id = view.id;
-  const act = async (path, body, message) => {
-    try {
-      await ctx.api(`/api/v2/meetings/${id}/${path}`, { method: 'POST', body });
-      reader.editing = null;
-      if (message) ctx.toast(message);
-      await renderReader(id, null, true);
-    } catch (err) { ctx.toast(err.message); }
-  };
+  const act = speakerAct;
   const list = el('ul', { class: 'speakers' });
   const all = view.lines.reduce((sum, l) => sum + (l.end - l.start), 0);
   // How much of the talking was theirs.
   const share = (sec, color) => (all ? el('span', { class: 'sp-share', title: `${percent(sec / all)} of the talking`, style: { '--c': color } }, el('span', { style: { width: percent(sec / all) } })) : null);
   const micSeconds = view.lines.filter((l) => l.track === 'mic').reduce((sum, l) => sum + (l.end - l.start), 0);
   if (view.lines.some((l) => l.track === 'mic')) {
-    list.append(el('li', {}, el('span', { class: 'swatch', style: { '--c': SELF_COLOR } }), el('span', { class: 'sp-name', text: view.selfName }), el('span', { class: 'sp-meta', text: `your microphone, ${duration(micSeconds)}` }), share(micSeconds, SELF_COLOR)));
+    list.append(el('li', { 'data-self': '1' }, el('span', { class: 'swatch', style: { '--c': colors.self() } }), el('span', { class: 'sp-name', text: view.selfName }), el('span', { class: 'sp-meta', text: `your microphone, ${duration(micSeconds)}` }), share(micSeconds, colors.self())));
   }
   for (const cluster of view.clusters) {
     const first = view.lines.find((l) => l.cluster === cluster.id && l.track === 'system');
     const spoken = view.lines.filter((l) => l.cluster === cluster.id && l.track === 'system').reduce((sum, l) => sum + (l.end - l.start), 0);
     const editing = reader.editing && reader.editing.kind === 'name' && reader.editing.cluster === cluster.id;
-    const row = el('li', { class: editing ? 'editing' : '' },
+    const row = el('li', { class: editing ? 'editing' : '', 'data-cluster': String(cluster.id) },
       el('span', { class: 'swatch', style: { '--c': clusterColor(view, cluster) } }),
-      el('button', { class: 'sp-name linkish', type: 'button', title: 'Name this speaker', text: cluster.name, onclick: () => { reader.editing = editing ? null : { kind: 'name', cluster: cluster.id }; renderReader(id, null, true).then(() => { const input = document.getElementById('name-input'); if (input) input.focus(); }); } }),
+      el('button', { class: 'sp-name linkish', type: 'button', title: 'Name this speaker', text: cluster.name, onclick: () => nameSpeaker(editing ? null : cluster.id) }),
       el('span', { class: 'sp-meta', text: `${duration(spoken || cluster.seconds)}${cluster.labelSource === 'auto' ? `, recognised by voice (${percent(cluster.confidence)})` : cluster.labelSource === 'caption' ? ', name from Meet, confirmed by you' : cluster.labelSource === 'manual' ? ', named by you' : ''}` }),
       first && master() && el('button', { class: 'linkish small', type: 'button', text: 'listen', onclick: () => seek(first.start, true) }),
     );
@@ -2794,14 +2905,14 @@ export async function renderPeople() {
       if (window.confirm(`Merge “${person.name}” into “${target.name}”? All voice samples move to ${target.name}.`)) call('/api/v2/people/merge', { method: 'POST', body: { from: person.id, to: target.id } }, 'Merged.');
       else merge.value = '';
     });
-    const row = el('section', { class: 'person' },
+    const row = el('section', { class: 'person', 'data-person': person.id },
       el('form', { class: 'person-head', onsubmit: (event) => {
         event.preventDefault();
         const body = { name: name.value };
         body.threshold = threshold.value === '' ? null : Number(threshold.value);
         call(`/api/v2/people/${person.id}`, { method: 'PATCH', body }, 'Saved.');
       } },
-        el('span', { class: 'swatch', style: { '--c': person.color } }),
+        el('span', { class: 'swatch', style: { '--c': colors.person(person.color) } }),
         name, threshold,
         el('button', { class: 'btn', type: 'submit', text: 'Save' })),
       el('p', { class: 'person-meta', text: `${ctx.plural(person.sampleCount, 'voice sample')}, confirmed ${person.confirmed || 0} times, rejected ${person.rejected || 0} times. Known since ${new Date(person.createdAt).toLocaleDateString()}.` }),
@@ -3108,3 +3219,14 @@ export function engineNeedsYou() {
   const run = status.setup || {};
   return !run.running && Boolean(!engine.installed || run.unfinished || engine.outdated || engine.state === 'failed' || (engine.state === 'ready' && missingModels(engine)));
 }
+
+/* ---------- what the menus use ---------- */
+
+// The menus of the reader (reader-menus.js) use what its buttons use.
+export const readerTools = {
+  reader, stamp, duration, RATES, HIGHLIGHTS, view: () => reader.view,
+  currentTime, totalSeconds, master, windowSpan, setWindow, zoomBy, zoomToSelection, timeAtX, laneAt, lineInLane, cutAt,
+  picked, clearSelection, selectionChanged, selectSpan, loopSelection, copyPicked, pickedLines, markPickedLines, cutSelection, keepOnlySelection, restoreCut, restoreSpan, changeCuts, lineIsCut, pickLine,
+  seek, playLoop, togglePlay, stopPlayback, setRate, exportAudio, exportSpans, soloSpeaker, skipSpeaker, selectSpeaker,
+  jumpToLine, pickText, editLine, reviewLine, markLine, noteLine, moveLine, nameSpeaker, speakerAct,
+};

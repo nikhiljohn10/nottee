@@ -177,22 +177,23 @@ test('other websites cannot use the API', async () => {
 test('appearance: the theme, the text size and the motion are kept, and only known choices are taken', async () => {
   const look = async () => (await call('GET', '/api/settings')).json.settings.appearance;
   const layout = { textWidth: 0, waveHeight: 0, textFolded: false };
-  assert.deepEqual(await look(), { theme: 'system', textSize: 'normal', motion: 'system', layout });
+  assert.deepEqual(await look(), { theme: 'system', textSize: 'normal', motion: 'system', colors: 'usual', layout });
   const saved = await call('PUT', '/api/settings', { appearance: { theme: 'dark', textSize: 'large' } });
   assert.equal(saved.status, 200);
-  assert.deepEqual(saved.json.settings.appearance, { theme: 'dark', textSize: 'large', motion: 'system', layout });
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(tmp, 'config.json'), 'utf8')).appearance, { theme: 'dark', textSize: 'large', motion: 'system' });
+  assert.deepEqual(saved.json.settings.appearance, { theme: 'dark', textSize: 'large', motion: 'system', colors: 'usual', layout });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(tmp, 'config.json'), 'utf8')).appearance, { theme: 'dark', textSize: 'large', motion: 'system', colors: 'usual' });
   // A choice the page does not know is refused, and nothing changes.
   const refused = await call('PUT', '/api/settings', { appearance: { theme: 'purple', motion: 'less' } });
   assert.equal(refused.status, 400);
   assert.match(refused.json.error, /purple/);
-  assert.deepEqual(await look(), { theme: 'dark', textSize: 'large', motion: 'system', layout });
+  assert.deepEqual(await look(), { theme: 'dark', textSize: 'large', motion: 'system', colors: 'usual', layout });
   // The sizes of the meeting page: each kept on its own, inside what is usable, anything else ignored.
   await call('PUT', '/api/settings', { appearance: { layout: { textWidth: 420.4 } } });
   await call('PUT', '/api/settings', { appearance: { layout: { waveHeight: 99999, textFolded: true, textWidth: 'wide', other: 1 } } });
   assert.deepEqual((await look()).layout, { textWidth: 420, waveHeight: 900, textFolded: true });
   await call('PUT', '/api/settings', { appearance: { layout } });
-  assert.equal((await call('PUT', '/api/settings', { appearance: { theme: 'system', textSize: 'normal' } })).status, 200);
+  assert.equal((await call('PUT', '/api/settings', { appearance: { colors: 'safe' } })).json.settings.appearance.colors, 'safe');
+  assert.equal((await call('PUT', '/api/settings', { appearance: { theme: 'system', textSize: 'normal', colors: 'usual' } })).status, 200);
   // The page reads the choice before its style sheet, so the wrong colours never show first.
   const page = (await call('GET', '/')).text;
   assert.ok(page.indexOf('src="/theme.js"') > 0 && page.indexOf('src="/theme.js"') < page.indexOf('href="/app.css"'));

@@ -136,9 +136,13 @@ not have to be running. Only handing in a draft of minutes needs it.
 - Light or dark: the button with the sun, moon or half disc next to the search field changes between
   the theme of Windows, light and dark. Settings, Appearance also has the
   size of the text and a switch for less motion.
-- The right mouse button opens nottee's own menus, never the browser's: cut,
-  copy and paste in a text field, copy or search for marked text, and the
-  theme and Settings everywhere else. The Menu key and Shift+F10 do the same.
+- The right mouse button opens nottee's own menus, never the browser's. Each
+  place has its own: the waveform (an empty place, the selection, a cut, a
+  speaker's lane), a line, a speaker, the minutes, a meeting in the list, a
+  person, a line in Actions, a text field, marked text. An item that cannot be
+  used is grey and says why. The Menu key and Shift+F10 open the same menus.
+- Settings, Appearance has a second set of colours for the speakers and the
+  marked lines, for colour-blind readers.
 
 ## Backup and restore
 
@@ -225,7 +229,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.11.0.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.12.0.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -496,7 +500,8 @@ the playhead is, Delete cuts the selection, Esc clears it, plus and minus
 zoom (or Ctrl with the mouse wheel; Shift with the wheel scrolls), Ctrl+Z and
 Ctrl+Y undo and redo, Ctrl+S saves the trim, comma and full stop move the
 edge touched last, S switches snapping. J, K and L change the speed and
-pause, H highlights the line being played. The same list is in the reader
+pause, Shift+Space plays the selection in a loop, Ctrl+C copies its lines,
+Shift+Home and Shift+End select up to the start or the end, H highlights the line being played. The same list is in the reader
 under "Keyboard and mouse".
 
 ### Your audio and voiceprints
@@ -610,7 +615,7 @@ npm run build:ext    # copy extension/src into extension/chromium and extension/
 npm test             # hub, Drive flow (against a local stand-in), MCP server; and, when
                      # engine\.venv exists, v2 with fake audio devices and stand-in models
 npm run test:v2-real # v2 end to end with the real Whisper and speaker models (needs the GPU setup)
-npm run test:e2e     # real Chromium + extension + hub against a simulated Meet page
+npm run test:e2e     # real Chromium + extension + hub against a simulated Meet page, and the menus
                      # (needs: npm i -D playwright && npx playwright install chromium)
 npm run lint         # ESLint over the JavaScript (fetched by npx; settings in eslint.config.js)
 ruff check .         # Ruff over the Python; `ruff format .` formats it (settings in ruff.toml)

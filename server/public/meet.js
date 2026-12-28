@@ -27,6 +27,7 @@ const scale = () => (parseFloat(getComputedStyle(document.documentElement).fontS
 const chosen = () => ({ textWidth: 0, waveHeight: 0, textFolded: false, ...(appearance.current().layout || {}), ...((now && now.drag) || {}) });
 const onScreen = () => Boolean(now && now.root.isConnected);
 export const stacked = () => onScreen() && now.root.classList.contains('stacked');
+export const shown = onScreen;
 export const folded = () => onScreen() && now.root.classList.contains('folded');
 
 // `top`, `below`: lists of nodes. `text`: the panel's content (textPanel()).

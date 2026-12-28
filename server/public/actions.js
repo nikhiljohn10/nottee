@@ -2,10 +2,11 @@
 // items and questions can be ticked off. Marks are made in the reader (the ☆
 // next to a line); this page only lists and ticks them.
 
+import * as colors from './colors.js';
+
 let ctx;
 const show = { kind: 'action', done: false };
 const KINDS = [['action', 'Action items'], ['question', 'Questions'], ['decision', 'Decisions'], ['star', 'Highlights']];
-const COLOR = { star: '#c98a00', decision: '#1b7a4a', action: '#d13b3b', question: '#7a4bd1' };
 const canBeDone = (kind) => kind === 'action' || kind === 'question';
 
 export function init(context) { ctx = context; }
@@ -53,7 +54,7 @@ export async function renderActions(keepPosition = false) {
       try { await ctx.api(`/api/v2/meetings/${mark.meeting}/highlights/done`, { method: 'POST', body: { key: mark.key, done: event.target.checked } }); } catch (err) { ctx.toast(err.message); }
       if (document.querySelector('[data-page="actions"]')) redraw();
     } });
-    items.append(el('li', { class: mark.done ? 'done' : '', style: { '--hl': COLOR[mark.kind] } },
+    items.append(el('li', { class: mark.done ? 'done' : '', style: { '--hl': colors.mark(mark.kind) } },
       tick || el('span'),
       el('div', {},
         mark.note && el('p', { class: 'act-note', text: mark.note }),
