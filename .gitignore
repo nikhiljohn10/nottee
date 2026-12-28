@@ -34,3 +34,5 @@ extension/dist/
 # Written by the installer into an installed copy; never part of the source
 nottee.home
 app/nottee.runname
+app/store/out/
+app/store/parts/

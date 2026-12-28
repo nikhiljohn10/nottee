@@ -160,6 +160,7 @@ scripts/make-installer-deps.js   makes app/installer/deps.generated.iss from it
 scripts/build-extension.js, pack-extension.js   behind build:ext and pack:ext
 scripts/test.js     behind npm test: runs every test/*.test.js
 scripts/make-loading-gif.js   draws the loading animation of the app's splash screen
+scripts/build-store.js   builds the package for the Microsoft Store (docs/STORE.md)
 scripts/release-notes.js   checks a release tag against the files; the release text
 eslint.config.js, ruff.toml, .editorconfig, .github/workflows/ci.yml   lint settings and CI
 app/installer/      nottee.iss (Inno Setup script); out/ and deps.generated.iss are gitignored
@@ -530,6 +531,17 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   (the nottee program folder, when the app is not inside it),
   `NOTTEE_APP_NO_TRAY=1` (self-test: a start without a tray icon) and
   `NOTTEE_APP_DEVTOOLS=1` (developer tools in the window).
+
+### Microsoft Store edition (`app/store/`, `app/Store.cs`)
+- Read `docs/STORE.md` first. The same code, in a package: its program folder is
+  read-only and changes its name with every update. Never store a path into it,
+  and never write next to the program.
+- `Store.cs` is the one place that decides where that edition keeps things.
+  Everything started from the app reads `NOTTEE_USER_HOME`, `NOTTEE_STORE`,
+  `NOTTEE_KEY_FILE`, `NOTTEE_APP_STATE_DIR` and `NOTTEE_ENGINE_HOME`.
+- It asks GitHub nothing and asks Microsoft for no capability but
+  `runFullTrust` and `microphone`. A test checks both.
+- Nothing is submitted to the Store without the owner; they do it themselves.
 
 ## Working here
 

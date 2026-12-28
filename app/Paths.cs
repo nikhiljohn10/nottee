@@ -48,16 +48,18 @@ public sealed class Paths
     public static Paths Find()
     {
         var paths = new Paths();
+        paths.Root = FindRoot();
+        Store.Prepare(paths.Root);
         paths.StateDir = Environment.GetEnvironmentVariable("NOTTEE_APP_STATE_DIR") is { Length: > 0 } state
             ? state
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "nottee");
 
-        paths.Root = FindRoot();
         if (paths.Root == "") paths.Problem = "The nottee folder was not found. The app must stay inside the nottee folder, or NOTTEE_HOME must point to that folder.";
 
         paths.Port = ReadPort(paths.Root);
+        Store.PrepareKey(paths.StateDir, paths.Port);
 
-        paths.Node = FindNode();
+        paths.Node = FindNode(paths.Root);
         if (paths.Node == "" && paths.Problem == "") paths.Problem = "Node.js was not found. Install Node.js 20 or newer from https://nodejs.org and start nottee again.";
         return paths;
     }
@@ -108,8 +110,11 @@ public sealed class Paths
     //      It must hold no character below U+0020.
     //   4. Anything else (no such file, unreadable, no line, "D:x", "\x",
     //      "x\y") counts as absent: the nottee folder itself is used.
+    // Before all of that comes NOTTEE_USER_HOME, a full path by rule 3: the
+    // edition from the Microsoft Store sets it (Store.cs).
     public static string Home(string root)
     {
+        if (Environment.GetEnvironmentVariable("NOTTEE_USER_HOME") is { Length: > 0 } given && FullPath.IsMatch(given)) return Path.GetFullPath(given);
         try
         {
             var marker = Path.Combine(root, "nottee.home");
@@ -134,9 +139,11 @@ public sealed class Paths
     private static readonly Regex FullPath = new(@"^([A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*\\[^\\/])", RegexOptions.CultureInvariant);
 
     // nottee runs on the PC's own Node.js (the installer's page "Programs
-    // nottee needs" sees to it).
-    private static string FindNode()
+    // nottee needs" sees to it). The edition from the Store brings its own.
+    private static string FindNode(string root)
     {
+        var own = Path.Combine(root, "node", "node.exe");
+        if (Store.Active && File.Exists(own)) return own;
         foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
             try

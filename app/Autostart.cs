@@ -36,6 +36,7 @@ public static class Autostart
     {
         get
         {
+            if (Store.Active) return Store.StartsAtLogin;
             using var key = Registry.CurrentUser.OpenSubKey(Key);
             return string.Equals(key?.GetValue(Name) as string, Command, StringComparison.OrdinalIgnoreCase);
         }
@@ -43,6 +44,7 @@ public static class Autostart
 
     public static void Set(bool on)
     {
+        if (Store.Active) { Store.SetStartAtLogin(on); return; }
         using var key = Registry.CurrentUser.OpenSubKey(Key, true) ?? Registry.CurrentUser.CreateSubKey(Key);
         if (on) key.SetValue(Name, Command);
         else key.DeleteValue(Name, false);

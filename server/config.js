@@ -9,6 +9,8 @@ const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 const HOME = home();
+// The edition from the Microsoft Store (app/Store.cs).
+const STORE = process.env.NOTTEE_STORE === '1';
 const CONFIG_PATH = process.env.NOTTEE_CONFIG || path.join(HOME, 'nottee.config.json');
 
 // Where the settings file and the data folder live. That is the nottee folder
@@ -23,7 +25,12 @@ const CONFIG_PATH = process.env.NOTTEE_CONFIG || path.join(HOME, 'nottee.config.
 // first line that is not empty counts, without the spaces around it; it must
 // be a full path with a drive letter (C:\...) or a network path (\\pc\...).
 // Anything else is as if the file were not there.
+// Before the file comes NOTTEE_USER_HOME, a full path by the same rule: the
+// edition from the Microsoft Store sets it for everything it starts
+// (app/Store.cs), because its program folder is read-only.
 function home() {
+  const given = process.env.NOTTEE_USER_HOME || '';
+  if (/^([A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*\\[^\\/])/.test(given)) return path.resolve(given);
   try {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(path.join(ROOT, 'nottee.home')));
     // Lines end at a line feed; only spaces, tabs and carriage returns are
@@ -276,4 +283,4 @@ async function hubHoldsKey(address, key) {
   return Boolean(health) && health.proof === crypto.createHmac('sha256', key).update(nonce).digest('hex');
 }
 
-module.exports = { hubHoldsKey, keyFilePath, logDir, ROOT, HOME, CONFIG_PATH, SETTINGS_VERSION, APPEARANCE, MARK_KEY, appearanceOf, layoutOf, defaults, load, save, merge, migrate, publicView };
+module.exports = { hubHoldsKey, keyFilePath, logDir, ROOT, HOME, STORE, CONFIG_PATH, SETTINGS_VERSION, APPEARANCE, MARK_KEY, appearanceOf, layoutOf, defaults, load, save, merge, migrate, publicView };

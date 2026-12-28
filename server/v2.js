@@ -69,7 +69,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   // packages are installed and load. While it is there the engine counts as
   // not installed: a setup that was paused, stopped or cut off has left an
   // environment that may hold only half of its packages.
-  const stateDir = engineState(path.dirname(setupScript));
+  // The edition from the Store keeps all of it in the folder it names.
+  const stateDir = process.env.NOTTEE_ENGINE_HOME || engineState(path.dirname(setupScript));
   const python = process.env.NOTTEE_ENGINE_PYTHON || path.join(stateDir, '.venv', 'Scripts', 'python.exe');
   const setupMarker = path.join(stateDir, 'setup.unfinished');
   const unfinished = () => fs.existsSync(setupMarker);

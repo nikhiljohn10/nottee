@@ -501,17 +501,22 @@ const FOR_FIREFOX = 'https://addons.mozilla.org/firefox/addon/nottee/';
 // How to get the extension into a browser: Firefox has it on Mozilla's site.
 // For the others the guide shows the steps, and the button opens the folder
 // those steps ask for.
+// The edition from the Microsoft Store: browsers cannot find its connector, so
+// they are connected with a code.
+const fromStore = () => Boolean(state.paths && state.paths.store);
 const addExtension = () => h('div', {}, h('div', { class: 'formrow' },
   h('a', { class: 'btn', href: FOR_FIREFOX, target: '_blank', rel: 'noopener', text: 'Get it for Firefox' }),
   h('a', { class: 'btn', href: GUIDE, target: '_blank', rel: 'noopener', text: 'Add it to Chrome, Edge or Brave' }),
-  h('button', { class: 'btn', type: 'button', text: 'Open the extension folder', onclick: async () => {
+  !fromStore() && h('button', { class: 'btn', type: 'button', text: 'Open the extension folder', onclick: async () => {
     try { await api('/api/open-folder', { method: 'POST', body: { what: 'extension' } }); } catch (err) { toast(err.message); }
   } })),
   h('p', { class: 'hint', text: 'Open the Firefox page in Firefox. If Mozilla does not show it yet, it is still being reviewed.' }));
 
 const finishNow = () => v2.finishCard({ // v2 hook
   connected: (state.paired || []).length > 0,
-  browserStep: () => [h('p', { text: 'Add the nottee extension to the browser you use for Google Meet. nottee then asks whether to connect it; press Connect.' }), addExtension()],
+  browserStep: () => [h('p', { text: fromStore()
+    ? 'Add the nottee extension to the browser you use for Google Meet. Then open Settings, Connections, press “Show a code”, and paste the code into the extension.'
+    : 'Add the nottee extension to the browser you use for Google Meet. nottee then asks whether to connect it; press Connect.' }), addExtension()],
 });
 
 // nottee takes meetings only from an extension the owner connected (see
@@ -529,10 +534,12 @@ function browsersBody() {
           try { await api(`/api/pair/${item.id}`, { method: 'DELETE' }); await loadSettings(); redrawSettings(); } catch (err) { toast(err.message); }
         } })))))
       : h('p', { class: 'banner warn', text: 'No browser is connected. Until one is, Google Meet calls are not recorded.' }),
-    h('p', { text: 'To connect a browser, add the nottee extension to it. nottee then asks; press Connect. If the question does not come, click the nottee button in the browser.' }),
+    h('p', { text: fromStore()
+      ? 'To connect a browser, add the nottee extension to it. Then show a code here, click the nottee button in the browser, and paste the code there.'
+      : 'To connect a browser, add the nottee extension to it. nottee then asks; press Connect. If the question does not come, click the nottee button in the browser.' }),
     addExtension(),
-    h('details', { open: Boolean(code) }, h('summary', { text: 'Use a pairing code instead' }),
-      h('p', { class: 'hint', text: 'Only needed when nottee was started without its installer. In the browser, click the nottee button and paste the code there. It works once, for ten minutes.' }),
+    h('details', { open: Boolean(code) || fromStore() }, h('summary', { text: fromStore() ? 'Pairing code' : 'Use a pairing code instead' }),
+      h('p', { class: 'hint', text: `${fromStore() ? '' : 'Only needed when nottee was started without its installer. '}In the browser, click the nottee button and paste the code there. It works once, for ten minutes.` }),
       h('div', { class: 'formrow' },
         code && h('span', { class: 'path', id: 'pair-code', text: code }),
         code && h('button', { class: 'btn', type: 'button', text: 'Copy', onclick: async () => { try { await navigator.clipboard.writeText(code); toast('Copied'); } catch { toast('Select the code and copy it by hand.'); } } }),
@@ -748,7 +755,7 @@ function renderSettings(saved) {
 
   const folded = (title, ...body) => h('details', { class: 'fold' }, h('summary', { class: 'btn', text: title }), h('div', {}, body));
   const panel = (id, ...body) => h('section', { id: `panel-${id}`, class: 'tab-panel', role: 'tabpanel', 'aria-labelledby': `tab-${id}`, hidden: true }, body);
-  const snippet = JSON.stringify({ mcpServers: { nottee: { command: p.node || 'node', args: [p.mcp || 'mcp/server.js'] } } }, null, 2);
+  const snippet = JSON.stringify({ mcpServers: { nottee: p.store ? { command: p.store, args: ['--mcp'] } : { command: p.node || 'node', args: [p.mcp || 'mcp/server.js'] } } }, null, 2);
   const before = main.querySelector('[data-page="settings"]');
   const open = before ? openParts(before) : [];
   main.replaceChildren(h('div', { class: 'page doc', 'data-page': 'settings', oninput: markTabs, onchange: markTabs },

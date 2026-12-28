@@ -87,10 +87,16 @@ public sealed class Hub
                 _failure = _paths.Problem;
                 _gaveUp = true;
             }
-            else if (await ReadAsync() is { Up: true } already)
+            else if (await ReadAsync() is var already && already.Up)
             {
                 _log.Write("a hub already answers on " + _paths.BaseUrl + ": using it, not starting another");
                 Set(already);
+            }
+            else if (already.Detail == OtherNottee(_paths.Port))
+            {
+                // Both editions on one PC: the second must not fight for the port.
+                _failure = "Another nottee is already running on this PC, for example the one installed without the Microsoft Store. Quit it from its icon next to the clock, then press Start again.";
+                _gaveUp = true;
             }
             else
             {
@@ -287,6 +293,8 @@ public sealed class Hub
         Changed?.Invoke(status);
     }
 
+    private static string OtherNottee(int port) => $"A program answers on port {port} that is not this user's nottee (it does not hold nottee's key).";
+
     private async Task<HubStatus> ReadAsync()
     {
         try
@@ -303,7 +311,7 @@ public sealed class Hub
                 return new HubStatus(HubKind.Down, "nottee is not running", $"Another program answers on port {_paths.Port}.", false, "", true);
             var proof = key == "" ? "" : Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(key), Encoding.UTF8.GetBytes(nonce))).ToLowerInvariant();
             if (proof == "" || Text(health.RootElement, "proof") != proof)
-                return new HubStatus(HubKind.Down, "nottee is not running", $"A program answers on port {_paths.Port} that is not this user's nottee (it does not hold nottee's key).", false, "", true);
+                return new HubStatus(HubKind.Down, "nottee is not running", OtherNottee(_paths.Port), false, "", true);
             var ready = Text(health.RootElement, "updateReady");
             if (ready != "" && ready != _toldUpdate)
             {

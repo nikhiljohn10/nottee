@@ -43,7 +43,13 @@ rem Normally this folder. When the file "per-user" lies here (an install made
 rem with administrator rights puts it there), the program folder is not
 rem writable and they go into the user's own profile: the file's first line
 rem is the folder below %LOCALAPPDATA%. Each Windows user then has their own.
+rem The edition from the Microsoft Store names the folder (app\Store.cs).
 set "STATE=%~dp0"
+if not defined NOTTEE_ENGINE_HOME goto state_here
+set "STATE=%NOTTEE_ENGINE_HOME%\"
+if not exist "%STATE%" mkdir "%STATE%"
+goto state_known
+:state_here
 if not exist "%~dp0per-user" goto state_known
 set "REL="
 set /p REL=<"%~dp0per-user"
@@ -62,6 +68,21 @@ if not exist "%STATE%setup.unfinished" echo NOTE: the folder %STATE% cannot be w
 rem --- 1. Python 3.11, 64-bit -------------------------------------------
 set "PYCHECK=import sys; sys.exit(0 if sys.version_info[:2]==(3,11) and sys.maxsize==2**63-1 else 1)"
 set "PY="
+rem The edition from the Store brings Python. It is copied out of the program
+rem folder first: an environment keeps the path of the Python it was made
+rem from, and that folder gets a new name with every update.
+if not defined NOTTEE_ENGINE_HOME goto find_python
+if not exist "%~dp0..\python\python.exe" goto find_python
+if exist "%STATE%python\python.exe" goto own_python
+if exist "%STATE%python.part" rmdir /s /q "%STATE%python.part"
+xcopy "%~dp0..\python" "%STATE%python.part\" /e /i /q /y >nul
+if errorlevel 1 goto find_python
+ren "%STATE%python.part" python
+:own_python
+"%STATE%python\python.exe" -c "%PYCHECK%" >nul 2>nul
+if not errorlevel 1 set PY="%STATE%python\python.exe"
+if defined PY goto have_python
+:find_python
 py -3.11 -c "%PYCHECK%" >nul 2>nul
 if not errorlevel 1 set "PY=py -3.11"
 if defined PY goto have_python

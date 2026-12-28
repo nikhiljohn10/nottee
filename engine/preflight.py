@@ -47,6 +47,10 @@ ROOT_DIR = ENGINE_DIR.parent
 def _home_dir() -> Path:
     # An installed copy keeps the data folder elsewhere: the installer leaves
     # its place in "nottee.home" (see nottee_engine/common.py).
+    # The edition from the Microsoft Store names the folder in a variable.
+    given = os.environ.get("NOTTEE_USER_HOME", "")
+    if re.match(r"^([A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*\\[^\\/])", given):
+        return Path(os.path.abspath(given))
     try:
         text = (ROOT_DIR / "nottee.home").read_bytes().decode("utf-8-sig")
     except (OSError, UnicodeDecodeError):

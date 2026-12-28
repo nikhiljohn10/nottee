@@ -9,6 +9,10 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+### Changed
+- When another nottee of this PC already runs, the window says so and what to
+  do, instead of only that nottee is not running.
+
 ## 2.0.0 - 2026-12-28
 
 ### In short

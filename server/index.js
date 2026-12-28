@@ -283,7 +283,7 @@ function createHub() {
   // Before the key is read or made: the folder is closed to other accounts,
   // and a key one of them could read is replaced. Only nottee's own folder in
   // the profile: a key file somewhere else is where a test or the owner put it.
-  if (!process.env.NOTTEE_KEY_FILE && !process.env.NOTTEE_CONFIG) {
+  if ((!process.env.NOTTEE_KEY_FILE && !process.env.NOTTEE_CONFIG) || configFile.STORE) {
     try {
       const replaced = privateFolder.closeFolder(path.dirname(keyFile), [keyFile, pairFile]);
       if (replaced.length) console.log(`[nottee] Another account of this PC could read nottee's keys. The folder is closed now and the keys are replaced${replaced.includes(path.basename(pairFile)) ? '; connect your browsers again' : ''}.`);
@@ -297,6 +297,7 @@ function createHub() {
     dir: path.join(path.dirname(keyFile), 'updates'),
     root: configFile.ROOT,
     managed: process.argv.includes('--managed'),
+    store: configFile.STORE,
     busy: () => {
       const reason = v2.busy() || (backupJob.running ? 'A backup or a restore is running.' : '')
         || (store.list().some((m) => m.status === 'live') ? 'A meeting is going on.' : '');
@@ -843,6 +844,9 @@ function createHub() {
           firefoxManifest: path.join(root, 'extension', 'firefox', 'manifest.json'),
           mcp: path.join(root, 'mcp', 'server.js'),
           node: process.execPath,
+          // The Store edition's folder changes its name with every update:
+          // Claude starts the name Windows keeps for the app instead.
+          store: configFile.STORE ? path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'nottee.exe') : '',
         },
       });
     }

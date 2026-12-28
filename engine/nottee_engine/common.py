@@ -23,6 +23,10 @@ def home_dir() -> Path:
     That is the nottee folder, unless the installer left a file "nottee.home"
     in it naming another folder (the hub reads the same file in config.js).
     """
+    # The edition from the Microsoft Store names the folder in a variable.
+    given = os.environ.get("NOTTEE_USER_HOME", "")
+    if re.match(r"^([A-Za-z]:[\\/]|\\\\[^\\/?.][^\\/]*\\[^\\/])", given):
+        return Path(os.path.abspath(given))
     try:
         text = (ROOT_DIR / "nottee.home").read_bytes().decode("utf-8-sig")
     except (OSError, UnicodeDecodeError):

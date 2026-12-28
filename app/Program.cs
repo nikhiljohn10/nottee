@@ -16,6 +16,9 @@ public static class Program
     {
         WinRT.ComWrappersSupport.InitializeComWrappers();
         var paths = Paths.Find();
+        if (Store.Active && args.Length > 0 && args[0] == "--mcp") { Environment.ExitCode = Store.RunMcp(paths); return; }
+        // Started by Windows at login: the tray icon only, no window.
+        if (Store.Active && AppInstance.GetCurrent().GetActivatedEventArgs()?.Kind == ExtendedActivationKind.StartupTask) args = [.. args, "--background"];
         var first = AppInstance.FindOrRegisterForKey("nottee-" + paths.Port);
         if (!first.IsCurrent)
         {

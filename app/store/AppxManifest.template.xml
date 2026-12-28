@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The package for the Microsoft Store. scripts\build-store.js fills in the
+     names between {{ }}. What each part is for is in docs\STORE.md. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 desktop rescap">
+  <Identity Name="{{name}}" Publisher="{{publisher}}" Version="{{version}}.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>{{display}}</DisplayName>
+    <PublisherDisplayName>{{publisherDisplayName}}</PublisherDisplayName>
+    <Logo>images\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Applications>
+    <Application Id="nottee" Executable="nottee.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="{{display}}" Description="Records your online meetings on this PC and writes them down" BackgroundColor="transparent"
+        Square150x150Logo="images\Square150x150Logo.png" Square44x44Logo="images\Square44x44Logo.png" />
+      <Extensions>
+        <!-- "Start at login" in the tray menu. Off until the owner ticks it. -->
+        <desktop:Extension Category="windows.startupTask" Executable="nottee.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="nottee" Enabled="false" DisplayName="{{display}}" />
+        </desktop:Extension>
+        <!-- The name by which Claude starts the MCP server: nottee.exe (with the argument "mcp" after two hyphens). -->
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="nottee.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="{{alias}}" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <DeviceCapability Name="microphone" />
+  </Capabilities>
+</Package>

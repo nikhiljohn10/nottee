@@ -53,7 +53,7 @@ function hashFile(file) {
 // `dir` is where installers are kept. `root` is the program folder, `managed`
 // whether the Windows app runs this hub: only then can an update be installed
 // from here. `busy` returns why nottee must not be restarted now, or ''.
-function createUpdates({ getConfig, current, dir, root, managed = false, busy = () => '', onChange = () => {} }) {
+function createUpdates({ getConfig, current, dir, root, managed = false, store = false, busy = () => '', onChange = () => {} }) {
   const state = { latest: '', checkedAt: '', error: '', asset: null, stage: '', percent: 0, downloadError: '' };
   let timer = null;
   let running = null;
@@ -62,8 +62,9 @@ function createUpdates({ getConfig, current, dir, root, managed = false, busy = 
   // A hub with settings of its own is a test: it asks GitHub nothing.
   const silent = () => Boolean(process.env.NOTTEE_CONFIG) && !process.env.NOTTEE_RELEASES_URL;
   const mode = () => { const m = (getConfig().updates || {}).mode; return MODES.includes(m) ? m : 'install'; };
-  const enabled = () => mode() !== 'off';
-  const installed = () => managed && process.platform === 'win32'
+  // Windows updates the edition from the Microsoft Store: GitHub is not asked.
+  const enabled = () => !store && mode() !== 'off';
+  const installed = () => managed && !store && process.platform === 'win32'
     && fs.existsSync(path.join(root, 'app', 'nottee.exe')) && fs.existsSync(path.join(root, 'unins000.exe'));
   const target = () => path.join(dir, fileName(state.latest));
   const resultFile = path.join(dir, 'last.json');
@@ -245,6 +246,7 @@ function createUpdates({ getConfig, current, dir, root, managed = false, busy = 
     checkedAt: state.checkedAt,
     error: state.error,
     canInstall: installed(),
+    store,
     // Windows asks for administrator rights at an update of such an install.
     everyone: fs.existsSync(path.join(root, 'engine', 'per-user')),
     last: last(),
