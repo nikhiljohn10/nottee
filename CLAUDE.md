@@ -569,7 +569,7 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   `scripts/release-notes.js` stops it unless the tag, `package.json`,
   `app/nottee.csproj` and `CHANGELOG.md` name the same version. Pushing a
   tag is publishing: never push one without the owner saying so.
-  Published up to 2.0.0 (28 December 2026), which holds everything from 1.9.3 on;
+  Published up to 2.0.1 (28 December 2026). 2.0.0 holds everything from 1.9.3 on;
   those versions have no release of their own.
 - The owner prefers that you decide and move on. State the choice and the
   reason in one line instead of asking, unless the choice risks their data or
@@ -633,16 +633,20 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
 - Refusing the administrator prompt of an update: nottee must open again
   unchanged, with the reason. (The update itself was done, see below.)
 - The engine really updated after an update of nottee (stand-in setup only).
-- The Chrome extension installed from the Chrome Web Store, and connected to an
-  installed nottee.
+- The store's copy of the Chrome extension in Brave (the copy loaded by hand is
+  connected there), and in any browser on a real call.
 - The Firefox extension from addons.mozilla.org: submitted on 27 December 2026
   (1.4.2), waiting for Mozilla. Then: install it from there in Firefox and
   connect it to an installed nottee 1.8.1.
+- The Edge extension from Microsoft Edge Add-ons: submitted on 28 December 2026
+  (1.4.2), in review. Then: install it in Edge and connect it to nottee 2.0.1.
+- The Microsoft Store edition: submitted on 28 December 2026 (package 2.0.0), in
+  certification. A real call, real sound and the microphone in the package, and
+  a PC without NVIDIA, before the owner presses "Publish now". See `docs/STORE.md`.
 - A real Google Drive upload (only the local stand-in).
 - `start-nottee.cmd` on Windows.
 - Nottee starting at a real login (the menu item was switched on and off).
-- The click in a browser starting nottee when it is not running; connecting
-  in Brave.
+- The click in a browser starting nottee when it is not running.
 - Whether Pause and Continue work in the setup of the engine on a full
   download. The full download itself ran from start to end on the second PC,
   in an installed copy, in about 10 minutes.
@@ -650,6 +654,11 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
 - Minutes, Actions, highlights, audio export and a backup, on a real
   recording. They ran on simulated meetings only.
 - The full list for v2 is under "Not verified" in `docs/PLAN-v2.md`.
+
+**Done on the second PC on 28 December 2026, with 2.0.0:** the extension from the
+Chrome Web Store (1.4.2) installed in Chrome and connected with one click. The
+browser connected on 27 December 2026, noted then as Chrome, was Brave: so
+connecting in Brave, with the copy loaded by hand, was done that day.
 
 **Done on 28 December 2026, told by the owner:** the update from 1.9.2 to 2.0.0 on
 another PC, from GitHub. How it went in detail was not looked at.
@@ -661,8 +670,8 @@ connection to Chrome were kept, and the downloaded installer was removed.
 
 **Done on the second PC on 27 December 2026:** the installer downloaded and
 run by the owner, for all users; the update from 1.7.0 to 1.8.0; the engine
-set up inside the installed copy; the owner's own Chrome connected with one
-click; the folder with the keys closed, where another program's accounts
+set up inside the installed copy; the owner's own browser (Brave) connected with
+one click; the folder with the keys closed, where another program's accounts
 could read it before.
 
 ## v2 constraints (details in `docs/PLAN-v2.md`)

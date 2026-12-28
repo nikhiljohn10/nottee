@@ -1,7 +1,10 @@
 # nottee in the Microsoft Store
 
-State on 28 December 2026: a trial package runs on the second PC. Nothing was
-submitted. The installer on GitHub stays as it is; this is a second edition.
+State on 28 December 2026: **submitted by the owner, in certification** (package
+2.0.0, Store ID 9MX8C4Q7RPVR). Microsoft names a few hours to three business
+days. After that it is published only when the owner presses "Publish now". A
+trial package runs on the second PC. The installer on GitHub stays as it is;
+this is a second edition.
 
 ## Why a package (MSIX)
 
@@ -87,7 +90,7 @@ Get-AppxPackage nottee.trial | Remove-AppxPackage
    `app/store/identity.json`; a test checks them against each other.
 2. **Done:** `app/store/parts.json` names the official Node.js and Python with
    their checksums; both licences are in the package.
-3. The app's privacy policy (`docs/guide/privacy.html#app-policy`) is written.
-   It has to be online before the submission.
+3. The app's privacy policy (`docs/guide/privacy.html#app-policy`) is
+   online. **Done.**
 4. **Done:** `app/store/listing/` has the texts and pictures.
-5. A real call first.
+5. A real call, before the owner presses "Publish now".

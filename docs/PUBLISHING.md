@@ -175,8 +175,10 @@ website's front page, `addExtension()` in `server/public/app.js`).
 Written on 28 December 2026 from Microsoft's pages (links at the end). The owner
 made the draft that day; its id is `obooobmhjaajmhdkjkeagghkmfmphbdp` ("CRX ID" on the
 page "Extension overview"), and nottee takes it since 2.0.1. Publish the draft
-only after nottee 2.0.1 is out.
-Never discard that draft: a new one could get another id. The package is the one for the Chrome Web Store,
+only after nottee 2.0.1 is out (it is, since 28 December 2026).
+**Submitted by the owner on 28 December 2026** (version 1.4.2), in review.
+Never delete the item: a new one could get another id. Once it is live, name its
+address in the README, the guide and nottee, and try it with an installed nottee. The package is the one for the Chrome Web Store,
 `extension\dist\nottee-chromium-<version>.zip`.
 
 **The order matters.** Edge starts nottee's connector only for an extension
