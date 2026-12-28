@@ -13,7 +13,7 @@ for Mozilla; **live in the Chrome Web Store** with version 1.4.2
 | Browser | Today | After publishing |
 | --- | --- | --- |
 | Chrome, Brave | Developer mode, Load unpacked, pick the folder | One click on "Add to Chrome" on the store page. Brave installs from the Chrome Web Store too. |
-| Edge | The same three steps | Edge can install from the Chrome Web Store after allowing other stores once. Its own store (Edge Add-ons) is a separate submission and is not covered here. |
+| Edge | The same three steps | Edge can install from the Chrome Web Store after allowing other stores once. Its own store is a separate submission: see "Microsoft Edge Add-ons" below. |
 | Firefox | A temporary add-on that Firefox forgets when it closes | A signed file that stays installed. One click on "Add". |
 
 Updates also arrive by themselves from the stores.
@@ -169,6 +169,40 @@ later when a person reviews it. Its address is
 the guide and the website name since 1.9.0, with a note that Mozilla is still
 reviewing it. Once it is out, take that note away (README, the guide, the
 website's front page, `addExtension()` in `server/public/app.js`).
+
+## Microsoft Edge Add-ons
+
+Written on 28 December 2026 from Microsoft's pages (links at the end). Not
+submitted yet. The package is the one for the Chrome Web Store,
+`extension\dist\nottee-chromium-<version>.zip`.
+
+**The order matters.** Edge starts nottee's connector only for an extension
+whose id is in `connector/chromium.json`, and the store's id is known only
+after the item exists:
+
+1. Join the Microsoft Edge program in Partner Center (Account settings,
+   Programs, Microsoft Edge, "Get started"). No registration fee. An account for
+   Windows apps is not enough by itself.
+2. Edge workspace, "Create new extension", upload the package. Do not publish.
+3. Add the id Partner Center shows for the extension to `connector/chromium.json`
+   and to the hub test, and release a nottee with it.
+4. Fill in the form, name that nottee version in the notes, and publish.
+   Microsoft says that the check takes up to seven business days.
+
+**Form entries.** Texts not named here are those for the Chrome Web Store below.
+
+| Page | Entry |
+| --- | --- |
+| Availability | Public, all markets |
+| Properties | Website `https://nottee.nikz.in/`, support `https://github.com/nikhiljohn10/nottee/issues`, no mature content |
+| Privacy | Single purpose, justifications and data usage as below; remote code: No; policy `https://nottee.nikz.in/guide/privacy.html#policy` |
+| Store listing | The detailed description; name and short description come from the manifest |
+| Logo | `extension/store/edge-logo-300.png` (300x300) |
+| Tiles | `chrome-tile-small.png` (440x280), `chrome-tile-marquee.png` (1400x560) |
+| Screenshots | `chrome-1-transcript.png`, `chrome-2-popup.png`, `chrome-3-speakers.png` (1280x800) |
+| Search terms | google meet transcript, meet captions, meeting transcription, meeting notes, meeting minutes, local transcripts, offline transcription |
+
+At most 7 search terms, 30 characters each and 21 words together.
 
 ## Texts for the Chrome Web Store
 
@@ -343,6 +377,9 @@ These are not built. They need the extension id and the signed file.
   [review process](https://developer.chrome.com/docs/webstore/review-process),
   [privacy policy rules](https://developer.chrome.com/docs/webstore/program-policies/privacy),
   [installing from the registry](https://developer.chrome.com/docs/extensions/how-to/distribute/install-extensions)
+- Microsoft Edge: [publishing](https://learn.microsoft.com/en-us/microsoft-edge/extensions/publish/publish-extension),
+  [developer account](https://learn.microsoft.com/en-us/microsoft-edge/extensions/publish/create-dev-account),
+  [porting from Chrome](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/port-chrome-extension)
 - Chrome 137 and `--load-extension`:
   [announcement](https://groups.google.com/a/chromium.org/g/chromium-extensions/c/1-g8EFx2BBY)
 - Firefox: [signing and distribution](https://extensionworkshop.com/documentation/publish/signing-and-distribution-overview/),

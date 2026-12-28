@@ -12,7 +12,15 @@ import time
 
 import numpy as np
 
-from .common import TARGET_RATE, add_nvidia_dll_dirs, log, query_gpu, stub_mode, whisper_dir
+from .common import (
+    TARGET_RATE,
+    add_nvidia_dll_dirs,
+    log,
+    nvidia_libraries_there,
+    query_gpu,
+    stub_mode,
+    whisper_dir,
+)
 
 
 class Transcriber:
@@ -44,6 +52,12 @@ class Transcriber:
             attempts.append(("cuda", "float32"))
         if query_gpu() is None:  # no NVIDIA card: nothing went wrong, so no note
             attempts = []
+        elif not nvidia_libraries_there():
+            attempts = []
+            self.notes.append(
+                "This PC has an NVIDIA graphics card, but the engine was set up without it, so the processor "
+                "wrote this. In Settings, under Engine and updates, press Repair engine to use the card."
+            )
         attempts.append(("cpu", "int8"))
         last = None
         for device, compute in attempts:
@@ -65,6 +79,11 @@ class Transcriber:
             except Exception as error:
                 last = f"{type(error).__name__}: {error}"
                 log(f"Whisper failed on {device}/{compute}: {last}")
+        if last and last.startswith("MemoryError"):
+            raise RuntimeError(
+                "This PC had not enough free memory for the speech model. Close programs you do not need, "
+                "then press Transcribe again. The recording is safe."
+            )
         raise RuntimeError(f"Whisper could not be loaded: {last}")
 
     def transcribe(

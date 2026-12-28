@@ -1431,6 +1431,18 @@ class NoGraphicsCardTests(unittest.TestCase):
         self.assertLess(setup.index("if errorlevel 3 goto no_nvidia"), setup.index("if errorlevel 1 goto fail"))
 
     def test_whisper_does_not_try_the_card(self):
+        tried, notes = self.load_whisper(card=False, libraries=False)
+        self.assertEqual((tried, notes), ([("cpu", "int8")], []))
+
+    def test_a_card_added_after_the_setup(self):
+        """NVIDIA's libraries are missing: the processor writes, and says why."""
+        tried, notes = self.load_whisper(card=True, libraries=False)
+        self.assertEqual(tried, [("cpu", "int8")])
+        self.assertIn("Repair engine", notes[0])
+        tried, notes = self.load_whisper(card=True, libraries=True)
+        self.assertEqual((tried, notes), ([("cuda", "int8")], []))
+
+    def load_whisper(self, card, libraries):
         from nottee_engine import transcriber
 
         tried = []
@@ -1443,15 +1455,15 @@ class NoGraphicsCardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / "model.bin").write_bytes(b"x")
             with (
-                mock.patch.dict(os.environ, {"NOTTEE_NO_GPU": "1"}),
+                mock.patch.object(transcriber, "query_gpu", return_value={"name": "a card"} if card else None),
+                mock.patch.object(transcriber, "nvidia_libraries_there", return_value=libraries),
                 mock.patch.dict(sys.modules, {"faster_whisper": types.SimpleNamespace(WhisperModel=Model)}),
                 mock.patch.object(transcriber, "stub_mode", return_value=False),
                 mock.patch.object(transcriber, "whisper_dir", return_value=Path(folder)),
             ):
                 whisper = transcriber.Transcriber()
                 whisper.load()
-        self.assertEqual(tried, [("cpu", "int8")])
-        self.assertEqual(whisper.notes, [])
+        return tried, whisper.notes
 
 
 class SetupModelsTests(unittest.TestCase):

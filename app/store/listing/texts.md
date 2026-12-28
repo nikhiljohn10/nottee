@@ -56,6 +56,6 @@ To test recording (downloads about 3 GB, or 1.7 GB without an NVIDIA graphics ca
 2. Play any video with speech, press "Record now", and press "Stop recording" after about a minute.
 3. The transcript appears when it is ready. Without an NVIDIA graphics card it takes longer. No graphics card, driver or other program has to be installed first.
 
-To test with Google Meet: add the extension "nottee: Google Meet transcripts" from the Chrome Web Store (https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk). In nottee open Settings, Connections, and press "Show a code". Click the nottee button in Chrome and paste the code. Then join a call.
+To test with Google Meet: add the extension "nottee: Google Meet transcripts" from the Chrome Web Store (https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk). In nottee open Settings, Connections, and press "Show a code". Click the nottee button in Chrome and paste the code under "Pairing code". The extension first says that it found no installed nottee; that is normal for nottee from the Store. Then join a call.
 
 nottee closes to the icon next to the clock. "Quit" in that icon's menu ends it. The downloads are the engine's packages and speech models named in dependencies.json; they add no functions beyond recording and transcription.

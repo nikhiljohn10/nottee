@@ -101,6 +101,13 @@ def nvidia_dll_dirs() -> list[Path]:
     return sorted({f.parent for f in base.rglob("*.dll")})
 
 
+def nvidia_libraries_there() -> bool:
+    """False when the engine was set up on a PC without an NVIDIA card. Whisper
+    would load on a card added later and fail only at the first sentence."""
+    names = {f.name.lower() for d in nvidia_dll_dirs() for f in d.glob("*.dll")}
+    return {"cublas64_12.dll", "cudnn64_9.dll"} <= names
+
+
 def add_nvidia_dll_dirs() -> None:
     """cuBLAS and cuDNN live inside site-packages, where Windows does not look.
     Must run before CTranslate2 is imported."""

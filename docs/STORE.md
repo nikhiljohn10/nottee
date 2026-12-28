@@ -63,6 +63,12 @@ Get-AppxPackage nottee.trial | Remove-AppxPackage
 - The same with the graphics card hidden (`NOTTEE_NO_GPU=1`): the setup leaves
   NVIDIA's packages out (684 MB in place of about 3 GB), and the processor (Intel
   i5-12400F) had the text of a 45-second meeting 53 seconds after its end.
+- A test browser paired with the trial by code, without a connector, and a
+  simulated Google Meet call that started the recording by itself. Its
+  transcript was there 44 seconds after the recording began, on the graphics
+  card, after "Repair engine" had added NVIDIA's packages to an engine set up
+  without them.
+- Memory: loading the model on the processor takes 5.1 GB at the peak (measured).
 - The trial removed and registered again with its data kept: the engine and the
   meetings were still there.
 - Two editions on one port: the message.
@@ -72,7 +78,6 @@ Get-AppxPackage nottee.trial | Remove-AppxPackage
 - Real sound: what the computer plays, the microphone, and Windows' question for it.
 - An update of the package by the Store.
 - A PC that has none of the C++ libraries, no NVIDIA card or little memory.
-- A browser really paired with the trial.
 - Windows 10, Windows' own certification kit, a package from the Store.
 
 ## Still needed

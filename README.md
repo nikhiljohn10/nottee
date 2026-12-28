@@ -470,7 +470,7 @@ What it does:
 You need Windows 10 or 11, an NVIDIA graphics card with a current driver, and
 [Python 3.11 (64-bit)](https://www.python.org/downloads/release/python-3119/).
 Without a usable NVIDIA card it still works, but Whisper then runs on the
-processor and is much slower.
+processor, is much slower, and needs about 5 GB of free memory while it runs.
 
 1. Start nottee and press **Install engine** on its first page (later: in
    Settings, under Engine and updates).

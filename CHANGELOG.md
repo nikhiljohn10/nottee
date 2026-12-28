@@ -13,7 +13,10 @@ with what was measured and verified, are under "As built" in
 - **The recording engine can be set up on a PC without an NVIDIA graphics card.**
   Until now its setup stopped there, although nottee can transcribe on the
   processor. That is slower. NVIDIA's packages are then left out, which saves
-  1.3 GB.
+  1.3 GB. A card that is added later is used after "Repair engine"; until then
+  the processor goes on writing.
+- When a PC has not enough free memory for the speech model, nottee says that in
+  plain words. On the processor, loading it takes about 5 GB for a moment.
 
 ### Changed
 - When another nottee of this PC already runs, the window says so and what to
