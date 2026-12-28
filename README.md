@@ -354,7 +354,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.15.2.exe` installs nottee like any other
+`app\installer\out\nottee-setup-2.0.0.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -662,6 +662,9 @@ Tested on this project's target PC (Windows 10, GTX 1080 Ti):
   on a copy of its recording. It showed that echo removal had done nothing
   there, and why; with the fix the echo goes down by about 22 dB on that
   copy. The numbers are in `docs/REVIEW-2026-12-24.md`.
+- On copies of that meeting and of a second real one (39 minutes): how often
+  words of the others stand in your lines. 15 of 1,776 words and none of 447,
+  counted by a program and not by ear.
 - Following a changed output device and finding a microphone again: with
   simulated devices, and on the real loopback device with a pretended change.
 
@@ -772,7 +775,7 @@ docs/        index.html, guide/, assets/: the website (GitHub Pages serves this 
              RESEARCH.md: how Carly does it, the options, and why nottee is built this way
              PLAN-v2.md: the plan for local recording, Whisper and speaker recognition,
              and what was built and verified, version by version
-             PLAN-2.0.md: the same for release 2.0 (versions 1.10 to 1.15)
+             PLAN-2.0.md: the same for release 2.0 (versions 1.10 to 1.15, published as 2.0.0)
              REVIEW-2026-12-24.md: the code review, its fixes and the measurements
              PUBLISHING.md: how to put the extension in the browser stores
              TEST-AUDIO.md: free recordings on the web for testing

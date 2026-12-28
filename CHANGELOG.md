@@ -9,6 +9,50 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 2.0.0 - 2026-12-28
+
+### In short
+The first release since 1.9.2. It gives nottee a new window and holds every
+change of the versions 1.9.3 to 1.15.2 below, which were not published. Your
+meetings, settings and names stay as they are. The number says that the window
+is new; nothing about your files has changed.
+
+### Added
+- **A new page for a meeting, in three parts:** the waveform, analysis and
+  details below it, and the text at the right. You set the sizes.
+- **Three texts of one meeting:** Final (with your corrections, names and trim),
+  Transcribed (what Whisper wrote) and Captions (what Google Meet showed).
+- **A small strip while nottee records** stays in front of other windows, with
+  the sound of both sides, the time, every warning, Mark and Stop.
+- **Mark this moment** with a button or a key of your choice. It becomes a
+  highlight in the transcript.
+- **Menus on the right mouse button** for the waveform, a line, a speaker, a
+  meeting in the list and every other place.
+- **Split a recording** when two meetings ended up in one, without losing sound
+  quality, and put it back together if you change your mind.
+- **Import a sound or video file** and have it transcribed like a meeting.
+- **Find in a meeting** (Ctrl+F), **undo** for names and lines (Ctrl+Z), and
+  **several meetings at once** in the list.
+- **Light or dark, text size, less motion,** and colours for colour-blind
+  readers, in Settings, Appearance.
+
+### Fixed
+- **Transcripts that lost text.** The list of names made Whisper leave out more
+  than half of the talk in one real meeting. If your names list was filled in,
+  use **Transcribe again** on meetings from 1.9.2 or earlier.
+- **Other people's words in your lines,** and lost ends of your sentences, when
+  you use loudspeakers. It can still happen now and then. "Transcribe again" helps older
+  meetings here too.
+- **Deleting a person** now also removes their voice samples from the meetings
+  where they were named.
+- A recording started with "Record now" goes on after nottee's background
+  program died and was started again.
+
+### Know before you update
+- The new window was tried on simulated meetings, not on a real call. What was
+  tested and what was not is in the
+  [README](https://github.com/nikhiljohn10/nottee#what-has-been-tested-and-what-has-not).
+
 ## 1.15.2 - 2026-12-28
 
 ### Fixed

@@ -556,7 +556,8 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   `scripts/release-notes.js` stops it unless the tag, `package.json`,
   `app/nottee.csproj` and `CHANGELOG.md` name the same version. Pushing a
   tag is publishing: never push one without the owner saying so.
-  Published up to 1.9.2; everything from 1.9.3 on is only on this PC until 2.0.0.
+  Published up to 1.9.2. 2.0.0 is prepared (28 December 2026) and holds everything
+  from 1.9.3 on; it is only on this PC until the owner says to push and tag it.
 - The owner prefers that you decide and move on. State the choice and the
   reason in one line instead of asking, unless the choice risks their data or
   cannot be undone.
