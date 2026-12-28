@@ -38,6 +38,8 @@ process.env.NOTTEE_V2_POLL_MS = '100';
 process.env.NOTTEE_V2_RECOVER_MS = '300';
 process.env.NOTTEE_JOB_STALL_S = '6'; // a transcription without progress for 6 s counts as stuck
 
+const CUT_OFF = '20260301-1000-manual-aaaa';
+const ABANDONED = '20260301-0900-manual-bbbb';
 let hub;
 let fixture;
 
@@ -69,13 +71,14 @@ const stored = (id) => JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'meetin
 // A meeting as the extension reports it: live first, then ended, with the
 // captions Meet showed. Caption times are placed as if the fake recording had
 // run in real time.
-async function runMeeting(id, { captions = true, seconds = 60 } = {}) {
+async function runMeeting(id, { captions = true, seconds = 60, during = null } = {}) {
   const startedAt = new Date().toISOString();
   await call('PUT', `/api/ingest/${id}`, { code: 'abc-defg-hij', title: `Meeting ${id.slice(-4)}`, startedAt, status: 'live', entries: [] });
   await waitFor(async () => {
     const s = (await call('GET', '/api/v2/status')).json;
     return s.recording && s.recording.meetingId === id && s.recording.status && s.recording.status.elapsedS >= seconds;
   }, `the recording of ${id} to reach ${seconds} s`);
+  if (during) await during();
   if (captions) {
     // While the meeting runs, Meet's captions are the live view.
     await call('PUT', `/api/ingest/${id}`, { startedAt, status: 'live', entries: [{ seq: 900, speaker: 'You', text: 'live caption', at: new Date().toISOString() }] });
@@ -111,6 +114,16 @@ test.before(async () => {
   const built = spawnSync(PYTHON, [path.join(__dirname, 'v2', 'make_meeting.py'), speech, fake], { encoding: 'utf8' });
   assert.equal(built.status, 0, built.stderr);
   fixture = JSON.parse(fs.readFileSync(path.join(fake, 'meeting.json'), 'utf8'));
+  // Two recordings a hub left behind when it died: one just now, one long ago.
+  fs.mkdirSync(path.join(tmp, 'data', 'meetings'), { recursive: true });
+  for (const [id, minutes] of [[CUT_OFF, 0], [ABANDONED, 60]]) {
+    const at = new Date(Date.now() - minutes * 60000);
+    const dir = path.join(tmp, 'data', 'audio', id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'recording.json'), '{}');
+    fs.utimesSync(path.join(dir, 'recording.json'), at, at);
+    fs.writeFileSync(path.join(tmp, 'data', 'meetings', `${id}.json`), JSON.stringify({ id, title: 'Cut off', platform: 'manual', status: 'live', createdAt: at, startedAt: at, updatedAt: at, entries: [], speakerAliases: {}, audio: { startedAt: at, sampleRate: 16000 }, v2: { state: 'recording' } }));
+  }
   const { createHub } = require('../server/index.js');
   hub = createHub();
   await new Promise((resolve) => hub.server.listen(PORT, '127.0.0.1', resolve));
@@ -137,6 +150,13 @@ v2test('the hub starts the engine by itself, and only the hub can talk to it', a
   const devices = (await call('GET', '/api/v2/devices')).json;
   assert.equal(devices.mic.length, 1);
   assert.equal(devices.system.length, 1);
+});
+
+v2test('a recording started by hand goes on after the hub died, and an abandoned one is closed', async () => {
+  await waitFor(async () => { const s = (await call('GET', '/api/v2/status')).json; return s.recording && s.recording.meetingId === CUT_OFF && s.recording.status; }, 'the recording to go on');
+  await waitFor(async () => stored(ABANDONED).status === 'ended', 'the abandoned one to be closed');
+  assert.equal((await call('POST', '/api/v2/record/stop', {})).status, 200);
+  await waitFor(async () => { const v = await view(CUT_OFF); return ['done', 'recorded', 'not-recorded'].includes(v.v2.state) && !(await call('GET', '/api/v2/status')).json.recording; }, 'it to be stopped');
 });
 
 let first;
@@ -170,6 +190,35 @@ v2test('a meeting is recorded on two tracks and transcribed when it ends', async
   assert.ok(theirs.length >= 6);
   assert.ok(first.clusters.length >= 1);
   assert.match(theirs[0].speaker, /^Speaker \d+$/);
+});
+
+v2test('a moment marked during the recording becomes a highlight, and the live levels are handed out', async () => {
+  assert.equal((await call('POST', '/api/v2/record/mark', {})).status, 409, 'nothing is being recorded');
+  const id = '20260302-1030-abc-defg-hij-mark';
+  let marked;
+  await runMeeting(id, { captions: false, during: async () => {
+    marked = (await call('POST', '/api/v2/record/mark', {})).json;
+    const { recording, window } = (await call('GET', '/api/v2/status')).json;
+    assert.equal(recording.marks, 1);
+    assert.deepEqual(window, { recording: 'mini', markKey: '' });
+    const { mic, system } = recording.status.tracks;
+    for (const track of [mic, system]) {
+      assert.equal(track.recent.length, 100, 'the newest 4 seconds');
+      assert.ok(track.peaks >= 59 * 25, `${track.peaks} levels`);
+      assert.ok(track.recent.every((v) => Number.isInteger(v) && v >= 0 && v <= 255));
+    }
+  } });
+  const meeting = stored(id);
+  assert.equal(meeting.moments.length, 1);
+  assert.ok(Math.abs(meeting.moments[0].t - marked.t) < 0.01 && marked.t >= 60);
+  assert.equal(meeting.highlights.length, 1);
+  const [mark] = meeting.highlights;
+  assert.equal(mark.kind, 'star');
+  assert.equal(mark.note, 'Marked during the meeting');
+  // The nearest line, or with none within 15 seconds the moment itself.
+  const near = meeting.segments.map((s) => Math.max(s.start - (marked.t - 1), marked.t - 1 - s.end, 0));
+  if (Math.min(...near) < 15) assert.ok(meeting.segments.some((s, i) => s.start === mark.start && s.end === mark.end && near[i] === Math.min(...near)));
+  else assert.equal(mark.start, marked.t - 1);
 });
 
 v2test('the waveform and the audio can be fetched, with byte ranges', async () => {

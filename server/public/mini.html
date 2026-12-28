@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en" class="mini">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>● REC nottee</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div id="strip" class="strip">
+    <div class="strip-name" aria-hidden="true"><span>nottee</span></div>
+    <div class="strip-body">
+      <div class="strip-row">
+        <span class="livedot" aria-hidden="true"></span>
+        <span id="title" class="strip-title"></span>
+        <span id="said" class="strip-said" role="status"></span>
+        <span id="time" class="strip-time"></span>
+        <button id="mark" type="button" title="Mark this moment: it becomes a highlight in the transcript">Mark</button>
+        <button id="stop" type="button" title="Stop the recording">Stop</button>
+        <button id="whole" type="button" class="strip-icon" title="Show the whole window" aria-label="Show the whole window">
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M9.5 2.5h4v4M13.5 2.5l-5 5M6.5 13.5h-4v-4M2.5 13.5l5-5"/></svg>
+        </button>
+      </div>
+      <canvas id="wave" class="strip-wave" role="img" aria-label="The sound being recorded: you above the line, the others below it"></canvas>
+      <div id="warnings" class="strip-warn" role="alert" hidden></div>
+    </div>
+  </div>
+  <script src="/mini.js" type="module"></script>
+</body>
+</html>

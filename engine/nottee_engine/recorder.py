@@ -21,6 +21,7 @@ from .common import TARGET_RATE, db, log, read_json, write_json_atomic
 
 PEAKS_PER_SECOND = 25
 PEAK_BLOCK = TARGET_RATE // PEAKS_PER_SECOND
+RECENT_PEAKS = 4 * PEAKS_PER_SECOND  # how many the status hands out, for the live waveform
 SIGNAL_DB = -50.0  # a block louder than this counts as sound
 SILENT_AFTER_S = 60.0  # warn when a track had no sound in its first minute
 # Warn when the computer's sound was there and then stays away this long. When
@@ -623,6 +624,10 @@ class Recorder:
                     "heard": track.heard_at is not None,
                     "gaps": track.gaps,
                     "followed": track.followed,
+                    # The newest levels (0..255) and how many there are in all,
+                    # so that a reader sees which of them are new to it.
+                    "recent": [v >> 7 for v in track.peaks[-RECENT_PEAKS:]],
+                    "peaks": len(track.peaks),
                 }
                 label = "microphone" if name == "mic" else "computer sound"
                 if track.state == "absent":

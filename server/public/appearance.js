@@ -8,10 +8,11 @@ const THEMES = [['system', 'As Windows'], ['light', 'Light'], ['dark', 'Dark']];
 const SIZES = [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large'], ['larger', 'Larger']];
 const MOTION = [['system', 'As Windows'], ['less', 'Less: nothing pulses or glides']];
 const COLORS = [['usual', 'Usual'], ['safe', 'For colour-blind readers']];
+const RECORDING = [['mini', 'Becomes a small strip'], ['whole', 'Stays as it is']];
 const host = window.chrome && window.chrome.webview;
 
 let ctx;
-let look = { theme: 'system', textSize: 'normal', motion: 'system', colors: 'usual', layout: {} };
+let look = { theme: 'system', textSize: 'normal', motion: 'system', colors: 'usual', recording: 'mini', markKey: '', layout: {} };
 
 export const themes = () => THEMES;
 export const current = () => ({ ...look });
@@ -30,7 +31,7 @@ function show() {
     button.title = `Theme: ${name}. Press for ${next.toLowerCase()}.`;
     button.setAttribute('aria-label', button.title);
   }
-  for (const [id, key] of [['look-theme', 'theme'], ['look-size', 'textSize'], ['look-motion', 'motion'], ['look-colors', 'colors']]) {
+  for (const [id, key] of [['look-theme', 'theme'], ['look-size', 'textSize'], ['look-motion', 'motion'], ['look-colors', 'colors'], ['look-recording', 'recording'], ['look-key', 'markKey']]) {
     const field = document.getElementById(id);
     if (field && field.value !== look[key]) field.value = look[key];
   }
@@ -77,6 +78,22 @@ export function init(context) {
   show();
 }
 
+// The field for the key that marks a moment: it takes the keys pressed in it.
+function keyField() {
+  const { h } = ctx;
+  const field = h('input', { id: 'look-key', type: 'text', readonly: true, value: look.markKey, placeholder: 'None', onkeydown: (event) => {
+    if (event.key === 'Tab' || event.key === 'Escape') return;
+    event.preventDefault();
+    if (event.key === 'Backspace' || event.key === 'Delete') { choose({ markKey: '' }); return; }
+    const name = /^(?:Key|Digit)(.)$/.exec(event.code);
+    const key = name ? name[1] : /^F\d+$/.test(event.key) ? event.key : '';
+    if (!key) return;   // Ctrl, Alt or Shift alone: the rest follows
+    if (!event.ctrlKey && !event.altKey && key.length === 1) { ctx.toast('Hold Ctrl or Alt as well: the key counts in every program.'); return; }
+    choose({ markKey: `${event.ctrlKey ? 'Ctrl+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey ? 'Shift+' : ''}${key}` });
+  } });
+  return h('div', { class: 'key-field' }, field, h('button', { class: 'btn', type: 'button', text: 'No key', onclick: () => choose({ markKey: '' }) }));
+}
+
 // The Appearance tab of Settings.
 export function section() {
   const { h } = ctx;
@@ -91,5 +108,9 @@ export function section() {
       field('look-size', 'Text size', 'Makes everything in the window smaller or larger.', list('look-size', 'textSize', SIZES)),
       field('look-colors', 'Colours of speakers', 'The second set can be told apart with red, green or blue blindness too. It colours the waveform, the names and the marked lines.', list('look-colors', 'colors', COLORS)),
       field('look-motion', 'Motion', 'Windows has its own switch for this: Settings, Ease of Access, Display, “Show animations in Windows”.', list('look-motion', 'motion', MOTION))),
+    h('h3', { text: 'While a recording runs' }),
+    h('div', { class: 'fields' },
+      field('look-recording', 'The window', 'The strip stays in front of other windows and shows the sound, the time and every warning. Only in the nottee app, and only when its window is open.', list('look-recording', 'recording', RECORDING)),
+      field('look-key', 'Key for “Mark this moment”', 'Works in every program while nottee records, for example Ctrl+Alt+M. Click the field and press the keys. Only in the nottee app.', keyField())),
   ];
 }

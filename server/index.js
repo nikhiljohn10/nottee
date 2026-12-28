@@ -557,6 +557,11 @@ function createHub() {
         if (values.includes(patch.appearance[key])) look[key] = patch.appearance[key];
         else errors.push(`"${String(patch.appearance[key]).slice(0, 40)}" is not a choice for ${key}.`);
       }
+      const { markKey } = patch.appearance;
+      if (typeof markKey === 'string') {
+        if (markKey === '' || configFile.MARK_KEY.test(markKey)) look.markKey = markKey;
+        else errors.push('Choose a key with Ctrl or Alt, or one of F1 to F11.');
+      }
       // The sizes of the meeting page: each on its own, so that moving one
       // divider does not write the other one.
       if (patch.appearance.layout && typeof patch.appearance.layout === 'object') {

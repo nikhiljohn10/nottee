@@ -22,6 +22,9 @@ public sealed record HubStatus(HubKind Kind, string Headline, string Detail, boo
     public string RecordingId { get; init; } = "";
     // The recorder's warnings, one per line: its code, a tab, its text.
     public string Warnings { get; init; } = "";
+    // The owner's choices for the time of a recording (Settings, Appearance).
+    public bool Shrink { get; init; } = true;
+    public string MarkKey { get; init; } = "";
     // True for every status the hub itself gave.
     public bool Up => Kind != HubKind.Starting && Kind != HubKind.Down;
 }
@@ -309,6 +312,8 @@ public sealed class Hub
             }
             using var v2 = JsonDocument.Parse(await _http.GetStringAsync("/api/v2/status", _stop.Token));
             var status = Describe(v2.RootElement);
+            if (v2.RootElement.TryGetProperty("window", out var choices))
+                status = status with { Shrink = Text(choices, "recording") != "whole", MarkKey = Text(choices, "markKey") };
             // Never silently: with the window closed, the tray icon says when a
             // meeting is not recorded because the browser is not connected.
             if (status.Kind == HubKind.Idle)
@@ -403,6 +408,17 @@ public sealed class Hub
             return url.StartsWith(_paths.BaseUrl + "/enter?code=", StringComparison.Ordinal) ? url : "";
         }
         catch { return ""; }
+    }
+
+    public async Task<string> MarkMomentAsync()
+    {
+        try
+        {
+            using var content = new StringContent("{}", Encoding.UTF8, "application/json");
+            using var res = await _http.PostAsync("/api/v2/record/mark", content);
+            return res.IsSuccessStatusCode ? "" : $"The moment could not be marked (answer {(int)res.StatusCode}).";
+        }
+        catch (Exception ex) { return "The moment could not be marked: " + ex.Message; }
     }
 
     public async Task<string> StopRecordingAsync()

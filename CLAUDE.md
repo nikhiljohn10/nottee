@@ -96,6 +96,7 @@ server/public/appearance.js   those choices: the theme button, the Appearance ta
 server/public/menu.js    the menus of the right mouse button, for every place
 server/public/reader-menus.js   the menus of a recorded meeting's page (those of the other
                     places are at the end of app.js)
+server/public/mini.html, mini.js   the page of the strip the app shows while recording
 server/public/colors.js   the two sets of colours for speakers and marks
 server/public/meet.js    the frame of a meeting's page, for both readers: the three parts,
                     their dividers, the tabs of the text, what scrolls
@@ -135,7 +136,8 @@ test/site.test.js   links, anchors and pictures of the website; one navigation
 app/                the Windows app (C#, WinUI 3): Program.cs (one app per port),
                     Paths.cs, Hub.cs (hub child process, status, restart),
                     App.xaml.cs (tray icon, menu, notifications, self-test),
-                    MainWindow.xaml(.cs) (the web GUI in WebView2), TrayIcons.cs,
+                    MainWindow.xaml(.cs) (the web GUI in WebView2), MiniWindow.cs (the
+                    strip while recording), MarkKey.cs (the key that marks a moment), TrayIcons.cs,
                     Autostart.cs, Log.cs, build.cmd, nuget.config
 app/.packages/, app/bin/, app/obj/, app/dist/   gitignored; dist holds nottee.exe
 dependencies.json   the public list of everything nottee downloads or expects on
@@ -420,6 +422,16 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 - `PaintFrame()` in `MainWindow.xaml.cs` repeats four colours of `app.css`
   (`--paper`, `--ink`, `--muted`, `--line`) for the window's buttons and border.
   Change them in both places.
+- **The strip** (`MiniWindow.cs`) is a second window with the hub's page
+  `mini.html`; the big window is only hidden, so nothing typed in it is lost.
+  `FollowRecording()` in `App.xaml.cs` decides once for each recording. It must
+  show every warning of the recorder and a hub that does not answer. Its glass
+  (`Surface()`) needs three things: the controller told that the window is
+  active, a transparent page, and `DropGlass()` before the window closes (else
+  the app crashes). `.mini.glass .strip` in `app.css` keeps 68% of the paper so
+  that text can be read over anything: do not lower it. Its menu is the one menu
+  drawn by the app, because it does not fit into the strip.
+- **The key that marks a moment** is held only while a recording runs.
 - **The splash screen** (`Splash` in `MainWindow.xaml`) shows from the start
   until the page says that it has drawn itself (`drawn()` in `frame.js`), at
   most 8 seconds after the page was loaded, and never in front of an error
@@ -565,6 +577,10 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
   page, as a temporary add-on.
 
 **Can be done without a call.**
+- Release 2.0, phase 4 (the strip): the look of the glass (the trial of
+  28 December 2026 could not be photographed, a screen saver was on), a real
+  call, dragging with a mouse, the key on a real keyboard, two screens,
+  Windows 11.
 - Release 2.0, phase 3 (the menus) in the app's window and on a real meeting;
   exporting the audio from the list with a running engine.
 - Release 2.0, phase 2 (the page of a meeting in three parts) in the app's
@@ -755,6 +771,13 @@ could read it before.
   `done` (a time) is only for an action item or a question, written by
   `setHighlightDone()`; a mark that changes its kind starts open again. The
   Actions page reads all of them through `allHighlights()`.
+- **Marked moments.** `meeting.moments` (`t` in seconds on the recording's
+  clock, `at`, `placed`) is written only by `markMoment()` in `server/v2.js`
+  during a recording. `placeMoments()` turns each into one highlight when a
+  transcript arrives, once (`placed`), and never replaces a mark of the owner.
+- **Live levels.** `/record/status` hands out the newest levels of each track
+  (`recent`, `peaks`). They are read from the list the recorder keeps anyway;
+  add nothing to the capture loop for a picture.
 - **Export audio** makes a new file and never touches the recording. The
   engine writes it to `data/exports` in a process of its own (`clip.py`);
   the hub serves it under a random name and removes it after 15 minutes,

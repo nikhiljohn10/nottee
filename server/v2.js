@@ -687,6 +687,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       m.echo = { ...result.echo, droppedLines: result.droppedEchoLines || 0 };
       m.transcriptSource = 'whisper';
       m.matchedRev = rev;
+      placeMoments(m);
       if (result.durationMs && m.audio) m.audio.durationMs = result.durationMs;
       const hints = v2view.captionHints(m);
       for (const [key, name] of Object.entries(hints)) if (m.clusters[key]) m.clusters[key].captionHint = name;
@@ -796,9 +797,24 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   // After the engine comes up: carry on with meetings that were recorded but
   // never transcribed (the hub was closed before it got to them).
+  // The hub died in the middle of a recording and is back. A Meet call goes
+  // on by itself, because the browser keeps reporting it; for one started with
+  // "Record now" nobody does. It goes on when its sound files were written to
+  // within the last two minutes. An older one is closed as abandoned.
+  function resumeRecording(summary) {
+    if (summary.v2.state !== 'recording' || recording.id === summary.id) return;
+    const meeting = store.get(summary.id);
+    if (!meeting || meeting.platform !== 'manual') return;
+    let last = 0;
+    try { for (const name of fs.readdirSync(audioDir(summary.id))) last = Math.max(last, fs.statSync(path.join(audioDir(summary.id), name)).mtimeMs); } catch { /* no sound yet */ }
+    if (Date.now() - last < 120000) startRecording(summary.id).catch(() => {});
+    else store.update(summary.id, { status: 'ended' });
+  }
+
   function resumePending() {
     for (const summary of store.list()) {
-      if (!summary.v2 || summary.status === 'live') continue;
+      if (!summary.v2) continue;
+      if (summary.status === 'live') { resumeRecording(summary); continue; }
       // This runs when an engine has just started: it has no jobs yet, so
       // anything still listed here belongs to an engine that is gone.
       jobs.delete(summary.id);
@@ -924,6 +940,50 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     });
     // The Markdown copy lists the highlights: refresh the copy in Drive.
     onTranscribed(id);
+  }
+
+  // "Mark this moment" during a recording. There is no line yet to mark, so
+  // the second is kept on `meeting.moments`; placeMoments() makes a highlight
+  // of it as soon as there is a transcript.
+  async function markMoment() {
+    const id = recording.id;
+    if (!id) throw fail(409, 'Nothing is being recorded.');
+    // Asked anew: the last answer can be a second old.
+    let t = recording.status && recording.status.elapsedS;
+    try { t = (await call('GET', '/record/status')).elapsedS; } catch { /* the last known time has to do */ }
+    if (!Number.isFinite(t)) throw fail(503, 'The recording engine did not say how far the recording is. Try again.');
+    let count = 0;
+    mutate(id, (m) => {
+      m.moments = Array.isArray(m.moments) ? m.moments : [];
+      if (m.moments.length >= 500) throw fail(400, 'This recording has too many marks.');
+      m.moments.push({ t, at: new Date().toISOString() });
+      count = m.moments.length;
+    });
+    broadcast({ type: 'v2:marked', meetingId: id, t, count });
+    return { ok: true, id, t, count };
+  }
+
+  // A person marks a moment just after hearing it: the line is the one being
+  // said a second earlier, or the nearest within 15 seconds. A line that is
+  // marked already stays as it is. With no line near, the mark stands alone.
+  function placeMoments(m) {
+    const waiting = (Array.isArray(m.moments) ? m.moments : []).filter((one) => one && Number.isFinite(one.t) && !one.placed);
+    for (const moment of waiting) {
+      const t = Math.max(0, moment.t - 1);
+      let seg = null;
+      let best = 15;
+      for (const one of m.segments || []) {
+        const away = Math.max(one.start - t, t - one.end, 0);
+        if (away < best || (seg && away === best && one.start > seg.start)) { best = away; seg = one; }
+      }
+      moment.placed = true;
+      const list = v2view.highlightsOf(m);
+      if (seg && list.some((h) => v2view.highlightLine(m.segments, h) === seg)) continue;
+      const mark = { kind: 'star', note: 'Marked during the meeting', at: moment.at };
+      m.highlights = [...list, seg
+        ? { track: seg.track, start: seg.start, end: seg.end, ...mark, text: String(seg.text || '').slice(0, 4000) }
+        : { track: 'system', start: t, end: t + 1, ...mark, text: '(nothing was said here)' }].sort((a, b) => a.start - b.start);
+    }
   }
 
   // An action item that is done, or a question that was answered.
@@ -1299,6 +1359,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     // (by engine\setup.cmd run by hand; a setup started here starts it itself).
     if (engine.state === 'missing' && installed() && !closed && !setupRun.running) startEngine().catch(() => {});
     const live = recording.id ? store.index.get(recording.id) : null;
+    const look = configFile.appearanceOf(getConfig());
     return {
       setup: { running: setupRun.running, exitCode: setupRun.exitCode, error: setupRun.error, startedAt: setupRun.startedAt, endedAt: setupRun.endedAt, stopped: setupRun.stopped, unfinished: !setupRun.running && unfinished(), progress: setupRun.running ? setupRun.progress : null },
       engine: {
@@ -1311,7 +1372,9 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         models: engine.health && engine.health.models,
         standIn: Boolean(engine.health && engine.health.stub),
       },
-      recording: recording.id ? { meetingId: recording.id, title: live ? live.title : '', manual: recording.manual, status: recording.status } : null,
+      recording: recording.id ? { meetingId: recording.id, title: live ? live.title : '', manual: recording.manual, status: recording.status, marks: ((store.get(recording.id) || {}).moments || []).length } : null,
+      // What the app does while a recording runs (Settings, Appearance).
+      window: { recording: look.recording, markKey: look.markKey },
       monitor: monitor.on ? recording.status : null,
       jobs: [...jobs].map(([id, job]) => ({ id, state: job.state, progress: job.progress, step: job.step, stalledS: job.stalledS || 0 })),
       settings: engineConfig(),
@@ -1753,6 +1816,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       store.update(id, { status: 'ended' }); // the change event stops the recorder
       return send(res, 200, { ok: true, id });
     }
+
+    if (parts[0] === 'record' && parts[1] === 'mark' && method === 'POST') return send(res, 200, await markMoment());
 
     if (parts[0] === 'people') {
       if (parts.length === 1 && method === 'GET') {

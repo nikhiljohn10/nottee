@@ -141,6 +141,13 @@ not have to be running. Only handing in a draft of minutes needs it.
   speaker's lane), a line, a speaker, the minutes, a meeting in the list, a
   person, a line in Actions, a text field, marked text. An item that cannot be
   used is grey and says why. The Menu key and Shift+F10 open the same menus.
+- While a recording runs, the app's window becomes a small strip that stays in
+  front: the sound of both tracks, the time, every warning, Mark, Stop. Drag it
+  where you want it. Settings, Appearance switches this off. A window that was
+  in the tray stays there.
+- "Mark this moment" (in the strip, the recording box and the tray menu, or
+  with a key you choose in Settings, Appearance) makes a highlight of the line
+  being said, as soon as there is a transcript.
 - Settings, Appearance has a second set of colours for the speakers and the
   marked lines, for colour-blind readers.
 
@@ -229,7 +236,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.12.0.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.13.0.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it

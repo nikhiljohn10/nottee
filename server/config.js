@@ -118,6 +118,8 @@ function defaults() {
       textSize: 'normal',
       motion: 'system',
       colors: 'usual',
+      recording: 'mini',
+      markKey: '',
     },
     drive: {
       enabled: false,
@@ -213,7 +215,13 @@ const APPEARANCE = {
   textSize: ['normal', 'small', 'large', 'larger'],
   motion: ['system', 'less'],
   colors: ['usual', 'safe'],
+  // What the app's window does while a recording runs: a small strip, or nothing.
+  recording: ['mini', 'whole'],
 };
+
+// The key that marks a moment, in every program: Ctrl or Alt with a letter,
+// a number or F1 to F11, or one of F1 to F11 alone. Empty: none.
+const MARK_KEY = /^(?=Ctrl\+|Alt\+|F\d)(Ctrl\+)?(Alt\+)?(Shift\+)?([A-Z0-9]|F([1-9]|1[01]))$/;
 
 // The sizes of the meeting page, in pixels: how wide the text panel is and
 // how high the two tracks of the waveform are together. 0 means "not chosen":
@@ -239,6 +247,7 @@ function appearanceOf(config) {
   const stored = (config && config.appearance) || {};
   const out = {};
   for (const [key, values] of Object.entries(APPEARANCE)) out[key] = values.includes(stored[key]) ? stored[key] : values[0];
+  out.markKey = MARK_KEY.test(stored.markKey || '') ? stored.markKey : '';
   out.layout = layoutOf(stored.layout);
   return out;
 }
@@ -267,4 +276,4 @@ async function hubHoldsKey(address, key) {
   return Boolean(health) && health.proof === crypto.createHmac('sha256', key).update(nonce).digest('hex');
 }
 
-module.exports = { hubHoldsKey, keyFilePath, logDir, ROOT, HOME, CONFIG_PATH, SETTINGS_VERSION, APPEARANCE, layoutOf, defaults, load, save, merge, migrate, publicView };
+module.exports = { hubHoldsKey, keyFilePath, logDir, ROOT, HOME, CONFIG_PATH, SETTINGS_VERSION, APPEARANCE, MARK_KEY, appearanceOf, layoutOf, defaults, load, save, merge, migrate, publicView };

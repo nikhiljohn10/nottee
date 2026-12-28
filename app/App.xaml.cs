@@ -57,6 +57,7 @@ public partial class App : Application
         Environment.SetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER", Path.Combine(_paths.StateDir, "WebView2"));
 
         _window = new MainWindow(this, _paths);
+        _markKey = new MarkKey(WinRT.Interop.WindowNative.GetWindowHandle(_window), () => _ = MarkMomentAsync());
         var tray = StartTray();
         Hub.Changed += status => _ui.TryEnqueue(() => OnStatus(status));
         Hub.UpdateWaits += () => _ui.TryEnqueue(Quit);
@@ -74,7 +75,7 @@ public partial class App : Application
         if (_selfTestDir != "") StartSelfTest();
     }
 
-    public void ShowWindowFromAnywhere() => _ui.TryEnqueue(() => _window?.BringToFront());
+    public void ShowWindowFromAnywhere() => _ui.TryEnqueue(() => ShowWhole());
 
     public void OpenLogFolder()
     {
@@ -100,8 +101,8 @@ public partial class App : Application
             {
                 ContextMenuMode = ContextMenuMode.PopupMenu,
                 NoLeftClickDelay = true,
-                LeftClickCommand = new Do(() => _window?.BringToFront()),
-                DoubleClickCommand = new Do(() => _window?.BringToFront()),
+                LeftClickCommand = new Do(() => ShowWhole()),
+                DoubleClickCommand = new Do(() => ShowWhole()),
             };
             ShowStatus(_shown);
             _tray.ForceCreate();
@@ -147,9 +148,11 @@ public partial class App : Application
     private MenuFlyout Menu(HubStatus status)
     {
         var menu = new MenuFlyout();
-        menu.Items.Add(new MenuFlyoutItem { Text = "Open nottee", Command = new Do(() => _window?.BringToFront()) });
+        menu.Items.Add(new MenuFlyoutItem { Text = "Open nottee", Command = new Do(() => ShowWhole()) });
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(new MenuFlyoutItem { Text = status.Headline, IsEnabled = false });
+        if (status.Recording)
+            menu.Items.Add(new MenuFlyoutItem { Text = "Mark this moment", Command = new Do(() => _ = MarkMomentAsync()) });
         if (status.Recording)
             menu.Items.Add(new MenuFlyoutItem { Text = "Stop the recording", Command = new Do(() => _ = StopRecordingAsync()) });
         if (status.Kind == HubKind.Down && status.Detail != "")
@@ -175,7 +178,88 @@ public partial class App : Application
         ShowStatus(_shown);
     }
 
-    private async Task StopRecordingAsync()
+    /* ---------- the strip shown while a recording runs ---------- */
+
+    private MiniWindow? _strip;
+    private MarkKey? _markKey;
+    private string _stripFor = "";      // the recording for which it was decided
+    private string _keyAsked = "";      // the key the owner was told about
+
+    // One decision for each recording: it becomes a strip when it starts and
+    // the window is open. A window in the tray stays there, and once the owner
+    // brings the whole window back it stays.
+    private void FollowRecording(HubStatus before, HubStatus status)
+    {
+        if (status.MarkKey != _keyAsked && status.Up)
+        {
+            _keyAsked = status.MarkKey;
+            if (_markKey?.Free(status.MarkKey) == false)
+                Notify("The key " + status.MarkKey + " is taken", "Another program uses it. Choose another key for “Mark this moment” in Settings, Appearance.", true);
+        }
+        if (status.Up) _markKey?.Hold(status.Recording ? status.MarkKey : "");
+        if (status.Recording)
+        {
+            if (status.RecordingId == _stripFor) return;
+            _stripFor = status.RecordingId;
+            // A recording that was found at the start of the app: the owner
+            // has just opened the window, so it stays.
+            if (status.Shrink && before.Up && _window!.OnScreen) ShowStrip();
+        }
+        else if (status.Up)
+        {
+            // A hub that does not answer for a while ends nothing: the strip says so.
+            var was = _stripFor;
+            _stripFor = "";
+            if (_strip == null) return;
+            CloseStrip();
+            _window!.AppWindow.Show(false);   // without taking the keyboard from another program
+            _window.OpenMeeting(was);
+        }
+    }
+
+    public void ShowStrip()
+    {
+        if (_strip != null || !_shown.Recording || _quitting) return;
+        try
+        {
+            var strip = _strip = new MiniWindow(this, _paths, _window!.Dark, _window.AppWindow.Id);
+            // The window goes only when the strip can be seen.
+            strip.Ready += () => { if (_strip == strip) _window?.AppWindow.Hide(); };
+            strip.AppWindow.Show(false);
+            Log.Write("strip: shown, glass=" + strip.HasGlass);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("strip failed: " + ex);
+            CloseStrip();
+        }
+    }
+
+    public void ShowWhole(bool meeting = false)
+    {
+        CloseStrip();
+        _window?.BringToFront();
+        if (meeting) _window?.OpenMeeting(_shown.RecordingId);
+    }
+
+    private void CloseStrip()
+    {
+        var strip = _strip;
+        _strip = null;
+        try { strip?.CloseForReal(); } catch (Exception ex) { Log.Write("strip: " + ex.Message); }
+    }
+
+    public void OnTheme(bool dark) => _strip?.UseTheme(dark);
+
+    public async Task MarkMomentAsync()
+    {
+        var problem = await Hub.MarkMomentAsync();
+        if (problem != "") Notify("nottee", problem, true);
+        // The strip and the window show it themselves.
+        else if (_strip == null && _window?.OnScreen != true) Notify("Marked", "It becomes a highlight in the transcript.", false);
+    }
+
+    public async Task StopRecordingAsync()
     {
         var problem = await Hub.StopRecordingAsync();
         if (problem != "") Notify("nottee", problem, true);
@@ -190,6 +274,7 @@ public partial class App : Application
         Log.Write($"status: {status.Kind}: {status.Headline}{(status.Detail == "" ? "" : " (" + status.Detail + ")")}");
         ShowStatus(status);
         _window?.Apply(status);
+        FollowRecording(before, status);
 
         if (status.Recording)
         {
@@ -259,7 +344,7 @@ public partial class App : Application
         // No tray icon, so no notification: the window comes up instead.
         if (_tray == null)
         {
-            _window?.BringToFront();
+            if (_strip == null) _window?.BringToFront();
             return;
         }
         try
@@ -277,6 +362,8 @@ public partial class App : Application
         Log.Write("quit");
         try { _tray?.Dispose(); } catch { }
         _tray = null;
+        _markKey?.Dispose();
+        CloseStrip();
         _window?.AppWindow.Hide();
         Task.Run(() => Hub.Quit()).ContinueWith(_ => _ui.TryEnqueue(() =>
         {
@@ -360,6 +447,27 @@ public partial class App : Application
             case "splash-dark":
             case "splash-light":
                 return await _window!.PhotographSplashAsync(command == "splash-dark", Path.Combine(_selfTestDir, command + "-"));
+            // The strip: what it shows, its buttons, its menu, its place.
+            case "strip":
+                if (_strip == null) return $"none; window visible={_window!.AppWindow.IsVisible}";
+                return $"visible={_strip.AppWindow.IsVisible} drawn={_strip.Drawn} glass={_strip.HasGlass} at={_strip.AppWindow.Position.X},{_strip.AppWindow.Position.Y} size={_strip.AppWindow.Size.Width}x{_strip.AppWindow.Size.Height}; window visible={_window!.AppWindow.IsVisible}; menu={string.Join(" / ", _strip.Menu().Items.Select(i => i is MenuFlyoutItem item ? item.Text : "-"))}; page={await _strip.AskPageAsync("[document.getElementById('title').textContent,document.getElementById('time').textContent,document.getElementById('said').textContent,document.getElementById('warnings').textContent,document.documentElement.className,innerWidth+'x'+innerHeight].join(' | ')")}";
+            case "strip-picture":
+                return await _strip!.CaptureAsync(Path.Combine(_selfTestDir, "strip.png"));
+            case "strip-mark":
+            case "strip-whole":
+            case "strip-stop":
+                return await _strip!.AskPageAsync($"document.getElementById('{command[6..]}').click()");
+            case "strip-move":
+                _strip!.MoveTo(new Windows.Graphics.PointInt32(-5000, 40));
+                return $"at={_strip.AppWindow.Position.X},{_strip.AppWindow.Position.Y}";
+            case "strip-show":
+                ShowStrip();
+                return "asked";
+            case "strip-close":
+                PostMessage(WinRT.Interop.WindowNative.GetWindowHandle(_strip!), 0x0010, IntPtr.Zero, IntPtr.Zero);
+                return "asked";
+            case "key":
+                return $"key={_shown.MarkKey} free={_markKey!.Free("Ctrl+Alt+Shift+F11")} sent={PostMessage(WinRT.Interop.WindowNative.GetWindowHandle(_window!), 0x0312, 1, IntPtr.Zero)}";
             case "tiny":
                 return await _window!.TryTinyAsync();
             case "autostart-toggle":
@@ -378,6 +486,9 @@ public partial class App : Application
                 return "unknown command";
         }
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     private sealed class Do : ICommand
     {

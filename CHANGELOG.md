@@ -8,6 +8,26 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.13.0 - 2026-12-28
+
+### Added
+- **A small strip while nottee records.** When a recording starts and nottee's
+  window is open, the window becomes a strip that stays in front of other
+  windows. It shows the sound of both tracks as it is recorded, the time, the
+  title and every warning, with Mark, Stop and a button for the whole window.
+  Drag it anywhere; it comes up there the next time. When the recording ends
+  the whole window is back on that meeting. The strip has a surface of glass
+  where Windows offers one. Settings, Appearance switches the shrinking off.
+- **Mark this moment:** a button in the strip, in the recording box and in the
+  tray menu, and a key of your choice that works in every program while nottee
+  records (Settings, Appearance; none is set at first). The mark becomes a
+  highlight on the line that was being said.
+
+### Fixed
+- A recording started with "Record now" goes on after nottee's background
+  program died and was started again. Before, it stopped there and was still
+  shown as recording for up to 10 minutes.
+
 ## 1.12.0 - 2026-12-28
 
 ### Added

@@ -100,6 +100,7 @@ public sealed partial class MainWindow : Window
             using var message = JsonDocument.Parse(json);
             if (message.RootElement.TryGetProperty("ready", out _)) { TellBar(); return; }
             if (message.RootElement.TryGetProperty("drawn", out _)) { PageDrawn("page drawn"); return; }
+            if (message.RootElement.TryGetProperty("mini", out _)) { _app.ShowStrip(); return; }
             if (message.RootElement.TryGetProperty("theme", out var theme)) { UseTheme(theme.GetString() ?? ""); return; }
             if (!message.RootElement.TryGetProperty("clicks", out var clicks) || clicks.GetArrayLength() > 20) return;
             var places = new List<RectInt32>();
@@ -156,6 +157,7 @@ public sealed partial class MainWindow : Window
         if (Content is FrameworkElement root)
             root.RequestedTheme = _forced == null && _theme != "" ? (dark ? ElementTheme.Dark : ElementTheme.Light) : ElementTheme.Default;
         _dark = dark;
+        _app.OnTheme(dark);
         SetLoading();
         var contrast = new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast;
         var paper = dark ? 0x12151c : 0xf3f5f8;
@@ -257,6 +259,18 @@ public sealed partial class MainWindow : Window
             found += $"screen {i}: {at.Width}x{at.Height} scale {_scale} window {AppWindow.Size.Width}x{AppWindow.Size.Height} page {await Web.CoreWebView2.ExecuteScriptAsync("innerWidth+'x'+innerHeight+' list '+(document.getElementById('list').offsetWidth>0)+' main '+(document.getElementById('main').offsetWidth>0)")}; ";
         }
         return found;
+    }
+
+    public bool Dark => _dark;
+
+    // The owner has the window in front of them, not in the tray or the task bar.
+    public bool OnScreen => AppWindow.IsVisible && AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized };
+
+    // Leads the page to a meeting, unless something is being typed there.
+    public void OpenMeeting(string id)
+    {
+        if (!PageLoaded || !System.Text.RegularExpressions.Regex.IsMatch(id, "^[A-Za-z0-9_-]{1,120}$")) return;
+        _ = Web.CoreWebView2.ExecuteScriptAsync("if (!location.hash.startsWith('#/settings') && !document.querySelector('#main textarea')) location.hash = '#/m/" + id + "'");
     }
 
     public void CloseForReal()
@@ -461,11 +475,13 @@ public sealed partial class MainWindow : Window
     private void OnLogs(object sender, RoutedEventArgs e) => _app.OpenLogFolder();
 
     // For the self-test: a picture of what the web view shows.
-    public async Task<string> CaptureAsync(string file)
+    public Task<string> CaptureAsync(string file) => CaptureAsync(Web.CoreWebView2, file);
+
+    public static async Task<string> CaptureAsync(CoreWebView2? core, string file)
     {
-        if (Web.CoreWebView2 == null) return "no web view yet";
+        if (core == null) return "no web view yet";
         using var stream = new InMemoryRandomAccessStream();
-        await Web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+        await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
         var bytes = new byte[stream.Size];
         using (var reader = new DataReader(stream.GetInputStreamAt(0)))
         {

@@ -181,6 +181,9 @@ function renderRecbar() {
     }
     kids.push(el('div', { class: 'rec-actions' },
       el('button', { class: 'btn', type: 'button', text: 'Stop recording', onclick: stopRecording }),
+      el('button', { class: 'btn', type: 'button', text: 'Mark this moment', title: 'It becomes a highlight in the transcript', onclick: markMoment }),
+      // Only in the app: the strip it shows while a recording runs.
+      window.chrome && window.chrome.webview && el('button', { class: 'btn', type: 'button', text: 'Small window', onclick: () => window.chrome.webview.postMessage({ mini: true }) }),
       !rec.manual && el('span', { class: 'rec-hint', text: 'Stops by itself when you leave the call.' })));
   } else {
     kids.push(el('div', { class: 'rec-actions' },
@@ -218,6 +221,10 @@ async function stopRecording() {
   } catch (err) { ctx.toast(err.message); }
 }
 
+async function markMoment() {
+  try { await ctx.api('/api/v2/record/mark', { method: 'POST', body: {} }); } catch (err) { ctx.toast(err.message); }
+}
+
 // Live events from the hub: levels and transcription progress.
 export function onEvent(event) {
   if (event.type === 'v2:levels') {
@@ -230,6 +237,8 @@ export function onEvent(event) {
     jobs.set(event.id, event);
     renderRecbar();
     if (reader.id === event.id) updateReaderJob(event);
+  } else if (event.type === 'v2:marked') {
+    ctx.toast(`Marked ${stamp(event.t)}. It becomes a highlight in the transcript.`);
   } else if (event.type === 'v2:setup-progress') {
     if (status && status.setup) status.setup.progress = event.progress;
     setup.reached = event.progress.fraction;

@@ -675,3 +675,32 @@ dialog.connect .formrow { margin-top: 1rem; }
 .menu [aria-haspopup]::after { content: ""; align-self: center; padding: 2.5px; border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
 .menu [role="separator"] { height: 1px; margin: 0.3rem 0.25rem; background: var(--line); }
 .menu .danger { color: var(--live); }
+
+/* ---------- the strip the app shows while it records (mini.html) ---------- */
+.mini, .mini body { height: auto; overflow: hidden; background: var(--paper); }
+/* Over glass the paper stays half there, so that the text can be read
+   whatever lies behind the window. */
+.mini.glass, .mini.glass body { background: transparent; }
+.mini.glass .strip { background: color-mix(in srgb, var(--paper) 68%, transparent); }
+.mini.glass { --muted: var(--ink); }
+.strip { display: grid; grid-template-columns: 1.9rem 1fr; min-height: 5.25rem; border: 1px solid var(--line); user-select: none; cursor: default; }
+.strip-name { display: grid; place-items: center; background: var(--marker); color: var(--marker-ink); }
+.strip-name span { writing-mode: vertical-rl; transform: rotate(180deg); font: 700 1.05rem/1 "Segoe UI Variable Display", var(--ui); letter-spacing: -0.01em; }
+.strip-body { min-width: 0; padding: 0.35rem 0.5rem 0.4rem 0.6rem; }
+.strip-row { display: flex; align-items: center; gap: 0.45rem; }
+.strip-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--s1); }
+.strip-said { display: none; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: var(--s1); }
+.strip.saying .strip-title { display: none; }
+.strip.saying .strip-said { display: block; }
+.strip-time { font-size: var(--s1); font-variant-numeric: tabular-nums; min-width: 2.6rem; text-align: right; }
+.strip button { padding: 0.15rem 0.6rem; font-size: var(--s1); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+.strip button:hover { border-color: var(--ink); }
+.strip button:disabled { opacity: 0.5; cursor: default; }
+.strip .strip-icon { display: grid; place-items: center; padding: 0.3rem; }
+.strip-icon svg { width: 0.9rem; height: 0.9rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.strip-wave { display: block; width: 100%; height: 2.4rem; margin-top: 0.3rem; }
+.strip-warn p { margin: 0.3rem 0 0; font-size: var(--s1); line-height: 1.35; color: var(--live); font-weight: 600; }
+.mini.glass .strip-warn { background: var(--paper); margin: 0.3rem -0.5rem -0.4rem -0.6rem; padding: 0.05rem 0.5rem 0.4rem 0.6rem; }
+.strip.lost .livedot { display: none; }
+.key-field { display: flex; gap: 0.5rem; }
+.key-field input { flex: 1; min-width: 0; }

@@ -169,6 +169,19 @@ const person = (id, name) => ({ id, name, color: '#2b4cd9', sampleCount: 1, conf
     await page.goto(`${HUB}/#/m/${ID}`);
     await page.waitForFunction(() => document.querySelector('#l1') && document.querySelector('#l1').style.getPropertyValue('--c') === '#0072b2');
     step('the colours for colour-blind readers');
+
+    // The key for "Mark this moment" is taken from the keyboard. In a browser
+    // the page of the app's strip leads to the normal page.
+    await page.goto(`${HUB}/#/settings/appearance`);
+    await page.locator('#look-key').press('m');
+    assert.equal(await page.inputValue('#look-key'), '', 'a letter alone is not taken');
+    await page.locator('#look-key').press('Control+Alt+m');
+    await page.waitForFunction(() => document.querySelector('#look-key').value === 'Ctrl+Alt+M');
+    await page.click('button:has-text("No key")');
+    await page.waitForFunction(() => document.querySelector('#look-key').value === '');
+    await page.goto(`${HUB}/mini.html`);
+    await page.waitForSelector('#list');
+    step('the key that marks a moment, and no strip in a browser');
     assert.deepEqual(errors, []);
     console.log('\nThe menus work.');
   } finally {
