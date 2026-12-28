@@ -7,6 +7,7 @@
 // Everything that came out of a meeting is inserted with textContent.
 
 import { makeBar, moveBars, showWork, endWork } from './bar.js';
+import * as meet from './meet.js';
 
 const COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];
 const SELF_COLOR = '#1b7a4a';
@@ -38,7 +39,7 @@ const storedRate = () => {
   }
 };
 const reader = {
-  id: '', view: null, peaks: null, audio: {}, playing: false, span: 0, left: 0, sel: null, cuts: [], savedCuts: '[]', undo: [], redo: [], drafts: new Map(), drag: null, hideCut: false, hear: 'both', current: -1, editing: null, raf: 0, showOriginal: false, canvas: null, keyHandler: null, show: 'both', hasAudio: false,
+  id: '', view: null, peaks: null, audio: {}, playing: false, span: 0, left: 0, sel: null, cuts: [], savedCuts: '[]', undo: [], redo: [], drafts: new Map(), drag: null, hideCut: false, hear: 'both', current: -1, editing: null, raf: 0, showOriginal: false, canvas: null, keyHandler: null, both: true, hasAudio: false,
   // Playback: the speed, and whether silences are skipped.
   rate: storedRate(), skipSilence: false, quiet: null,
   // Editing: whether edges snap, the edge the nudge keys move, and a selection made of several parts.
@@ -47,6 +48,8 @@ const reader = {
   speakers: [], lanes: true, solo: null, skipped: new Set(),
   // Checking the lines one after the other.
   reviewing: false,
+  // The text panel: the tab that was picked ('' while none was) and the one shown.
+  tab: '', shownTab: 'final',
 };
 const setup = { devices: null, meters: false, test: null, testing: false, mirror: false, reached: 0 };
 const people = { samples: new Map(), open: '' };
@@ -242,7 +245,7 @@ export function onEvent(event) {
 // note above them that says why there is no recording.
 export function captionsNote(meeting) {
   if (!meeting || !meeting.v2 || meeting.v2.state !== 'not-recorded') return null;
-  return el('p', { class: 'banner warn', style: { 'margin-top': '1.25rem' }, text: `${meeting.v2.error || 'This meeting was not recorded.'} What you see below are the captions Google Meet showed.` });
+  return el('p', { class: 'banner warn', style: { 'margin-top': '1.25rem' }, text: `${meeting.v2.error || 'This meeting was not recorded.'} What you can read are the captions Google Meet showed.` });
 }
 
 // One line under a meeting in the list.
@@ -376,9 +379,9 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
   if (!sameMeeting || !reader.view || !sameLines(reader.view.lines, view.lines)) { reader.line = -1; reader.heard = null; }
   const position = sameMeeting ? currentTime() : 0;
   const wasPlaying = sameMeeting && reader.playing;
-  const scroll = sameMeeting ? ctx.main.scrollTop : 0;
-  const atBottom = sameMeeting && ctx.main.scrollHeight - ctx.main.scrollTop - ctx.main.clientHeight < 140;
-  if (!sameMeeting) { leaveReader(); reader.span = 0; reader.left = 0; reader.showOriginal = false; reader.current = -1; reader.line = -1; }
+  const places = sameMeeting ? meet.keepScroll() : null;
+  const atBottom = sameMeeting && meet.atEnd();
+  if (!sameMeeting) { leaveReader(); reader.span = 0; reader.left = 0; reader.showOriginal = false; reader.tab = ''; reader.current = -1; reader.line = -1; }
   // The trim being edited: an unsaved one stays, otherwise what is stored.
   const storedCuts = JSON.stringify(view.cuts || []);
   if (!sameMeeting && reader.drafts.has(id)) {
@@ -431,6 +434,7 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
 
   const typed = typedInReader();
   ctx.main.replaceChildren(buildReader(view));
+  meet.place();
   restoreTyped(typed);
   reader.stale = false;
   reader.current = -1;
@@ -448,7 +452,8 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
   if (focusSeq != null) jumpToLine(focusSeq, true);
   else if (keepPosition) {
     // While live captions arrive, a reader at the bottom stays at the bottom.
-    ctx.main.scrollTop = atBottom && view.captions && view.captions.length ? ctx.main.scrollHeight : scroll;
+    meet.putScroll(places);
+    if (atBottom && view.captions && view.captions.length) meet.toEnd();
   } else ctx.main.scrollTop = 0;
   if (sameMeeting && position) {
     // Putting the playhead back is not a jump: the line just heard stays.
@@ -499,23 +504,27 @@ function buildReader(view) {
     hasAudio && state !== 'recording' && state !== 'transcribing' && el('button', { class: 'btn', type: 'button', text: 'Transcribe again', onclick: () => { reader.editing = { kind: 'transcribe' }; renderReader(id, null, true); } }),
   );
 
-  const page = el('div', { class: 'page wide' }, el('div', { class: 'title-row' }, ctx.editableTitle(id, view.title)), facts, actions);
-
-  // What state the recording is in, and anything that went wrong.
-  const notes = el('div', { class: 'notes' });
+  // The top of the centre: what the meeting is, what is going on with it, and its recording.
+  const top = [el('div', { class: 'title-row' }, ctx.editableTitle(id, view.title)), facts, actions];
   if (state === 'recording') {
-    notes.append(el('div', { class: 'banner live', id: 'reader-live' }));
+    top.push(el('div', { class: 'banner live', id: 'reader-live' }));
   } else if (state === 'transcribing' || state === 'recorded') {
     const job = view.job || jobs.get(id) || { progress: 0, step: 'Waiting to transcribe' };
     const box = el('div', { class: 'banner', id: 'reader-job' });
-    notes.append(box);
     fillJobBanner(box, id, job);
-    if (view.v2.error) notes.append(el('p', { class: 'banner warn', text: view.v2.error }));
+    top.push(box, view.v2.error && el('p', { class: 'banner warn', text: view.v2.error }));
   } else if (state === 'error') {
-    notes.append(el('p', { class: 'banner warn', role: 'alert', text: view.v2.stopped ? view.v2.error : `The transcription failed: ${view.v2.error}` }));
+    top.push(el('p', { class: 'banner warn', role: 'alert', text: view.v2.stopped ? view.v2.error : `The transcription failed: ${view.v2.error}` }));
   } else if (state === 'not-recorded') {
-    notes.append(el('p', { class: 'banner warn', text: `${view.v2.error || 'This meeting was not recorded.'}` }));
+    top.push(el('p', { class: 'banner warn', text: `${view.v2.error || 'This meeting was not recorded.'}` }));
   }
+  if (reader.editing && reader.editing.kind === 'transcribe') top.push(transcribeForm(view));
+  if (hasAudio) top.push(...wavePanel(view, seconds));
+
+  // Under it: anything that went wrong first, then who spoke, what was
+  // found, the minutes and the details.
+  const below = [];
+  const notes = el('div', { class: 'notes' });
   if (view.v2 && view.v2.error && state === 'done') notes.append(el('p', { class: 'banner warn', text: view.v2.error }));
   const warningText = {
     'mic-absent': 'Your microphone was NOT recorded in this meeting: no microphone could be opened.',
@@ -539,81 +548,153 @@ function buildReader(view) {
   }
   for (const note of (view.v2 && view.v2.notes) || []) notes.append(el('p', { class: 'banner warn', text: note }));
   if (view.audio && view.audio.deletedAt) notes.append(el('p', { class: 'banner', text: `The audio of this meeting was deleted on ${new Date(view.audio.deletedAt).toLocaleDateString()} (${view.audio.deletedBy || 'retention setting'}). The transcript is kept.` }));
-  if (notes.childElementCount) page.append(notes);
-
-  if (reader.editing && reader.editing.kind === 'transcribe') page.append(transcribeForm(view));
-
-  if (hasAudio) page.append(...wavePanel(view, seconds));
-  if (view.clusters.length || lines.some((l) => l.track === 'mic')) page.append(speakerPanel(view));
-  if (view.whisper) page.append(ctx.minutesSection(id, view, view.title));
+  if (notes.childElementCount) below.push(notes);
+  if (hasAudio) below.push(el('div', { class: 'wave-now', id: 'wave-now', 'aria-live': 'off' }));
+  if (view.clusters.length || lines.some((l) => l.track === 'mic')) below.push(speakerPanel(view));
+  if (lines.length) below.push(analysisPanel(view));
   // The highlighted lines; filled by fillHighlights(), and hidden while there are none.
-  if (view.whisper) page.append(el('section', { class: 'hlpanel', id: 'hl-panel', 'aria-label': 'Highlights', hidden: true }));
+  if (view.whisper) below.push(el('section', { class: 'hlpanel', id: 'hl-panel', 'aria-label': 'Highlights', hidden: true }));
+  if (view.whisper) below.push(ctx.minutesSection(id, view, view.title));
+  below.push(detailsPanel(view, seconds));
+  if (hasAudio) below.push(keyHelp());
 
-  if (lines.length) {
-    const showOriginal = reader.showOriginal && view.original.length;
-    const twoVoiceLines = lines.filter((l) => l.twoVoices > 0).length;
-    const script = el('section', { class: 'script', 'aria-label': 'Transcript' });
-    // Names Whisper wrote almost like one on the owner's list, and how they are written now.
-    const respelled = Object.entries((view.whisper && view.whisper.respelled) || {});
-    const head = el('div', { class: 'script-head' },
-      el('span', { text: view.whisper ? `Whisper ${view.whisper.model}, ${view.whisper.task === 'translate' ? 'written in English' : 'as spoken'}${view.whisper.detected ? `, heard ${view.whisper.detected}` : ''}${view.whisper.device === 'cpu' ? ', on the processor' : ''}.` : '' }),
-      respelled.length > 0 && el('span', { title: respelled.map(([from, to]) => `${from} is written ${to}`).join(', '), text: ` ${ctx.plural(respelled.length, 'name')} written the way your list spells ${respelled.length === 1 ? 'it' : 'them'}.` }),
-      twoVoiceLines > 0 && el('span', { title: 'Marked "two voices" below, and with a dark bar under the others\' track of the waveform. nottee marks these lines; it cannot separate the voices.', text: ` ${ctx.plural(twoVoiceLines, 'line')} of the others ${twoVoiceLines === 1 ? 'has' : 'have'} two people talking at once.` }),
-      view.echo && view.echo.echo && el('span', { text: ` Loudspeaker echo removed from your track${view.echo.droppedLines ? ` (${ctx.plural(view.echo.droppedLines, 'repeated line')} dropped)` : ''}.` }),
-      view.original.length > 0 && el('button', { class: 'linkish', type: 'button', text: showOriginal ? 'Show the English text' : 'Show the text as spoken', onclick: () => { reader.showOriginal = !reader.showOriginal; renderReader(id, null, true); } }),
-    );
-    script.append(head);
-    const captionLines = view.captionLines || [];
-    const show = captionLines.length ? reader.show : 'whisper';
-    reader.hasAudio = hasAudio;
-    if (captionLines.length && !showOriginal) {
-      const choice = (value, text, title) => el('button', { class: `btn small${show === value ? ' on' : ''}`, type: 'button', 'aria-pressed': String(show === value), title, text, onclick: () => { reader.show = value; renderReader(id, null, true); } });
-      script.append(el('div', { class: 'show-row', role: 'group', 'aria-label': 'What to show' },
-        choice('both', 'Transcript with Meet captions', 'Under each line, the caption Meet showed at that moment'),
-        choice('whisper', 'Transcript only', 'Only the transcript made from the recording'),
-        choice('captions', 'Meet captions only', `The ${ctx.plural(captionLines.length, 'caption line')} Meet showed, placed on the recording`)));
-    }
-    if (view.whisper && !showOriginal && show !== 'captions') {
-      script.append(el('div', { class: 'review-head' },
-        el('p', { class: 'review-sum', id: 'review-sum', text: reviewSummary(view.review) }),
-        hasAudio && view.review && view.review.total > 0 && el('button', { class: 'btn small', id: 'review-start', type: 'button', title: 'Plays the next line that is not checked yet, in a loop, and moves on when you have judged it', text: 'Check line by line', onclick: () => (reader.reviewing ? stopReview() : startReview()) })));
-    }
-    if (showOriginal) {
-      for (const line of view.original) {
-        script.append(el('div', { class: 'line', style: { '--c': line.track === 'mic' ? SELF_COLOR : '#888' } },
-          hasAudio ? lineSide(`o${line.track}${line.start}`, line.start, line.end) : el('time', { text: stamp(line.start) }),
-          el('div', {}, el('div', { class: 'who', text: line.track === 'mic' ? view.selfName : 'Others' }), el('p', { text: line.text }))));
-      }
-    } else if (show === 'captions') {
-      for (const caption of captionLines) script.append(captionRow(view, caption, hasAudio));
-    } else {
-      // Captions that fall between two lines of the transcript get a row of their own.
-      const loose = show === 'both' ? captionLines.filter((c) => c.line == null) : [];
-      let next = 0;
-      for (const line of lines) {
-        while (next < loose.length && loose[next].start < line.start) { script.append(captionRow(view, loose[next], hasAudio)); next += 1; }
-        script.append(lineRow(view, line, hasAudio));
-      }
-      for (; next < loose.length; next += 1) script.append(captionRow(view, loose[next], hasAudio));
-    }
-    page.append(script);
-  } else if (state === 'done') {
-    page.append(el('p', { class: 'no-captions', style: { 'margin-top': '2rem' }, text: 'Nothing was said in this recording.' }));
-  } else if (view.captions && view.captions.length) {
-    // Live view: Meet's captions, until the recording has been transcribed.
-    const script = el('section', { class: 'script', 'aria-label': 'Live captions' },
-      el('div', { class: 'script-head', text: state === 'recording'
-        ? 'Live captions from Meet. The transcript made from the recording replaces this view when the meeting ends.'
-        : 'Captions from Meet. The transcript made from the recording is not ready yet.' }));
-    const names = [...new Set(view.captions.map((c) => c.speaker))];
-    for (const caption of view.captions) {
-      script.append(el('div', { class: 'line', style: { '--c': COLORS[names.indexOf(caption.speaker) % COLORS.length] } },
-        el('time', { datetime: caption.at, text: ctx.clock(caption.at) }),
-        el('div', {}, el('div', { class: 'who', text: caption.speaker }), el('p', { text: caption.text.trim() }))));
-    }
-    page.append(script);
+  reader.hasAudio = hasAudio;
+  return meet.frame({
+    top, below, text: textPanel(view),
+    wave: hasAudio ? { get: () => tracksHigh, set: setTracks } : null,
+  });
+}
+
+/* ----- the three texts ----- */
+
+function textPanel(view) {
+  reader.shownTab = meet.tabOf(view.texts, reader.tab);
+  return meet.textPanel({ texts: view.texts, tab: reader.shownTab, pick: pickText, body: () => textBody(view, reader.shownTab) });
+}
+
+// Another tab: only the text is drawn anew, so the recording plays on.
+function pickText(tab) {
+  if (typingLine() && tab !== 'final' && !window.confirm('The text you are typing is not saved. Leave it?')) return;
+  if (reader.editing && ['text', 'move'].includes(reader.editing.kind)) reader.editing = null;
+  if (reader.reviewing && tab !== 'final') stopReview();
+  reader.tab = tab;
+  drawText();
+}
+
+function drawText() {
+  if (!reader.view) return;
+  meet.setText(textPanel(reader.view));
+  reader.current = -1;
+  reader.aim = undefined;
+  markCutLines();
+  markPicked();
+  markLoop();
+  updateReviewBar();
+  tick(true);
+  const node = document.querySelector('.line.now');
+  if (node) node.scrollIntoView({ block: 'center', behavior: 'auto' });
+}
+
+function textBody(view, tab) {
+  const script = el('section', { class: 'script', 'aria-label': tab === 'final' ? 'Transcript' : tab === 'transcribed' ? 'Transcribed text' : 'Captions' });
+  const { hasAudio } = reader;
+  const captionLines = view.captionLines || [];
+  if (tab === 'captions') {
+    if (captionLines.length) for (const caption of captionLines) script.append(captionRow(view, caption, hasAudio));
+    else script.append(...liveCaptions(view));
+    return script;
   }
-  return page;
+  if (tab === 'transcribed') {
+    const spoken = reader.showOriginal && view.original.length > 0;
+    if (view.original.length) {
+      script.append(el('p', { class: 'script-head' }, el('button', { class: 'linkish', type: 'button', text: spoken ? 'Show the English text' : 'Show the text as spoken', onclick: () => { reader.showOriginal = !reader.showOriginal; drawText(); } })));
+    }
+    const row = (key, line, who, text, color) => el('div', { class: 'line', id: key, 'data-start': String(line.start), 'data-end': String(line.end), style: { '--c': color } },
+      hasAudio ? lineSide(key, line.start, line.end) : el('time', { text: stamp(line.start) }),
+      el('div', {}, el('div', { class: 'who' }, el('span', { text: who })), el('p', { text })));
+    if (spoken) for (const line of view.original) script.append(row(`o${line.track}${line.start}`, line, line.track === 'mic' ? view.selfName : 'Others', line.text, line.track === 'mic' ? SELF_COLOR : '#888'));
+    else for (const line of view.lines) script.append(row(`t${line.seq}`, line, line.group || line.speaker, line.whisperText, colorOf(view, line)));
+    return script;
+  }
+  if (!view.lines.length) {
+    script.append(el('p', { class: 'no-text', text: 'Nothing was said in this recording.' }));
+    return script;
+  }
+  script.append(el('div', { class: 'review-head' },
+    el('p', { class: 'review-sum', id: 'review-sum', text: reviewSummary(view.review) }),
+    hasAudio && view.review && view.review.total > 0 && el('button', { class: 'btn small', id: 'review-start', type: 'button', title: 'Plays the next line that is not checked yet, in a loop, and moves on when you have judged it', text: 'Check line by line', onclick: () => (reader.reviewing ? stopReview() : startReview()) }),
+    captionLines.length > 0 && el('button', { class: `btn small${reader.both ? ' on' : ''}`, type: 'button', 'aria-pressed': String(reader.both), title: 'Under each line, the caption Meet showed at that moment', text: 'With captions', onclick: () => { reader.both = !reader.both; drawText(); } })));
+  // Captions that fall between two lines of the transcript get a row of their own.
+  const loose = reader.both ? captionLines.filter((c) => c.line == null) : [];
+  let next = 0;
+  for (const line of view.lines) {
+    while (next < loose.length && loose[next].start < line.start) { script.append(captionRow(view, loose[next], hasAudio)); next += 1; }
+    script.append(lineRow(view, line, hasAudio));
+  }
+  for (; next < loose.length; next += 1) script.append(captionRow(view, loose[next], hasAudio));
+  return script;
+}
+
+// Meet's captions while there is no transcript yet: the live view.
+function liveCaptions(view) {
+  const names = [...new Set(view.captions.map((c) => c.speaker))];
+  return view.captions.map((caption) => el('div', { class: 'line', style: { '--c': COLORS[names.indexOf(caption.speaker) % COLORS.length] } },
+    el('time', { datetime: caption.at, text: ctx.clock(caption.at) }),
+    el('div', {}, el('div', { class: 'who', text: caption.speaker }), el('p', { text: caption.text.trim() }))));
+}
+
+/* ----- analysis and details ----- */
+
+// Counted from what is stored for this meeting; nothing is sent anywhere.
+function analysisPanel(view) {
+  const total = totalSeconds();
+  const figures = [];
+  const figure = (name, value, title) => figures.push(el('div', { title: title || null }, el('dt', { text: name }), el('dd', { text: value })));
+  if (view.review && view.review.total) figure('Checked by ear', `${view.review.checked} of ${view.review.total} lines`, reviewSummary(view.review));
+  const marks = (view.highlights || []).filter((h) => !h.cut);
+  figure('Highlights', marks.length ? HIGHLIGHTS.map(([kind, label]) => [label, marks.filter((m) => m.kind === kind).length]).filter(([, n]) => n).map(([label, n]) => `${label} ${n}`).join(', ') : 'none');
+  if (view.overlaps) {
+    const both = view.overlaps.reduce((sum, o) => sum + (o.end - o.start), 0);
+    const count = view.lines.filter((l) => l.twoVoices > 0).length;
+    figure('Two voices at once', both ? `${lengthOf(both)}, in ${ctx.plural(count, 'line')}` : 'none', 'Among the others, not between them and you. Those lines are marked in the text and under the waveform. nottee marks them; it cannot separate the voices.');
+  }
+  const quiet = quietSpans(2, 0);
+  if (quiet && total) {
+    const silent = quiet.reduce((sum, s) => sum + (s.end - s.start), 0);
+    figure('Silence', `${lengthOf(silent)} (${percent(silent / total)})`, 'Where both tracks stay quiet for 2 seconds or longer.');
+  }
+  const gone = (view.cuts || []).reduce((sum, c) => sum + (c.end - c.start), 0);
+  if (gone) figure('Trimmed away', `${lengthOf(gone)}, in ${ctx.plural(view.cuts.length, 'cut')}`);
+  const strip = total > 0 && reader.speakers.length > 1 && el('div', { class: 'airtime-bar', 'aria-hidden': 'true' },
+    reader.speakers.flatMap((who) => who.spans.map((part) => el('button', {
+      type: 'button', tabindex: '-1', title: `${who.name}, ${stamp(part.a)}`,
+      style: { '--c': who.color, left: `${(part.a / total) * 100}%`, width: `${Math.max(0.15, ((part.b - part.a) / total) * 100)}%` },
+      onclick: () => { seek(part.a, reader.playing); const line = view.lines.find((l) => l.start === part.a && l.speaker === who.name); if (line) jumpToLine(line.seq, true); },
+    }))));
+  return el('section', { class: 'analysis', 'aria-label': 'Analysis' }, el('h2', { text: 'Analysis' }), strip, el('dl', { class: 'figures' }, figures));
+}
+
+function detailsPanel(view, seconds) {
+  const rows = [];
+  const row = (name, value) => { if (value) rows.push(el('dt', { text: name }), el('dd', {}, value)); };
+  const audio = view.audio || {};
+  const devices = audio.devices || {};
+  const w = view.whisper;
+  const day = new Date(view.startedAt);
+  row('Date', `${day.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${ctx.clock(view.startedAt, false)}${view.endedAt ? ` to ${ctx.clock(view.endedAt, false)}` : ''}`);
+  if (seconds) row('Recording', `${duration(seconds)}${audio.format ? `, ${audio.format === 'opus' ? 'compressed (Opus)' : 'lossless (FLAC)'}` : ''}`);
+  if (audio.startedAt) row('Your track', audio.mic ? devices.mic || 'recorded' : 'not recorded');
+  if (audio.startedAt) row('The others', audio.system ? devices.system || 'recorded' : 'not recorded');
+  if (view.echo && view.echo.echo) row('Echo', `removed from your track${view.echo.droppedLines ? `, ${ctx.plural(view.echo.droppedLines, 'repeated line')} dropped` : ''}`);
+  if (w) {
+    row('Transcribed by', `Whisper ${w.model}, ${w.task === 'translate' ? 'written in English' : 'as spoken'}${w.device === 'cpu' ? ', on the processor' : ''}`);
+    row('Language', w.detected ? `heard ${w.detected}` : '');
+    // Names Whisper wrote almost like one on the owner's list, and how they are written now.
+    const respelled = Object.entries(w.respelled || {});
+    if (respelled.length) row('Names respelled', respelled.map(([from, to]) => `${from} to ${to}`).join(', '));
+  }
+  if (view.url) row('Meeting', view.url);
+  return el('section', { class: 'details', 'aria-label': 'Details' }, el('h2', { text: 'Details' }), el('dl', { class: 'facts-list' }, rows));
 }
 
 function reviewSummary(review) {
@@ -838,10 +919,10 @@ function textForm(view, line) {
 function lineRow(view, line, hasAudio) {
   const editing = reader.editing && reader.editing.kind === 'move' && reader.editing.seq === line.seq;
   const typing = reader.editing && reader.editing.kind === 'text' && reader.editing.seq === line.seq;
-  const both = reader.show === 'both' && (view.captionLines || []).length > 0;
+  const both = reader.both && (view.captionLines || []).length > 0;
   const who = el('div', { class: 'who' },
     el('span', { text: line.speaker }),
-    line.labelSource === 'auto' && el('span', { class: 'tag', title: 'Recognised by voice. Confirm or correct it in the speaker list above.', text: `voice match ${percent(line.confidence)}` }),
+    line.labelSource === 'auto' && el('span', { class: 'tag', title: 'Recognised by voice. Confirm or correct it in the list of speakers.', text: `voice match ${percent(line.confidence)}` }),
     line.twoVoices > 0 && el('span', { class: 'tag two', title: `Two people talk at once for ${lengthOf(line.twoVoices)} of this line. The text may mix them or miss one of them, so this line is worth checking by ear.`, text: 'two voices' }),
     line.track === 'system' && el('button', { class: 'linkish small', type: 'button', title: 'This line belongs to someone else', text: 'not them', onclick: () => { reader.editing = editing ? null : { kind: 'move', seq: line.seq }; renderReader(view.id, null, true); } }),
     // Shown only on a line that is trimmed away.
@@ -920,7 +1001,7 @@ function transcribeForm(view) {
 // as a draft (with undo) and stored on the meeting by "Save trim".
 
 const RULER = 20;       // height of the time ruler, CSS pixels
-const LANES = 108;      // height of the two tracks together
+let tracksHigh = 108;   // height of the two tracks together; the page decides (setTracks())
 const OVERVIEW = 26;    // height of the overview strip
 const MIN_SPAN = 4;     // the closest zoom shows this many seconds
 
@@ -990,7 +1071,7 @@ function markCutLines() {
   }
   for (const caption of view.captionLines || []) {
     const node = document.getElementById(`c${caption.seq}`);
-    if (node) node.classList.toggle('cut', lineIsCut(caption.start, caption.end));
+    if (node) node.classList.toggle('cut', reader.shownTab === 'final' && lineIsCut(caption.start, caption.end));
   }
   const script = document.querySelector('.script');
   if (script) script.classList.toggle('hide-cut', Boolean(reader.hideCut));
@@ -1332,20 +1413,18 @@ function wavePanel(view, seconds) {
     return node;
   };
 
-  // Three parts: the tools, then the waveform with the play controls, which
-  // stays at the top of the page while the transcript scrolls under it, then
-  // the notes that scroll away.
+  // Two parts: the waveform with the play controls right under it, then the
+  // tools to trim. When there is little room the tools are what scrolls out
+  // of sight. In a narrow window, where the text scrolls under the
+  // recording, the first part stays at the top.
   return [
-    el('div', { class: 'wavepanel' }, tools),
     el('section', { class: 'wave-stick', 'aria-label': 'Recording' },
       el('div', { class: 'wave-box' },
         el('span', { class: 'wave-lane', style: { top: `${RULER + 2}px` }, text: view.selfName }),
-        el('span', { class: 'wave-lane', style: { top: `${RULER + LANES / 2 + 2}px` }, text: 'Others' }),
+        el('span', { class: 'wave-lane', id: 'lane-others', style: { top: `${RULER + tracksHigh / 2 + 2}px` }, text: 'Others' }),
         el('div', { id: 'lane-names' }, laneNames()),
         canvas),
       overview,
-      el('div', { class: 'sp-chips', id: 'sp-chips', role: 'group', 'aria-label': 'Speakers: hear one alone, skip one, or select what one said' }, speakerChips()),
-      el('div', { class: 'review-bar', id: 'review-bar', role: 'status', hidden: true }),
       el('div', { class: 'wave-controls' }, play, el('span', { class: 'wave-time', id: 'wave-time', text: `${stamp(0)} / ${stamp(seconds)}` }), hear, speed,
         toggle('skip-silence', 'Skip silence', 'While playing, pass over every stretch where nobody speaks for 2 seconds or longer. Nothing is trimmed.', reader.skipSilence, () => { reader.skipSilence = !reader.skipSilence; return reader.skipSilence; }),
         toggle('snap', 'Snap', 'An edge you drag is drawn to where lines begin and end, to the edges of cuts and to the playhead (S). Hold Alt to drag freely.', reader.snap, () => { reader.snap = !reader.snap; return reader.snap; }),
@@ -1353,10 +1432,11 @@ function wavePanel(view, seconds) {
         el('p', { class: 'trim-status' },
           el('span', { id: 'trim-sel' }),
           el('span', { id: 'trim-sum' }),
-          el('button', { class: 'linkish small', id: 'trim-hide', type: 'button', hidden: true, onclick: () => { reader.hideCut = !reader.hideCut; markCutLines(); } })))),
-    el('div', { class: 'wave-notes' },
-      el('div', { class: 'wave-now', id: 'wave-now', 'aria-live': 'off' }),
-      keyHelp()),
+          el('button', { class: 'linkish small', id: 'trim-hide', type: 'button', hidden: true, onclick: () => { reader.hideCut = !reader.hideCut; markCutLines(); } }))),
+      el('div', { class: 'review-bar', id: 'review-bar', role: 'status', hidden: true }),
+      el('div', { class: 'sp-chips', id: 'sp-chips', role: 'group', 'aria-label': 'Speakers: hear one alone, skip one, or select what one said' }, speakerChips()),
+    ),
+    el('div', { class: 'wavepanel' }, tools),
   ];
 }
 
@@ -1487,9 +1567,10 @@ function speakersOf(view) {
 function laneRows() {
   return reader.lanes && reader.speakers.length > 1 ? reader.speakers : [];
 }
-const laneHeight = () => (laneRows().length > 8 ? 9 : 14);
+// Higher tracks give higher lanes; many speakers give thin ones.
+const laneHeight = () => (laneRows().length > 8 ? 9 : tracksHigh >= 170 ? 18 : 14);
 const lanesHeight = () => (laneRows().length ? laneRows().length * laneHeight() + 5 : 0);
-const laneTop = (index) => RULER + LANES + 4 + index * laneHeight();
+const laneTop = (index) => RULER + tracksHigh + 4 + index * laneHeight();
 const dimmed = (who) => (reader.solo ? reader.solo !== who.key : reader.skipped.has(who.key));
 
 // The names at the left of the lanes. Left out when the rows are too thin to read.
@@ -1519,6 +1600,19 @@ function redrawLanes() {
   const names = document.getElementById('lane-names');
   if (names) names.replaceChildren(...laneNames());
   applyHear();
+  drawWave();
+}
+
+// The height the page gives the two tracks. The names at the left and the
+// lanes follow it.
+function setTracks(high) {
+  if (high !== tracksHigh) {
+    tracksHigh = high;
+    const others = document.getElementById('lane-others');
+    if (others) others.style.top = `${RULER + tracksHigh / 2 + 2}px`;
+    const names = document.getElementById('lane-names');
+    if (names) names.replaceChildren(...laneNames());
+  }
   drawWave();
 }
 
@@ -2007,8 +2101,8 @@ function tick(force) {
   for (let i = 0; i < lines.length; i += 1) {
     if (now >= lines[i].start - 0.05 && now <= lines[i].end + 0.25) { index = i; break; }
   }
-  // In the view with Meet's captions alone, the caption being said is marked instead.
-  const captionsOnly = reader.show === 'captions' && !document.getElementById('review-sum');
+  // The tab with Meet's captions marks the caption being said instead.
+  const tab = reader.shownTab;
   const captions = (reader.view && reader.view.captionLines) || [];
   let spoken = -1;
   for (let i = 0; i < captions.length; i += 1) {
@@ -2033,18 +2127,11 @@ function tick(force) {
       if (meet && (!line || meet !== line.text)) said.push(el('p', { class: 'alt' }, el('span', { class: 'alt-src', text: 'Meet ' }), meet));
       strip.replaceChildren(...said);
     }
-    if (index >= 0 || (captionsOnly && spoken >= 0)) {
-      const node = captionsOnly ? document.getElementById(`c${captions[spoken] ? captions[spoken].seq : ''}`) : document.getElementById(`l${lines[index].seq}`);
-      if (node) {
-        node.classList.add('now');
-        if (reader.playing) {
-          const box = node.getBoundingClientRect();
-          const frame = ctx.main.getBoundingClientRect();
-          const stuck = document.querySelector('.wave-stick');
-          const covered = stuck ? stuck.getBoundingClientRect().height : 0;
-          if (box.bottom > frame.bottom - 40 || box.top < frame.top + covered + 20) node.scrollIntoView({ block: 'center', behavior: 'auto' });
-        }
-      }
+    const seq = tab === 'captions' ? (captions[spoken] || {}).seq : (lines[index] || {}).seq;
+    const node = seq == null ? null : document.getElementById(`${{ captions: 'c', transcribed: 't' }[tab] || 'l'}${seq}`);
+    if (node) {
+      node.classList.add('now');
+      if (reader.playing && !meet.seen(node)) node.scrollIntoView({ block: 'center', behavior: 'auto' });
     }
     if (force) updateTrimBar();
   }
@@ -2120,7 +2207,7 @@ function drawWave(playhead = currentTime()) {
   const holder = canvas.parentElement;
   const cssWidth = Math.max(200, Math.floor(holder.clientWidth));
   const rows = laneRows();
-  const tall = LANES + lanesHeight(); // the two tracks and the speakers' lanes
+  const tall = tracksHigh + lanesHeight(); // the two tracks and the speakers' lanes
   const cssHeight = RULER + tall;
   const g = sizeCanvas(canvas, cssWidth, cssHeight);
   const style = getComputedStyle(document.documentElement);
@@ -2131,7 +2218,7 @@ function drawWave(playhead = currentTime()) {
   const surface = colour('--surface', '#fff');
   const action = colour('--action', '#2b4cd9');
   const live = colour('--live', '#d13b3b');
-  const lane = LANES / 2;
+  const lane = tracksHigh / 2;
   g.fillStyle = muted;
   g.fillRect(0, RULER - 0.5, cssWidth, 1);
   g.fillRect(0, RULER + lane - 0.5, cssWidth, 1);
@@ -2198,7 +2285,7 @@ function drawWave(playhead = currentTime()) {
   for (const part of view.overlaps || []) {
     if (part.end < left || part.start > left + span) continue;
     const x0 = Math.max(0, xOf(part.start));
-    g.fillRect(x0, RULER + LANES - 5, Math.max(1.5, Math.min(cssWidth, xOf(part.end)) - x0), 4);
+    g.fillRect(x0, RULER + tracksHigh - 5, Math.max(1.5, Math.min(cssWidth, xOf(part.end)) - x0), 4);
   }
 
   // The speakers' lanes: one thin row each, a block wherever that person
@@ -2206,7 +2293,7 @@ function drawWave(playhead = currentTime()) {
   if (rows.length) {
     const high = laneHeight();
     g.fillStyle = muted;
-    g.fillRect(0, RULER + LANES - 0.5, cssWidth, 1);
+    g.fillRect(0, RULER + tracksHigh - 0.5, cssWidth, 1);
     rows.forEach((who, index) => {
       const y = laneTop(index);
       g.globalAlpha = dimmed(who) ? 0.22 : 1;
@@ -2336,7 +2423,7 @@ function drawOverview(playhead, colours) {
   const canvas = reader.overview;
   if (!canvas || !canvas.isConnected) return;
   const total = totalSeconds();
-  const cssWidth = Math.max(200, Math.floor(canvas.parentElement.clientWidth));
+  const cssWidth = Math.max(200, reader.canvas.parentElement.offsetWidth);
   const g = sizeCanvas(canvas, cssWidth, OVERVIEW);
   if (!total) return;
   const peaks = reader.peaks;
@@ -2402,7 +2489,10 @@ window.addEventListener('beforeunload', (event) => {
   if ((reader.id && trimDirty()) || reader.drafts.size) { event.preventDefault(); event.returnValue = ''; }
 });
 
+// Shows a line of the final text, whichever tab is open.
 function jumpToLine(seq, flash) {
+  if (reader.shownTab !== 'final' && flash) pickText('final');
+  if (flash && meet.folded()) meet.fold(false);
   const node = document.getElementById(`l${seq}`);
   if (!node) return;
   node.scrollIntoView({ block: 'center', behavior: 'auto' });
@@ -2599,9 +2689,12 @@ function speakerPanel(view) {
     } catch (err) { ctx.toast(err.message); }
   };
   const list = el('ul', { class: 'speakers' });
+  const all = view.lines.reduce((sum, l) => sum + (l.end - l.start), 0);
+  // How much of the talking was theirs.
+  const share = (sec, color) => (all ? el('span', { class: 'sp-share', title: `${percent(sec / all)} of the talking`, style: { '--c': color } }, el('span', { style: { width: percent(sec / all) } })) : null);
   const micSeconds = view.lines.filter((l) => l.track === 'mic').reduce((sum, l) => sum + (l.end - l.start), 0);
   if (view.lines.some((l) => l.track === 'mic')) {
-    list.append(el('li', {}, el('span', { class: 'swatch', style: { '--c': SELF_COLOR } }), el('span', { class: 'sp-name', text: view.selfName }), el('span', { class: 'sp-meta', text: `your microphone, ${duration(micSeconds)}` })));
+    list.append(el('li', {}, el('span', { class: 'swatch', style: { '--c': SELF_COLOR } }), el('span', { class: 'sp-name', text: view.selfName }), el('span', { class: 'sp-meta', text: `your microphone, ${duration(micSeconds)}` }), share(micSeconds, SELF_COLOR)));
   }
   for (const cluster of view.clusters) {
     const first = view.lines.find((l) => l.cluster === cluster.id && l.track === 'system');
@@ -2650,6 +2743,7 @@ function speakerPanel(view) {
         el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { reader.editing = null; renderReader(id, null, true); } }),
       ));
     }
+    row.append(share(spoken, clusterColor(view, cluster)) || '');
     list.append(row);
   }
   const done = view.v2 && view.v2.labelledAt;

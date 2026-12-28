@@ -106,7 +106,9 @@ without Mozilla's page, either
 
 nottee ships a small MCP server with five tools: `list_meetings`,
 `search_transcripts`, `get_transcript`, `list_highlights` and
-`save_minutes_draft`. In the Claude desktop app open
+`save_minutes_draft`. `get_transcript` gives the final text of a meeting;
+with `version` it gives the `transcribed` text or the `captions` instead, or
+says why the meeting does not have it. In the Claude desktop app open
 Settings → Developer → Edit Config and add (in nottee, Settings, Connections, **Set up Claude**
 shows this block with your real paths filled in):
 
@@ -131,7 +133,7 @@ not have to be running. Only handing in a draft of minutes needs it.
   them (useful for "You" and for people Meet labels oddly).
 - Copy, download as Markdown / text / SRT / JSON, send to Drive, delete
   (deleted meetings move to `data/trash/`, nothing is erased).
-- Light or dark: the round button next to the search field changes between
+- Light or dark: the button with the sun, moon or half disc next to the search field changes between
   the theme of Windows, light and dark. Settings, Appearance also has the
   size of the text and a switch for less motion.
 - The right mouse button opens nottee's own menus, never the browser's: cut,
@@ -223,7 +225,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.10.0.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.11.0.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -394,10 +396,21 @@ of capture, Whisper and the speaker models and writes
   tries once more by itself. The recording is kept in every case.
 - **Meet's captions next to the transcript:** when the meeting also had
   captions, each transcript line shows the caption Meet displayed at that
-  moment, and the text being said appears under the waveform while it plays.
-  The buttons above the transcript switch between both, the transcript alone
-  and the captions alone. Captions are placed about a second late, because
-  Meet shows them after the words.
+  moment; **With captions** switches that off. Captions are placed about a
+  second late, because Meet shows them after the words.
+- **Three texts of one meeting:** the panel at the right has a tab for each.
+  **Final** is the transcript with your corrections, names and trim; search,
+  the downloads, Drive and Claude use it. **Transcribed** is what Whisper
+  wrote, without anything you changed. **Captions** is what Google Meet
+  showed. A meeting may lack any of them, and the tab then says why.
+- **Give each part the room you want:** drag the line under the waveform or
+  the line next to the text, or move it with the arrow keys; a double click
+  sets it back. **Hide** folds the text away. nottee keeps the sizes. In a
+  narrow window the text goes under the waveform.
+- **Analysis and details:** under the waveform you see how much each person
+  spoke, who spoke when, what is highlighted, how many lines are checked, how
+  long two people talked at once and how long nobody spoke. nottee counts
+  this on your PC from the meeting itself.
 - **Check a line by ear:** listen to a line and say which text is closer to
   what was said: **Whisper closer**, **Meet closer**, or **edit** to type it
   yourself. The count of each is shown above the transcript. Your text is
@@ -407,7 +420,7 @@ of capture, Whisper and the speaker models and writes
 - **Names spelled your way:** Settings has a list of names, and the names in
   People and in Meet's captions are added on their own. When Whisper writes a
   name almost like one of them ("Arjoun" for "Arjun"), nottee corrects it and
-  the reader says which names it changed. Whisper itself is not given the
+  the details of the meeting say which names it changed. Whisper itself is not given the
   list: on a real meeting that made it leave out more than half of the talk.
 - **Trim the meeting:** the waveform works like the one in an audio editor.
   Drag over a part to select it, then **Cut selection** (or Delete) takes it
@@ -446,7 +459,7 @@ of capture, Whisper and the speaker models and writes
   its marks the first time it is opened, if its audio is still there.
 - **Highlights:** the ☆ next to a line, or H while listening, marks the line
   as a highlight, a decision, an action item or a question, with a note. The
-  highlights are listed above the transcript, flagged on the waveform, and
+  highlights are listed under the waveform, flagged on the waveform, and
   written at the top of the Markdown copy, so Drive and Claude get them too.
   They are kept when the meeting is transcribed again.
 - **Actions:** the page "Actions" lists the marked lines of all recorded
@@ -466,8 +479,8 @@ of capture, Whisper and the speaker models and writes
 - **Hear one line again and again:** the round ▶ button next to every line
   plays only that line, in a loop, until you press it again, press Space, or
   move the playhead somewhere else. The time above it plays on from there.
-- **The waveform stays in view:** while you scroll through the transcript,
-  the waveform and the play controls stay at the top of the page.
+- **The waveform stays in view:** the text scrolls in its own panel. In a
+  narrow window the play controls stay at the top of the page.
 - **If the transcription process crashes:** nottee tries once more by
   itself. If that fails too, the message says at which step and percentage
   it died, and what the process last wrote is kept in `transcribe.log` in

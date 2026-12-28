@@ -198,9 +198,10 @@ class Jobs:
                         f"job {job['id']}: the transcription process ended with exit code "
                         f"{code & 0xFFFFFFFF:#010x} after writing its result; the result is used"
                     )
-                job["state"], job["progress"], job["step"], job["error"] = "done", 1.0, "Done", ""
+                job["error"], job["progress"], job["step"], job["state"] = "", 1.0, "Done", "done"
             else:
-                job["state"] = "error"
+                # The state comes last: the hub may ask at any moment, and one
+                # that sees "error" without a reason would not try again.
                 if not job["error"]:
                     # The process died without reporting an error: a crash in
                     # one of the native libraries (GPU, audio, speaker models).
@@ -213,8 +214,9 @@ class Jobs:
                         f"{' Its last words: ' + said if said else ''}"
                     )
                     log(f"job {job['id']}: {job['error']}")
+                job["state"] = "error"
         except Exception as error:
-            job["state"], job["error"] = "error", f"{type(error).__name__}: {error}"
+            job["error"], job["state"] = f"{type(error).__name__}: {error}", "error"
         finally:
             self.child = None
             job_file.unlink(missing_ok=True)

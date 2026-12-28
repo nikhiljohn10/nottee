@@ -134,6 +134,12 @@ class Store extends EventEmitter {
     return v2view.asCaptionShape(meeting, { myName: config.myName || '', dataDir: this.dataDir });
   }
 
+  // One of the meeting's three texts by name ('final', 'transcribed' or
+  // 'captions'), or null when it does not have it.
+  text(meeting, version) {
+    return v2view.textVersion(meeting, version, { myName: this.getConfig().myName || '', dataDir: this.dataDir });
+  }
+
   summarize(meeting) {
     return summarize(this.effective(meeting), this.getConfig().myName || '', meeting);
   }
@@ -396,6 +402,7 @@ function summarize(meeting, myName = '', stored = meeting) {
     mdFile: meeting.mdFile || '',
     platform: stored.platform || 'google-meet',
     source: meeting === stored ? 'captions' : 'recording',
+    texts: v2view.textsOf(stored),
     v2: stored.v2 ? { state: stored.v2.state || '', error: stored.v2.error || '' } : null,
     minutesState: minutesState(stored),
     hasAudio: Boolean(stored.audio && (stored.audio.mic || stored.audio.system)),

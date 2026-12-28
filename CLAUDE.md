@@ -94,6 +94,8 @@ server/public/theme.js   loaded before the style sheet: puts theme, text size an
                     motion on the root of the page
 server/public/appearance.js   those choices: the theme button, the Appearance tab
 server/public/menu.js    the menus of the right mouse button, for every place
+server/public/meet.js    the frame of a meeting's page, for both readers: the three parts,
+                    their dividers, the tabs of the text, what scrolls
 server/backup.js    backup and restore: the three checks, the copy, the manifest
 server/v2.js        v2 on the hub: engine process, recording, transcription queue,
                     labels, people, retention, /api/v2 routes
@@ -343,6 +345,13 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   Whatever is drawn with the page's colours draws again on the `nottee-look`
   event. The app keeps the theme in `theme.txt` in its state folder for its
   frame and its splash screen.
+- **The page of a meeting** is made by both readers with `meet.js`: `frame()`
+  (top, below, text) and `textPanel()`. Each part scrolls on its own; in a
+  narrow window the page scrolls as one (`.stacked`), so ask `meet.js` what
+  scrolls and never use `ctx.main.scrollTop` for the text. The sizes are
+  `config.appearance.layout`, cleaned by `layoutOf()` in `server/config.js`; 0
+  means "not chosen". A size that does not fit is limited on the page and kept
+  in the settings. Keep Play in sight at 1280 x 720 and at 840 x 560.
 - **The browser's own menu never shows.** `menu.js` gives every place its own
   menu (`menuFor()`); a place without one gets the general menu. Every item of
   a menu must also be reachable with a button or a key, an item that cannot be
@@ -548,6 +557,8 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
   page, as a temporary add-on.
 
 **Can be done without a call.**
+- Release 2.0, phase 2 (the page of a meeting in three parts) in the app's
+  window and on a real meeting. In a browser it was tried on simulated ones.
 - Release 2.0, phase 1, in the app's window: the frame and the splash screen
   in a theme other than Windows' own, a right click (no browser menu), and
   Paste from a menu. In a browser all of it was tried on simulated meetings;
@@ -607,6 +618,11 @@ could read it before.
   meeting for people (Markdown, search, exports, Drive, MCP) goes through
   `store.effective()`: the transcript when there is one, otherwise the
   captions.
+- **Three texts, one order** (R5 and R6 in `docs/PLAN-2.0.md`): final,
+  transcribed, captions. `textsOf()`, `textVersion()` and `whyNoText()` in
+  `server/v2view.js` are the one place that knows them; the hub's
+  `/api/meetings/:id/text` and the MCP server use them. The transcribed text
+  never shows a check, a name or a cut. A missing text is answered in words.
 - **A meeting that could not be recorded is kept.** It holds its captions and
   `v2.state` `not-recorded` with the reason, and the plain reader in `app.js`
   shows both. Never drop it silently.

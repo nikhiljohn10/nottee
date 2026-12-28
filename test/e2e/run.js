@@ -257,6 +257,22 @@ function startHub(tmp) {
     assert.equal(await gui.locator('.script .line').count(), 8);
     assert.equal(await gui.locator('h1.title').textContent(), 'Weekly product sync');
     if (SHOTS) await gui.screenshot({ path: path.join(SHOTS, 'gui-reader.png') });
+    // The text panel: the first text there is, and a reason for one that is missing.
+    assert.equal(await gui.locator('.meet-tabs [aria-selected="true"]').textContent(), 'Captions');
+    await gui.click('#text-tab-final');
+    assert.match(await gui.locator('.no-text').textContent(), /not recorded|not transcribed/);
+    await gui.click('#text-tab-captions');
+    // Its width: with the arrow keys, kept over a reload, set back with Home.
+    const textWidth = async () => Math.round((await gui.locator('#meet-text').boundingBox()).width);
+    const before = await textWidth();
+    await gui.press('.meet-bar.text', 'Shift+ArrowLeft');
+    await gui.waitForFunction((was) => document.getElementById('meet-text').offsetWidth === was + 64, before);
+    await gui.waitForFunction(async () => (await (await fetch('/api/settings')).json()).settings.appearance.layout.textWidth > 0);
+    await gui.reload();
+    await gui.waitForSelector('.script .line');
+    assert.equal(await textWidth(), before + 64);
+    await gui.press('.meet-bar.text', 'Home');
+    await gui.waitForFunction((was) => document.getElementById('meet-text').offsetWidth === was, before);
     await gui.fill('#search', 'budget');
     await gui.waitForSelector('.item-hit mark');
     if (SHOTS) await gui.screenshot({ path: path.join(SHOTS, 'gui-search.png') });

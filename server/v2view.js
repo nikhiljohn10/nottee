@@ -258,17 +258,19 @@ function allHighlights(store, { myName = '' } = {}) {
 // costs a pass over every caption, so only the reader asks for it.
 // Every line says whether it is trimmed away (`cut`); the reader shows those
 // greyed out, everything else leaves them out (see asCaptionShape).
-function lines(meeting, { myName = '', dataDir = '', captions = false } = {}) {
+// `raw: true` gives what Whisper wrote and nothing of the owner's: no checked
+// text, no names, no trim, no highlights (the "transcribed" text, see below).
+function lines(meeting, { myName = '', dataDir = '', captions = false, raw = false } = {}) {
   if (!hasTranscript(meeting)) return [];
-  const cuts = cutsOf(meeting);
-  const marked = highlightMap(meeting);
+  const cuts = raw ? [] : cutsOf(meeting);
+  const marked = raw ? new Map() : highlightMap(meeting);
   const shown = new Map();
   if (captions) {
     for (const c of alignCaptions(meeting, myName)) {
       if (c.line != null) shown.set(c.line, shown.has(c.line) ? `${shown.get(c.line)} ${c.text}` : c.text);
     }
   }
-  const { people } = dataDir ? loadPeople(dataDir) : { people: new Map() };
+  const { people } = dataDir && !raw ? loadPeople(dataDir) : { people: new Map() };
   const numbers = clusterNumbers(meeting);
   const base = Date.parse((meeting.audio && meeting.audio.startedAt) || meeting.startedAt);
   const at = (seconds) => (Number.isNaN(base) ? meeting.startedAt : new Date(base + Math.round(seconds * 1000)).toISOString());
@@ -276,7 +278,7 @@ function lines(meeting, { myName = '', dataDir = '', captions = false } = {}) {
     const who = speakerOf(meeting, seg, people, myName, numbers);
     // A line the owner checked by ear reads as they left it. Whisper's own
     // text stays on the segment.
-    const review = seg.review && typeof seg.review.text === 'string' ? seg.review : null;
+    const review = !raw && seg.review && typeof seg.review.text === 'string' ? seg.review : null;
     const line = {
       seq: seg.id, track: seg.track, start: seg.start, end: seg.end, at: at(seg.start), endAt: at(seg.end),
       text: review ? review.text : seg.text, cluster: seg.cluster == null ? null : seg.cluster,
@@ -286,6 +288,7 @@ function lines(meeting, { myName = '', dataDir = '', captions = false } = {}) {
     };
     if (captions) {
       line.whisperText = seg.text;
+      line.group = seg.track === 'mic' || seg.cluster == null ? who.name : `Speaker ${numbers.get(seg.cluster) || '?'}`;
       line.caption = shown.get(seg.id) || '';
       line.review = review ? { choice: review.choice, at: review.at } : null;
     }
@@ -313,6 +316,54 @@ function asCaptionShape(meeting, options) {
     sourceLine: `Recorded and transcribed on this computer by nottee (Whisper ${whisper.model || 'medium'}${english})`,
     emptyLine: 'Nothing was said in this recording.',
   };
+}
+
+/* ---------- the three texts of a meeting ---------- */
+
+// Decisions R5 and R6 in docs/PLAN-2.0.md. A meeting has up to three texts,
+// and each of them may be missing:
+//   final        the transcript with the owner's checks, names and trim
+//   transcribed  what Whisper wrote, never changed by the owner
+//   captions     what Google Meet showed
+// The order is the priority: whoever wants "the text of the meeting" gets the
+// first one that exists. store.effective() follows the same order.
+const TEXTS = ['final', 'transcribed', 'captions'];
+const TEXT_LABELS = { final: 'final text', transcribed: 'transcribed text', captions: 'captions' };
+
+function textsOf(meeting) {
+  const has = [];
+  if (hasTranscript(meeting)) has.push('final', 'transcribed');
+  if (((meeting && meeting.entries) || []).some((e) => String(e.text || '').trim())) has.push('captions');
+  return has;
+}
+
+// One of the three, in the shape of a caption meeting, or null when the
+// meeting does not have it. Highlights and minutes are made from the final
+// text and are given with it alone.
+function textVersion(meeting, version, options = {}) {
+  if (!TEXTS.includes(version) || !textsOf(meeting).includes(version)) return null;
+  if (version === 'final') return asCaptionShape(meeting, options);
+  const copy = version === 'captions' ? { ...meeting } : { ...asCaptionShape(meeting, { ...options, raw: true }), selfName: '' };
+  delete copy.minutes;
+  delete copy.highlightLines;
+  if (version === 'transcribed') copy.sourceLine += ', as Whisper wrote it, without your corrections, names and trim';
+  return copy;
+}
+
+// Why a meeting does not have a text, in words for a reader.
+function whyNoText(meeting, version) {
+  if (version === 'captions') return 'Google Meet showed no captions for this meeting, or it was recorded without the browser extension.';
+  const state = (meeting.v2 && meeting.v2.state) || '';
+  if (state === 'recording') return 'The meeting is still being recorded. It is transcribed when it ends.';
+  if (state === 'recorded' || state === 'transcribing') return 'The recording is not transcribed yet.';
+  if (state === 'error') return `The transcription failed: ${meeting.v2.error || 'no reason was given'}`;
+  return `The meeting was not recorded, so there is nothing to transcribe.${meeting.v2 && meeting.v2.error ? ` ${meeting.v2.error}` : ''}`;
+}
+
+// For the page: which texts there are, and why the others are missing.
+function textsView(meeting) {
+  const has = textsOf(meeting);
+  return { has, why: Object.fromEntries(TEXTS.filter((version) => !has.includes(version)).map((version) => [version, whyNoText(meeting, version)])) };
 }
 
 // D7: the name Meet's captions showed while a speaker group was talking is a
@@ -347,4 +398,4 @@ function captionHints(meeting) {
   return out;
 }
 
-module.exports = { loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, clusterNumbers, selfName, cleanCuts, cutsOf, cutSeconds, isCut, HIGHLIGHT_KINDS, HIGHLIGHT_LABELS, highlightsOf, highlightLine, highlightList, highlightKey, allHighlights, canBeDone };
+module.exports = { TEXTS, TEXT_LABELS, textsOf, textVersion, whyNoText, textsView, loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, clusterNumbers, selfName, cleanCuts, cutsOf, cutSeconds, isCut, HIGHLIGHT_KINDS, HIGHLIGHT_LABELS, highlightsOf, highlightLine, highlightList, highlightKey, allHighlights, canBeDone };

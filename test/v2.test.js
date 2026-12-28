@@ -294,6 +294,21 @@ v2test('rename, move one line, merge people, and delete a person with all voice 
   }
 });
 
+v2test('the final text holds the corrections, the names and the trim; the transcribed text none of them', async () => {
+  const text = async (version) => (await call('GET', `/api/meetings/${second.id}/text?version=${version}`)).json;
+  const before = await text('transcribed');
+  assert.deepEqual(before.has.slice(0, 2), ['final', 'transcribed']);
+  const v = await view(second.id);
+  const kept = v.lines.filter((l) => !l.cut);
+  assert.equal((await text('final')).lines.length, kept.length);
+  const line = kept[0];
+  assert.equal((await call('POST', `/api/v2/meetings/${second.id}/segments/${line.seq}/review`, { choice: 'edited', text: 'Corrected by the owner' })).status, 200);
+  assert.equal((await text('final')).lines.find((l) => l.seq === line.seq).text, 'Corrected by the owner');
+  assert.deepEqual((await text('transcribed')).lines, before.lines, 'the transcribed text did not change');
+  assert.equal((await call('GET', `/api/meetings/${second.id}/text`)).json.version, 'final', 'the final text comes first');
+  await call('POST', `/api/v2/meetings/${second.id}/segments/${line.seq}/review`, { choice: 'none' });
+});
+
 v2test('the MCP server reads the transcript of a recorded meeting', async () => {
   const { spawnSync: run } = require('node:child_process');
   const ask = () => {

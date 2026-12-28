@@ -18,6 +18,7 @@ const { Drive } = require('./drive');
 const { createV2 } = require('./v2');
 const backup = require('./backup');
 const minutes = require('./minutes');
+const v2view = require('./v2view');
 const { createUpdates, MODES, UPDATE_EXIT } = require('./updates');
 
 const VERSION = require('../package.json').version;
@@ -556,6 +557,11 @@ function createHub() {
         if (values.includes(patch.appearance[key])) look[key] = patch.appearance[key];
         else errors.push(`"${String(patch.appearance[key]).slice(0, 40)}" is not a choice for ${key}.`);
       }
+      // The sizes of the meeting page: each on its own, so that moving one
+      // divider does not write the other one.
+      if (patch.appearance.layout && typeof patch.appearance.layout === 'object') {
+        look.layout = { ...(look.layout || {}), ...configFile.layoutOf(patch.appearance.layout, false) };
+      }
       next.appearance = look;
     }
     let reopen = false;
@@ -729,7 +735,7 @@ function createHub() {
       if (parts.length === 2 && method === 'GET') {
         const names = Object.create(null); // a speaker may be called "constructor"
         for (const e of meeting.entries) names[e.speaker] = format.speakerName(meeting, e.speaker, config.myName);
-        return send(res, 200, { meeting, speakerNames: names, title: format.displayTitle(meeting) });
+        return send(res, 200, { meeting, texts: v2view.textsView(meeting), speakerNames: names, title: format.displayTitle(meeting) });
       }
       if (parts.length === 2 && method === 'PATCH') {
         const body = await readJson(req);
@@ -748,6 +754,16 @@ function createHub() {
         const updated = minutes.approve(store, id, input);
         if (updated.drive && updated.drive.fileId && drive.isConnected() && config.drive.enabled) scheduleUpload(id, 3000);
         return send(res, 200, { ok: true, ...minutes.view(updated) });
+      }
+      // One of the three texts: final, transcribed or captions. Without a
+      // name, the first of them that the meeting has.
+      if (parts[2] === 'text' && parts.length === 3 && method === 'GET') {
+        const has = v2view.textsOf(meeting);
+        const version = url.searchParams.get('version') || has[0] || 'final';
+        if (!v2view.TEXTS.includes(version)) return send(res, 400, { error: `There is no text called "${version.slice(0, 40)}". Ask for ${v2view.TEXTS.join(', ')}.` });
+        const shown = store.text(meeting, version);
+        if (!shown) return send(res, 200, { version, has, lines: null, why: v2view.whyNoText(meeting, version) });
+        return send(res, 200, { version, has, lines: shown.entries.map((e) => ({ seq: e.seq, speaker: format.speakerName(shown, e.speaker, config.myName), text: e.text, at: e.at, end: e.end || e.at })) });
       }
       if (parts[2] === 'export' && method === 'GET') {
         const kind = url.searchParams.get('format') || 'md';

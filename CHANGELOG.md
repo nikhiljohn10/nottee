@@ -8,6 +8,33 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.11.0 - 2026-12-28
+
+### Added
+- **A new page for a meeting, in three parts:** the recording, analysis and
+  details under it, and the text in a panel at the right. Drag the lines
+  between them, or move them with the arrow keys; a double click sets a line
+  back. The text can be folded away. nottee keeps the sizes.
+- **Three texts of one meeting, each in its own tab:** Final (with your
+  corrections, names and trim), Transcribed (what Whisper wrote) and Captions
+  (what Google Meet showed). A text that a meeting does not have says why.
+- **Analysis:** how much each person spoke, who spoke when, highlights by kind,
+  lines checked, two voices at once, silence. **Details:** devices, length and
+  how the meeting was transcribed.
+- Claude can ask for each of the three texts (`get_transcript` with
+  `version`), and the list of meetings says which ones there are. Without a
+  version Claude gets the final text, as before.
+
+### Changed
+- The theme button shows an icon: a sun, a moon, or a half disc for "as
+  Windows".
+- The waveform is as high as you make it. The play controls are right under it
+  and the tools to trim come after them.
+
+### Fixed
+- When the process that transcribes crashed, nottee could in rare cases miss
+  the reason and not try a second time.
+
 ## 1.10.0 - 2026-12-28
 
 ### Added

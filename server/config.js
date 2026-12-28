@@ -213,10 +213,31 @@ const APPEARANCE = {
   motion: ['system', 'less'],
 };
 
+// The sizes of the meeting page, in pixels: how wide the text panel is and
+// how high the two tracks of the waveform are together. 0 means "not chosen":
+// the page takes its own size. `textFolded` folds the text panel away.
+const LAYOUT = { textWidth: [280, 1600], waveHeight: [70, 900] };
+
+// Sizes that are usable, from what the settings file or the page says. With
+// `all`, whatever is missing or wrong is there as "not chosen".
+function layoutOf(stored, all = true) {
+  const from = stored && typeof stored === 'object' ? stored : {};
+  const out = {};
+  for (const [key, [low, high]] of Object.entries(LAYOUT)) {
+    const value = from[key];
+    if (typeof value === 'number' && Number.isFinite(value)) out[key] = value <= 0 ? 0 : Math.round(Math.min(high, Math.max(low, value)));
+    else if (all) out[key] = 0;
+  }
+  if (typeof from.textFolded === 'boolean') out.textFolded = from.textFolded;
+  else if (all) out.textFolded = false;
+  return out;
+}
+
 function appearanceOf(config) {
   const stored = (config && config.appearance) || {};
   const out = {};
   for (const [key, values] of Object.entries(APPEARANCE)) out[key] = values.includes(stored[key]) ? stored[key] : values[0];
+  out.layout = layoutOf(stored.layout);
   return out;
 }
 
@@ -244,4 +265,4 @@ async function hubHoldsKey(address, key) {
   return Boolean(health) && health.proof === crypto.createHmac('sha256', key).update(nonce).digest('hex');
 }
 
-module.exports = { hubHoldsKey, keyFilePath, logDir, ROOT, HOME, CONFIG_PATH, SETTINGS_VERSION, APPEARANCE, defaults, load, save, merge, migrate, publicView };
+module.exports = { hubHoldsKey, keyFilePath, logDir, ROOT, HOME, CONFIG_PATH, SETTINGS_VERSION, APPEARANCE, layoutOf, defaults, load, save, merge, migrate, publicView };

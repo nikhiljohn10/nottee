@@ -94,7 +94,7 @@ const node = readonly([
 ]);
 
 const browser = readonly([
-  'window', 'document', 'console', 'location', 'history', 'navigator', 'fetch',
+  'ResizeObserver', 'window', 'document', 'console', 'location', 'history', 'navigator', 'fetch',
   'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame',
   'cancelAnimationFrame', 'URL', 'URLSearchParams', 'AbortController', 'TextEncoder',
   'TextDecoder', 'crypto', 'Blob', 'Event', 'EventSource', 'MutationObserver',

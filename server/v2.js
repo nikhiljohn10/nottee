@@ -1371,6 +1371,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       captionLines: !v2view.hasTranscript(meeting) ? [] : v2view.alignCaptions(meeting, config.myName || '')
         .map((c) => ({ seq: c.seq, start: c.start, end: c.end, self: c.self, line: c.line, text: c.text, speaker: format.speakerName(meeting, c.speaker, config.myName || ''), cut: v2view.isCut(v2view.cutsOf(meeting), c.start, c.end) })),
       review: reviewCounts(meeting),
+      texts: v2view.textsView(meeting),
       highlights: v2view.highlightList(meeting, lines),
       ...minutes.view(meeting),
       people: [...library.people.values()].map((p) => ({ id: p.id, name: p.name, color: p.color })),

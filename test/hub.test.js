@@ -176,16 +176,22 @@ test('other websites cannot use the API', async () => {
 
 test('appearance: the theme, the text size and the motion are kept, and only known choices are taken', async () => {
   const look = async () => (await call('GET', '/api/settings')).json.settings.appearance;
-  assert.deepEqual(await look(), { theme: 'system', textSize: 'normal', motion: 'system' });
+  const layout = { textWidth: 0, waveHeight: 0, textFolded: false };
+  assert.deepEqual(await look(), { theme: 'system', textSize: 'normal', motion: 'system', layout });
   const saved = await call('PUT', '/api/settings', { appearance: { theme: 'dark', textSize: 'large' } });
   assert.equal(saved.status, 200);
-  assert.deepEqual(saved.json.settings.appearance, { theme: 'dark', textSize: 'large', motion: 'system' });
+  assert.deepEqual(saved.json.settings.appearance, { theme: 'dark', textSize: 'large', motion: 'system', layout });
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(tmp, 'config.json'), 'utf8')).appearance, { theme: 'dark', textSize: 'large', motion: 'system' });
   // A choice the page does not know is refused, and nothing changes.
   const refused = await call('PUT', '/api/settings', { appearance: { theme: 'purple', motion: 'less' } });
   assert.equal(refused.status, 400);
   assert.match(refused.json.error, /purple/);
-  assert.deepEqual(await look(), { theme: 'dark', textSize: 'large', motion: 'system' });
+  assert.deepEqual(await look(), { theme: 'dark', textSize: 'large', motion: 'system', layout });
+  // The sizes of the meeting page: each kept on its own, inside what is usable, anything else ignored.
+  await call('PUT', '/api/settings', { appearance: { layout: { textWidth: 420.4 } } });
+  await call('PUT', '/api/settings', { appearance: { layout: { waveHeight: 99999, textFolded: true, textWidth: 'wide', other: 1 } } });
+  assert.deepEqual((await look()).layout, { textWidth: 420, waveHeight: 900, textFolded: true });
+  await call('PUT', '/api/settings', { appearance: { layout } });
   assert.equal((await call('PUT', '/api/settings', { appearance: { theme: 'system', textSize: 'normal' } })).status, 200);
   // The page reads the choice before its style sheet, so the wrong colours never show first.
   const page = (await call('GET', '/')).text;
@@ -276,10 +282,13 @@ test('MCP server lists, searches and returns transcripts', async () => {
   send({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'search_transcripts', arguments: { query: 'april' } } });
   send({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'get_transcript', arguments: { id: '20260302-0900-abc-defg-hij-t001' } } });
   send({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'get_transcript', arguments: { id: 'nope' } } });
+  for (const [n, version] of [[7, 'captions'], [8, 'final'], [9, 'transcribed'], [10, 'other']]) {
+    send({ jsonrpc: '2.0', id: n, method: 'tools/call', params: { name: 'get_transcript', arguments: { id: '20260302-0900-abc-defg-hij-t001', version } } });
+  }
   child.stdin.end();
   await new Promise((resolve) => child.on('close', resolve));
   const replies = new Map(out.trim().split('\n').map((line) => JSON.parse(line)).map((m) => [m.id, m]));
-  assert.equal(replies.size, 7, 'one reply per request, none for the notification');
+  assert.equal(replies.size, 11, 'one reply per request, none for the notification');
   assert.equal(replies.get(0).error.code, -32601, 'newer clients are told to fall back to initialize');
   assert.equal(replies.get(1).result.protocolVersion, '2025-06-18');
   assert.deepEqual(replies.get(2).result.tools.map((t) => t.name), ['list_meetings', 'get_transcript', 'search_transcripts', 'list_highlights', 'save_minutes_draft']);
@@ -287,6 +296,28 @@ test('MCP server lists, searches and returns transcripts', async () => {
   assert.match(replies.get(4).result.content[0].text, /Sam Rivera: Morning\. The launch moves to April 14th\./);
   assert.match(replies.get(5).result.content[0].text, /^# Launch planning: April\?/);
   assert.equal(replies.get(6).result.isError, true);
+  // The three texts: this meeting has its captions only, and a missing text is an answer.
+  assert.match(replies.get(3).result.content[0].text, /texts: captions \| id: 20260302/);
+  assert.match(replies.get(7).result.content[0].text, /^# Launch planning: April\?/);
+  for (const n of [8, 9]) {
+    assert.equal(replies.get(n).result.isError, false);
+    assert.match(replies.get(n).result.content[0].text, /^This meeting has no (final|transcribed) text\. .*It has: captions\.$/);
+  }
+  assert.equal(replies.get(10).result.isError, true);
+});
+
+test('the hub gives each of the three texts of a meeting', async () => {
+  const route = '/api/meetings/20260302-0900-abc-defg-hij-t001/text';
+  const captions = await call('GET', `${route}?version=captions`);
+  assert.equal(captions.status, 200);
+  assert.deepEqual(captions.json.has, ['captions']);
+  assert.ok(captions.json.lines.some((l) => /April 14th/.test(l.text) && l.speaker));
+  assert.deepEqual((await call('GET', route)).json, captions.json, 'without a name: the first text there is');
+  const none = await call('GET', `${route}?version=final`);
+  assert.equal(none.status, 200);
+  assert.equal(none.json.lines, null);
+  assert.match(none.json.why, /not recorded/);
+  assert.equal((await call('GET', `${route}?version=__proto__`)).status, 400);
 });
 
 test('a stored meeting that cannot be read is never overwritten by a push', async () => {

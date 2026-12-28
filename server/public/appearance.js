@@ -10,7 +10,7 @@ const MOTION = [['system', 'As Windows'], ['less', 'Less: nothing pulses or glid
 const host = window.chrome && window.chrome.webview;
 
 let ctx;
-let look = { theme: 'system', textSize: 'normal', motion: 'system' };
+let look = { theme: 'system', textSize: 'normal', motion: 'system', layout: {} };
 
 export const themes = () => THEMES;
 export const current = () => ({ ...look });
@@ -46,7 +46,8 @@ export function use(stored) {
 // One choice changed by the owner: shown at once, then saved.
 export async function choose(patch) {
   const before = look;
-  look = { ...look, ...patch };
+  // The sizes of the meeting page are kept one by one.
+  look = { ...look, ...patch, layout: { ...look.layout, ...(patch.layout || {}) } };
   show();
   try {
     const answer = await ctx.api('/api/settings', { method: 'PUT', body: { appearance: patch } });
@@ -85,7 +86,7 @@ export function section() {
     h('h2', { text: 'Appearance' }),
     h('p', { class: 'seen', text: 'Each choice counts at once and is kept. There is nothing to save.' }),
     h('div', { class: 'fields' },
-      field('look-theme', 'Theme', 'The round button next to the search field changes the same choice.', list('look-theme', 'theme', THEMES)),
+      field('look-theme', 'Theme', 'The button next to the search field changes the same choice.', list('look-theme', 'theme', THEMES)),
       field('look-size', 'Text size', 'Makes everything in the window smaller or larger.', list('look-size', 'textSize', SIZES)),
       field('look-motion', 'Motion', 'Windows has its own switch for this: Settings, Ease of Access, Display, “Show animations in Windows”.', list('look-motion', 'motion', MOTION))),
   ];

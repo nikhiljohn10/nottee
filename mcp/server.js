@@ -32,7 +32,7 @@ function openStore() {
 const TOOLS = [
   {
     name: 'list_meetings',
-    description: 'List recorded Google Meet transcripts, newest first. Returns id, title, date, duration, speakers and word count for each. Use the id with get_transcript.',
+    description: 'List recorded Google Meet transcripts, newest first. Returns id, title, date, duration, speakers, word count and the texts it has (final, transcribed, captions) for each. Use the id with get_transcript.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -44,10 +44,13 @@ const TOOLS = [
   },
   {
     name: 'get_transcript',
-    description: 'Get the full transcript of one meeting as Markdown, with speaker names and timestamps. Pass an id from list_meetings or search_transcripts, or "latest" for the most recent meeting.',
+    description: 'Get the full transcript of one meeting as Markdown, with speaker names and timestamps. Pass an id from list_meetings or search_transcripts, or "latest" for the most recent meeting. A meeting has up to three texts and any of them may be missing: "final" (the transcript with the user\'s corrections, names and trim), "transcribed" (what Whisper wrote, unchanged) and "captions" (what Google Meet showed). Leave version out to get the best one there is, in that order; name one only to compare them or when the user asks for it.',
     inputSchema: {
       type: 'object',
-      properties: { id: { type: 'string', description: 'Meeting id, or "latest".' } },
+      properties: {
+        id: { type: 'string', description: 'Meeting id, or "latest".' },
+        version: { type: 'string', enum: ['final', 'transcribed', 'captions'], description: 'Only this text. Default: final, or the first of transcribed and captions that exists.' },
+      },
       required: ['id'],
     },
   },
@@ -116,7 +119,7 @@ function describe(m) {
   const when = new Date(m.startedAt);
   // The date and the time both in this PC's time zone, like the filters.
   const date = Number.isNaN(when.getTime()) ? 'unknown date' : `${localDay(m.startedAt)} ${format.clock(m.startedAt).slice(0, 5)}`;
-  return `- ${m.title} | ${date} | ${m.minutes} min | ${m.wordCount} words | speakers: ${m.speakers.join(', ') || 'none'}${m.status === 'live' ? ' | IN PROGRESS' : ''}${m.minutesState ? ` | minutes: ${m.minutesState === 'draft' ? 'draft, not approved' : 'approved'}` : ''} | id: ${m.id}`;
+  return `- ${m.title} | ${date} | ${m.minutes} min | ${m.wordCount} words | speakers: ${m.speakers.join(', ') || 'none'}${m.status === 'live' ? ' | IN PROGRESS' : ''}${m.minutesState ? ` | minutes: ${m.minutesState === 'draft' ? 'draft, not approved' : 'approved'}` : ''} | texts: ${m.texts.join(', ') || 'none'} | id: ${m.id}`;
 }
 
 function localDay(iso) {
@@ -141,7 +144,16 @@ function callTool(name, args = {}) {
     const id = wanted === 'latest' || !wanted ? (store.list()[0] || {}).id : wanted;
     const meeting = id && store.get(id);
     if (!meeting) throw new Error(`No meeting with id "${wanted}". Call list_meetings to see the available ids.`);
-    return store.markdown(meeting);
+    if (args.version === undefined || args.version === null || args.version === '') return store.markdown(meeting);
+    const version = String(args.version);
+    if (!v2view.TEXTS.includes(version)) throw new Error(`There is no text called "${version}". Ask for ${v2view.TEXTS.join(', ')}.`);
+    const text = store.text(meeting, version);
+    // A missing text is an answer, not a fault.
+    if (!text) {
+      const has = v2view.textsOf(meeting);
+      return `This meeting has no ${v2view.TEXT_LABELS[version]}. ${v2view.whyNoText(meeting, version)} ${has.length ? `It has: ${has.join(', ')}.` : 'It has no text at all.'}`;
+    }
+    return format.toMarkdown(text, { myName: configFile.load().myName || '' });
   }
   if (name === 'search_transcripts') {
     const query = String(args.query || '').trim();
@@ -194,7 +206,7 @@ function handle(message) {
         protocolVersion: SUPPORTED.includes(asked) ? asked : SUPPORTED[0],
         capabilities: { tools: {} },
         serverInfo: { name: 'nottee', title: 'nottee meeting transcripts', version: VERSION },
-        instructions: 'Transcripts of the user\'s Google Meet calls, captured locally by nottee. Use list_meetings or search_transcripts to find a meeting, then get_transcript to read it. list_highlights gives the lines the user marked, such as action items. When the user asks for minutes, hand them over with save_minutes_draft.',
+        instructions: 'Transcripts of the user\'s Google Meet calls, captured locally by nottee. Use list_meetings or search_transcripts to find a meeting, then get_transcript to read it; it gives the final text unless you ask for the transcribed one or the captions. list_highlights gives the lines the user marked, such as action items. When the user asks for minutes, hand them over with save_minutes_draft.',
       });
     }
     case 'ping':

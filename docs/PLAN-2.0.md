@@ -206,7 +206,7 @@ work comes close to:
 | Phase | State |
 |---|---|
 | 1 Themes, Appearance, menu base | built on 28 Dec 2026 as 1.10.0, not released. Tried in a browser on simulated meetings; in the app only that it starts in the chosen theme and keeps it. Not tried in the app: the frame's colours, a right click, Paste. |
-| 2 Meeting page, three texts, MCP | not started |
+| 2 Meeting page, three texts, MCP | built on 28 Dec 2026 as 1.11.0, not released. Tried in a browser on simulated meetings, from 840 x 560 to 1920 x 1040. Not tried: in the app's window, on a real meeting. The pictures of the website still show the old page; they are made again before 2.0. |
 | 3 Menus everywhere | not started |
 | 4 Mini window | not started |
 | 5 Additions and "must be right" | the name-list fault is fixed in 1.9.3, not released |

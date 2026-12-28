@@ -13,6 +13,7 @@ import { makeBar, showWork, endWork } from './bar.js';
 import { drawn } from './frame.js';
 import * as appearance from './appearance.js';
 import * as menu from './menu.js';
+import * as meet from './meet.js';
 import { init as initMinutes, minutesSection } from './minutes.js';
 
 const VOICE_COLORS = ['#2b4cd9', '#c2357e', '#0e8f86', '#d9691e', '#7a4bd1', '#6e8b1c', '#d13b3b', '#3d7fb8'];
@@ -292,13 +293,16 @@ async function renderReader(id, focusSeq) {
   const actions = h('div', { class: 'actions' },
     meetingActions(id, data.title, meeting, () => entries.map((e) => `${nameOf(e)}: ${e.text.trim()}`).join('\n\n'), () => renderReader(id)));
 
-  const page = h('div', { class: 'page' }, h('div', { class: 'title-row' }, title), facts, actions);
-  if (meeting.drive && meeting.drive.error) page.append(h('p', { class: 'facts is-live', text: `Google Drive upload failed: ${meeting.drive.error}` }));
-  const recorded = v2.captionsNote(meeting); // v2 hook
-  if (recorded) page.append(recorded);
-  if (entries.length && !live) page.append(minutesSection(id, meeting, data.title));
+  // The same three parts as for a recorded meeting (meet.js). There is no
+  // recording here, so the centre shows why, and who spoke when.
+  const top = [h('div', { class: 'title-row' }, title), facts, actions];
+  if (meeting.drive && meeting.drive.error) top.push(h('p', { class: 'facts is-live', text: `Google Drive upload failed: ${meeting.drive.error}` }));
+  top.push(v2.captionsNote(meeting)); // v2 hook
+  const below = [];
+  if (entries.length) below.push(airtime());
+  if (entries.length && !live) below.push(minutesSection(id, meeting, data.title));
 
-  if (entries.length) {
+  function airtime() {
     const t0 = Date.parse(meeting.startedAt);
     const span = Math.max(1000, Date.parse(end) - t0, ...entries.map((e) => Date.parse(e.end || e.at) - t0));
     const bar = h('div', { class: 'airtime-bar' });
@@ -322,34 +326,46 @@ async function renderReader(id, focusSeq) {
         h('span', { class: 'voice-share', text: `${Math.round((voice.words / Math.max(1, totalWords)) * 100)}%` }),
       )));
     }
-    page.append(h('section', { class: 'airtime', 'aria-label': 'Who spoke when' }, bar,
-      h('div', { class: 'airtime-ends' }, h('span', { text: clock(meeting.startedAt, false) }), h('span', { text: live ? 'now' : clock(end, false) })), legend));
-
-    const script = h('section', { class: 'script', 'aria-label': 'Transcript' });
-    for (const e of entries) {
-      const voice = voices.get(nameOf(e));
-      const offset = Math.max(0, Math.round((Date.parse(e.at) - t0) / 1000));
-      script.append(h('div', { class: 'line', id: `l${e.seq}`, style: { '--c': voice.color } },
-        h('time', { datetime: e.at, title: `${Math.floor(offset / 60)} min ${offset % 60} s into the meeting`, text: clock(e.at) }),
-        h('div', {}, h('div', { class: 'who', text: voice.name }), h('p', {}, highlight(e.text.trim(), state.query))),
-      ));
-    }
-    page.append(script);
-  } else {
-    page.append(h('p', { class: 'no-captions', style: { 'margin-top': '2rem' }, text: live
-      ? 'Waiting for the first words. Captions must be on in the Meet tab; nottee switches them on for you when it can.'
-      : 'No captions were captured for this meeting. Captions have to be switched on in Meet for nottee to hear anything.' }));
+    return h('section', { class: 'airtime', 'aria-label': 'Who spoke when' }, bar,
+      h('div', { class: 'airtime-ends' }, h('span', { text: clock(meeting.startedAt, false) }), h('span', { text: live ? 'now' : clock(end, false) })), legend);
   }
 
-  const stick = main.scrollHeight - main.scrollTop - main.clientHeight < 140 && state.currentId === id && live;
-  const keep = state.currentId === id ? main.scrollTop : 0;
+  function script() {
+    const t0 = Date.parse(meeting.startedAt);
+    return h('section', { class: 'script', 'aria-label': 'Captions' }, entries.map((e) => {
+      const voice = voices.get(nameOf(e));
+      const offset = Math.max(0, Math.round((Date.parse(e.at) - t0) / 1000));
+      return h('div', { class: 'line', id: `l${e.seq}`, style: { '--c': voice.color } },
+        h('time', { datetime: e.at, title: `${Math.floor(offset / 60)} min ${offset % 60} s into the meeting`, text: clock(e.at) }),
+        h('div', {}, h('div', { class: 'who', text: voice.name }), h('p', {}, highlight(e.text.trim(), state.query))));
+    }));
+  }
+
+  const same = state.currentId === id;
+  if (!same) state.tab = '';
+  const texts = { ...data.texts, why: { ...data.texts.why, captions: live
+    ? 'Waiting for the first words. Captions must be on in the Meet tab; nottee switches them on for you when it can.'
+    : 'No captions were captured for this meeting. Captions have to be switched on in Meet for nottee to hear anything.' } };
+  // While nothing was said yet, the tab that waits for the captions is the one to show.
+  const text = () => meet.textPanel({ texts, tab: entries.length ? meet.tabOf(texts, state.tab) : state.tab || 'captions', body: script, pick: (tab) => { state.tab = tab; meet.setText(text()); } });
+
+  const stick = same && live && meet.atEnd();
+  const places = same ? meet.keepScroll() : null;
   state.currentId = id;
-  main.replaceChildren(page);
+  main.replaceChildren(meet.frame({ top, below, text: text() }));
+  meet.place();
   if (focusSeq != null) jumpTo(focusSeq);
-  else main.scrollTop = stick ? main.scrollHeight : keep;
+  else if (places) {
+    meet.putScroll(places);
+    if (stick) meet.toEnd();
+  } else main.scrollTop = 0;
 }
 
+// Shows one line of the captions of a meeting that was not recorded.
 function jumpTo(seq) {
+  if (meet.folded()) meet.fold(false);
+  const tab = document.getElementById('text-tab-captions');
+  if (tab && tab.getAttribute('aria-selected') !== 'true') tab.click();
   const line = document.getElementById(`l${seq}`);
   if (!line) return;
   line.scrollIntoView({ block: 'center', behavior: appearance.lessMotion() ? 'auto' : 'smooth' });
@@ -969,6 +985,7 @@ function generalMenu(target) {
   ];
 }
 menu.init();
+meet.init(context);
 menu.menuFor('input, textarea, [contenteditable]', (node) => (menu.isTextField(node) ? menu.textFieldMenu(node, toast) : null));
 menu.menuFor('body', (node, event) => generalMenu(event.target instanceof Element ? event.target : node));
 v2.init({ minutesSection, h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, rerenderSettings: (saved) => { if (showing('settings')) renderSettings(saved); }, redrawSettings });
