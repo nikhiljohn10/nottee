@@ -89,6 +89,16 @@ for (const file of ['package.json', 'dependencies.json', 'README.md', 'LICENSE']
 fs.mkdirSync(path.join(layout, 'node'));
 fs.copyFileSync(node, path.join(layout, 'node', 'node.exe'));
 copy(python, 'python', partOfPython);
+// The engine's packages need Microsoft's C++ libraries, which a new PC may not
+// have. Python looks for them next to python.exe, and not among the libraries
+// the Store installs with the package. Taken from this PC (the Visual C++
+// Redistributable puts them there), and only when Microsoft signed them.
+for (const name of ['msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'concrt140.dll']) {
+  const file = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', name);
+  const signer = run('powershell.exe', ['-NoProfile', '-Command', `$s = Get-AuthenticodeSignature -LiteralPath '${file}'; if ($s.Status -eq 'Valid') { $s.SignerCertificate.Subject }`]);
+  if (!/O=Microsoft Corporation/.test(signer)) throw new Error(`${name} in System32 is missing or not signed by Microsoft. Install the Visual C++ Redistributable (x64).`);
+  fs.copyFileSync(file, path.join(layout, 'python', name));
+}
 if (!trial) {
   // Both licences ask to be passed on with the program.
   fs.mkdirSync(path.join(layout, 'licences'));

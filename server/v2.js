@@ -97,7 +97,9 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     } catch { /* another kind of environment (a test): nothing to compare */ }
     behind = [];
     if (!has.size) return behind;
-    for (const file of ['requirements-tools.txt', 'requirements.txt', 'requirements-gpu.txt']) {
+    // On a PC without an NVIDIA card the setup leaves their packages out.
+    const files = ['requirements-tools.txt', 'requirements.txt', ...(fs.existsSync(path.join(stateDir, 'no-nvidia')) ? [] : ['requirements-gpu.txt'])];
+    for (const file of files) {
       let text;
       try { text = fs.readFileSync(path.join(path.dirname(setupScript), file), 'utf8'); } catch { continue; }
       for (const [, name, version] of text.matchAll(/^([A-Za-z0-9_.-]+)\s*==\s*([^\s;\\]+)/gm)) {

@@ -485,8 +485,10 @@ processor and is much slower.
    server is slow on your network, open "Is the download slow?" and tick the
    mirror before you start or continue; every file is still checked against
    the checksum the official site publishes. Until the setup has finished the
-   engine counts as not installed. It stops with a message if Python 3.11 or
-   the NVIDIA driver is missing.
+   engine counts as not installed. It stops with a message if Python 3.11 is
+   missing. Without an NVIDIA driver it leaves NVIDIA's packages out and
+   downloads about 150 MB instead of 1.5 GB. If you add a card later, press
+   **Repair engine**.
    Nothing is installed outside the nottee folder, your data folder and, in
    an install for all users, your own profile, and nothing is recorded while
    the setup runs.

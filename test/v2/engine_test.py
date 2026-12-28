@@ -11,10 +11,12 @@ played as fake devices, 20 times faster than real time.
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1408,6 +1410,48 @@ class NameSpellingTests(unittest.TestCase):
             shutil.rmtree(folder, ignore_errors=True)
         self.assertEqual(result["whisper"]["hints"], self.HINTS)
         self.assertEqual(result["whisper"]["respelled"], {})
+
+
+class NoGraphicsCardTests(unittest.TestCase):
+    """A PC without an NVIDIA card: the setup goes on without NVIDIA's
+    packages (exit code 3), and Whisper goes straight to the processor."""
+
+    def run_preflight(self, **env):
+        return subprocess.run(
+            [sys.executable, str(ROOT / "engine" / "preflight.py"), "--check-driver"],
+            capture_output=True,
+            text=True,
+            env={**os.environ, **env},
+        )
+
+    def test_setup_goes_on_without_a_card(self):
+        done = self.run_preflight(NOTTEE_NO_GPU="1")
+        self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+        setup = (ROOT / "engine" / "setup.cmd").read_text(encoding="ascii")
+        self.assertLess(setup.index("if errorlevel 3 goto no_nvidia"), setup.index("if errorlevel 1 goto fail"))
+
+    def test_whisper_does_not_try_the_card(self):
+        from nottee_engine import transcriber
+
+        tried = []
+
+        class Model:
+            def __init__(self, _path, device, compute_type, **_):
+                tried.append((device, compute_type))
+                self.model = types.SimpleNamespace(compute_type=compute_type)
+
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "model.bin").write_bytes(b"x")
+            with (
+                mock.patch.dict(os.environ, {"NOTTEE_NO_GPU": "1"}),
+                mock.patch.dict(sys.modules, {"faster_whisper": types.SimpleNamespace(WhisperModel=Model)}),
+                mock.patch.object(transcriber, "stub_mode", return_value=False),
+                mock.patch.object(transcriber, "whisper_dir", return_value=Path(folder)),
+            ):
+                whisper = transcriber.Transcriber()
+                whisper.load()
+        self.assertEqual(tried, [("cpu", "int8")])
+        self.assertEqual(whisper.notes, [])
 
 
 class SetupModelsTests(unittest.TestCase):

@@ -12,7 +12,7 @@ import time
 
 import numpy as np
 
-from .common import TARGET_RATE, add_nvidia_dll_dirs, log, stub_mode, whisper_dir
+from .common import TARGET_RATE, add_nvidia_dll_dirs, log, query_gpu, stub_mode, whisper_dir
 
 
 class Transcriber:
@@ -42,6 +42,8 @@ class Transcriber:
         attempts = [("cuda", self.wanted_compute)]
         if self.wanted_compute != "float32":
             attempts.append(("cuda", "float32"))
+        if query_gpu() is None:  # no NVIDIA card: nothing went wrong, so no note
+            attempts = []
         attempts.append(("cpu", "int8"))
         last = None
         for device, compute in attempts:

@@ -115,6 +115,8 @@ def add_nvidia_dll_dirs() -> None:
 
 
 def query_gpu() -> dict | None:
+    if os.environ.get("NOTTEE_NO_GPU") == "1":  # for tests: a PC without a card
+        return None
     exe = shutil.which("nvidia-smi")
     if not exe:
         fallback = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvidia-smi.exe"

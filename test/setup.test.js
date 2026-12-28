@@ -21,6 +21,9 @@ test('after an update the engine gets the packages the new version needs, once, 
   // Names are written differently by pip and in the list; that is no change.
   for (const name of ['some_package-1.0.0', 'PyYAML-6.0.5', 'numpy-2.4.0']) fs.mkdirSync(path.join(packages, `${name}.dist-info`), { recursive: true });
   write('engine/requirements.txt', 'some-package==1.0.0 --hash=sha256:aa\npyyaml==6.0.5 --hash=sha256:bb\nnumpy==2.4.6 --hash=sha256:cc\n# a note == not a package\n');
+  // The setup found no NVIDIA card and left their packages out: not missed.
+  write('engine/requirements-gpu.txt', 'nvidia-cublas-cu12==12.9.2.10 --hash=sha256:dd\n');
+  write('engine/no-nvidia');
   const setup = write('engine/setup.cmd', `@echo off\r\necho run %* >> "%~dp0runs.txt"\r\nren "${path.join(packages, 'numpy-2.4.0.dist-info')}" numpy-2.4.6.dist-info\r\nexit /b 0\r\n`);
   const runs = () => { try { return fs.readFileSync(path.join(tmp, 'engine', 'runs.txt'), 'utf8').trim().split(/\r?\n/); } catch { return []; } };
   let hub;

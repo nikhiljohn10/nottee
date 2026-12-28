@@ -104,9 +104,22 @@ goto fail
 echo [1/6] Python 3.11 found: %PY%
 
 rem --- 2. NVIDIA driver -------------------------------------------------
+rem Without one Whisper runs on the processor: slower, but it works. NVIDIA's
+rem packages (1.3 GB) are then left out, and the file "no-nvidia" says so to
+rem nottee, which would miss them otherwise. A card that is added later gets
+rem them with "Repair engine".
+set "GPUREQ=requirements-gpu.txt"
+if exist "%STATE%no-nvidia" del /q "%STATE%no-nvidia"
 %PY% preflight.py --check-driver
+if errorlevel 3 goto no_nvidia
 if errorlevel 1 goto fail
 echo [2/6] NVIDIA driver found.
+goto nvidia_known
+:no_nvidia
+set "GPUREQ="
+> "%STATE%no-nvidia" echo No NVIDIA driver answered when the engine was set up.
+echo [2/6] No NVIDIA graphics card: transcripts are written by the processor, which is slower.
+:nvidia_known
 
 rem --- 3. Virtual environment -------------------------------------------
 if exist "%STATE%.venv\Scripts\python.exe" goto check_venv
@@ -158,8 +171,9 @@ rem --- 4. Packages ------------------------------------------------------
 echo.
 echo [4/6] About to download and install the pinned packages:
 echo         requirements.txt       about 150 MB  (Whisper, speaker models, audio)
-echo         requirements-gpu.txt   about 1.3 GB  (NVIDIA CUDA 12 and cuDNN 9 runtime)
-echo       They need about 3 GB of disk space in %STATE%.venv.
+if defined GPUREQ echo         requirements-gpu.txt   about 1.3 GB  (NVIDIA CUDA 12 and cuDNN 9 runtime)
+if defined GPUREQ echo       They need about 3 GB of disk space in %STATE%.venv.
+if not defined GPUREQ echo       They need about 1 GB of disk space in %STATE%.venv.
 echo       No models are downloaded by this step.
 echo.
 if defined AUTO goto install_packages
@@ -169,7 +183,7 @@ pause >nul
 :install_packages
 rem Download first, in a way that can be continued, then install from the
 rem folder without the network.
-"%STATE%.venv\Scripts\python.exe" fetch_wheels.py "%STATE%.wheels" requirements-tools.txt requirements.txt requirements-gpu.txt
+"%STATE%.venv\Scripts\python.exe" fetch_wheels.py "%STATE%.wheels" requirements-tools.txt requirements.txt %GPUREQ%
 if errorlevel 1 goto pip_online
 echo       Installing the packages ...
 rem First pip and setuptools themselves: the ones Python 3.11 brings are old.
@@ -177,7 +191,7 @@ rem First pip and setuptools themselves: the ones Python 3.11 brings are old.
 if errorlevel 1 goto pip_online
 "%STATE%.venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --no-index --no-cache-dir --find-links "%STATE%.wheels" --only-binary=:all: --require-hashes -r requirements.txt
 if errorlevel 1 goto pip_online
-"%STATE%.venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --no-index --no-cache-dir --find-links "%STATE%.wheels" --only-binary=:all: --require-hashes -r requirements-gpu.txt
+if defined GPUREQ "%STATE%.venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% --no-index --no-cache-dir --find-links "%STATE%.wheels" --only-binary=:all: --require-hashes -r requirements-gpu.txt
 if errorlevel 1 goto pip_online
 goto pip_check
 
@@ -188,7 +202,7 @@ echo       That did not work. Letting pip download in its own way ...
 if errorlevel 1 goto pip_failed
 "%STATE%.venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% %PIPNET% --only-binary=:all: --require-hashes -r requirements.txt
 if errorlevel 1 goto pip_failed
-"%STATE%.venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% %PIPNET% --only-binary=:all: --require-hashes -r requirements-gpu.txt
+if defined GPUREQ "%STATE%.venv\Scripts\python.exe" -m pip install --disable-pip-version-check %PIPQUIET% %PIPNET% --only-binary=:all: --require-hashes -r requirements-gpu.txt
 if errorlevel 1 goto pip_failed
 
 :pip_check

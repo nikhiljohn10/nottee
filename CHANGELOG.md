@@ -9,6 +9,12 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+### Fixed
+- **The recording engine can be set up on a PC without an NVIDIA graphics card.**
+  Until now its setup stopped there, although nottee can transcribe on the
+  processor. That is slower. NVIDIA's packages are then left out, which saves
+  1.3 GB.
+
 ### Changed
 - When another nottee of this PC already runs, the window says so and what to
   do, instead of only that nottee is not running.

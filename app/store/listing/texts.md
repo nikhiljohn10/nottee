@@ -4,7 +4,7 @@ Pictures are in this folder; they show simulated meetings with made-up names.
 
 ## Description
 
-nottee needs two more things: the free nottee extension in the browser you use for Google Meet, and a one-time download of about 3 GB inside the app (the recording engine and its speech models). An NVIDIA graphics card is recommended. Without one, transcripts take much longer.
+nottee needs two more things: the free nottee extension in the browser you use for Google Meet, and a one-time download inside the app (the recording engine and its speech models): about 3 GB with an NVIDIA graphics card, about 1.7 GB without. Such a card is recommended. Without one, the processor writes the transcripts, which takes longer.
 
 nottee records your Google Meet calls on your own PC and writes them down, with a name on every line. No bot joins your call.
 
@@ -51,10 +51,10 @@ To look at nottee without a call or a large download:
 1. Start nottee. The window and an icon next to the clock appear.
 2. Settings opens from the menu at the top left.
 
-To test recording (downloads about 3 GB from pypi.org and huggingface.co after you confirm):
+To test recording (downloads about 3 GB, or 1.7 GB without an NVIDIA graphics card, from pypi.org, huggingface.co and github.com after you confirm):
 1. Press "Install engine" on the first page and wait until it has finished.
 2. Play any video with speech, press "Record now", and press "Stop recording" after about a minute.
-3. The transcript appears when it is ready. Without an NVIDIA graphics card this can take several minutes.
+3. The transcript appears when it is ready. Without an NVIDIA graphics card it takes longer. No graphics card, driver or other program has to be installed first.
 
 To test with Google Meet: add the extension "nottee: Google Meet transcripts" from the Chrome Web Store (https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk). In nottee open Settings, Connections, and press "Show a code". Click the nottee button in Chrome and paste the code. Then join a call.
 

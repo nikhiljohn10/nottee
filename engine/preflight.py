@@ -255,6 +255,8 @@ def find_nvidia_smi() -> str | None:
 
 def query_gpu() -> dict | None:
     """Name, driver version and memory of the first GPU, or None."""
+    if os.environ.get("NOTTEE_NO_GPU") == "1":  # for tests: a PC without a card
+        return None
     exe = find_nvidia_smi()
     if not exe:
         return None
@@ -317,17 +319,15 @@ class GpuMemoryWatcher(threading.Thread):
 
 
 def check_driver() -> int:
-    """Used by setup.cmd. Exit code 1 means: stop the setup."""
+    """Used by setup.cmd. Exit code 3 means: set the engine up without the
+    NVIDIA packages; Whisper then runs on the processor."""
     info = query_gpu()
     if not info:
-        say("STOPPED: no NVIDIA driver was found (nvidia-smi did not answer).")
-        say("")
-        say(
-            f"Whisper on the GPU needs the NVIDIA display driver, version {MIN_DRIVER[0]}.{MIN_DRIVER[1]:02d} or newer."
-        )
-        say("Install the newest driver for your card from https://www.nvidia.com/drivers")
-        say("(for a GTX 1080 Ti that is the 580 series), restart Windows, and run this file again.")
-        return 1
+        say("      No NVIDIA driver was found (nvidia-smi did not answer).")
+        say("      If this PC has an NVIDIA card, install its newest driver from")
+        say("      https://www.nvidia.com/drivers (for a GTX 1080 Ti the 580 series),")
+        say("      restart Windows and run this setup again. It then becomes much faster.")
+        return 3
     say(f"      GPU: {info['name']}, driver {info['driver']}, {info['memory_total_mib']} MiB")
     if parse_version(info["driver"])[:2] < MIN_DRIVER:
         say(
@@ -397,6 +397,9 @@ def check_install() -> int:
         except Exception as error:  # an ImportError, or an OSError for a missing DLL
             failed = True
             say(f"      FAILED   {module}: {type(error).__name__}: {error}")
+    if query_gpu() is None:
+        say("      left out cuBLAS and cuDNN: no NVIDIA graphics card")
+        return 1 if failed else 0
     names = {f.name.lower() for d in nvidia_dll_dirs() for f in d.glob("*.dll")}
     for label, wanted in (("cuBLAS (CUDA 12)", "cublas64_12.dll"), ("cuDNN 9", "cudnn64_9.dll")):
         if wanted in names:

@@ -3111,7 +3111,7 @@ async function startEngineSetup(asked) {
   const yes = asked === true || window.confirm(update
     ? 'Update the recording engine now?\n\nOnly what changed is downloaded. Nothing is recorded while it runs.'
     : 'Set up the recording engine now?\n\n'
-    + 'This downloads about 1.5 GB of programs and, if they are not here yet, about 1.6 GB of models. '
+    + 'This downloads about 1.5 GB of programs (about 150 MB on a PC without an NVIDIA graphics card) and, if they are not here yet, about 1.6 GB of models. '
     + 'What is already here is kept. It takes several minutes. Nothing is recorded while it runs.');
   if (!yes) return;
   try {

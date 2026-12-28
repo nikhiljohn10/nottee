@@ -16,7 +16,7 @@ hub, the engine, its setup and the MCP server read before anything else.
 
 | Part | In the Store edition |
 | --- | --- |
-| Node.js, Python 3.11 | In the package. Python is copied out before the engine is set up: an environment keeps the path of its Python, and the package's folder gets a new name with every update. |
+| Node.js, Python 3.11, Microsoft's C++ libraries | In the package. The libraries lie next to `python.exe`, where Python looks for them; it ignores those the Store could install. Python is copied out before the engine is set up: an environment keeps the path of its Python, and the package's folder gets a new name with every update. |
 | Meetings and settings | `%USERPROFILE%\nottee` (`NOTTEE_USER_HOME`). Not in the package's folder, which Windows deletes with the app, and not in Documents, which OneDrive may upload. They stay when nottee is removed. |
 | Keys, logs, the engine | The package's own folder (`NOTTEE_KEY_FILE`, `NOTTEE_APP_STATE_DIR`, `NOTTEE_ENGINE_HOME`). Windows deletes them with the app. |
 | Models | With the meetings, in `data\models`. They stay too (1.5 GB); delete the folder by hand. |
@@ -60,12 +60,18 @@ Get-AppxPackage nottee.trial | Remove-AppxPackage
 - The whole setup of the engine, by nottee's own button (about 3 GB), and a
   simulated meeting recorded and transcribed on the graphics card, with test
   sound in place of the devices.
+- The same with the graphics card hidden (`NOTTEE_NO_GPU=1`): the setup leaves
+  NVIDIA's packages out (684 MB in place of about 3 GB), and the processor (Intel
+  i5-12400F) had the text of a 45-second meeting 53 seconds after its end.
+- The trial removed and registered again with its data kept: the engine and the
+  meetings were still there.
 - Two editions on one port: the message.
 
 ## Not checked
 
 - Real sound: what the computer plays, the microphone, and Windows' question for it.
-- An update of the package with an engine that is there already.
+- An update of the package by the Store.
+- A PC that has none of the C++ libraries, no NVIDIA card or little memory.
 - A browser really paired with the trial.
 - Windows 10, Windows' own certification kit, a package from the Store.
 
