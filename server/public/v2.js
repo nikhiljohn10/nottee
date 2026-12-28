@@ -550,9 +550,11 @@ function buildReader(view) {
     const showOriginal = reader.showOriginal && view.original.length;
     const twoVoiceLines = lines.filter((l) => l.twoVoices > 0).length;
     const script = el('section', { class: 'script', 'aria-label': 'Transcript' });
+    // Names Whisper wrote almost like one on the owner's list, and how they are written now.
+    const respelled = Object.entries((view.whisper && view.whisper.respelled) || {});
     const head = el('div', { class: 'script-head' },
       el('span', { text: view.whisper ? `Whisper ${view.whisper.model}, ${view.whisper.task === 'translate' ? 'written in English' : 'as spoken'}${view.whisper.detected ? `, heard ${view.whisper.detected}` : ''}${view.whisper.device === 'cpu' ? ', on the processor' : ''}.` : '' }),
-      view.whisper && view.whisper.hints && el('span', { title: view.whisper.hints, text: ` Given ${ctx.plural(view.whisper.hints.split(' ').length, 'word')} of name hints.` }),
+      respelled.length > 0 && el('span', { title: respelled.map(([from, to]) => `${from} is written ${to}`).join(', '), text: ` ${ctx.plural(respelled.length, 'name')} written the way your list spells ${respelled.length === 1 ? 'it' : 'them'}.` }),
       twoVoiceLines > 0 && el('span', { title: 'Marked "two voices" below, and with a dark bar under the others\' track of the waveform. nottee marks these lines; it cannot separate the voices.', text: ` ${ctx.plural(twoVoiceLines, 'line')} of the others ${twoVoiceLines === 1 ? 'has' : 'have'} two people talking at once.` }),
       view.echo && view.echo.echo && el('span', { text: ` Loudspeaker echo removed from your track${view.echo.droppedLines ? ` (${ctx.plural(view.echo.droppedLines, 'repeated line')} dropped)` : ''}.` }),
       view.original.length > 0 && el('button', { class: 'linkish', type: 'button', text: showOriginal ? 'Show the English text' : 'Show the text as spoken', onclick: () => { reader.showOriginal = !reader.showOriginal; renderReader(id, null, true); } }),
@@ -2966,16 +2968,16 @@ export function recordingFields() {
     el('option', { value: 'translate', text: 'Everything in English', selected: s.task === 'translate' }),
     el('option', { value: 'transcribe', text: 'As spoken, in the original languages', selected: s.task === 'transcribe' }));
   const keep = el('input', { id: 'v2-keep', type: 'checkbox', checked: Boolean(s.keepOriginal) });
-  const hints = el('input', { id: 'v2-hints', type: 'text', maxlength: '1000', value: s.hints || '', placeholder: 'For example: Kozhikode, Thrissur, invoice numbers' });
+  const hints = el('input', { id: 'v2-hints', type: 'text', maxlength: '1000', value: s.hints || '', placeholder: 'For example: Kozhikode, Thrissur, Harikumar' });
   const nameHints = el('input', { id: 'v2-name-hints', type: 'checkbox', checked: s.nameHints !== false });
   return {
     main: [
       el('div', { class: 'field' }, el('label', { for: 'v2-language', text: 'Language spoken in your meetings' }), language),
       el('div', { class: 'field' }, el('label', { for: 'v2-task', text: 'Write the transcript' }), task),
-      el('div', { class: 'field' }, el('label', { for: 'v2-hints', text: 'Names and words Whisper should know' }), hints, el('small', { text: 'Separated by commas. Used from the next transcript on.' })),
+      el('div', { class: 'field' }, el('label', { for: 'v2-hints', text: 'Names to spell your way' }), hints, el('small', { text: 'Separated by commas. A name Whisper writes almost like one of these is corrected to it. Used from the next transcript on.' })),
     ],
     more: [
-      el('label', { class: 'check' }, nameHints, 'Also give Whisper the names in People and in the captions'),
+      el('label', { class: 'check' }, nameHints, 'Also use the names in People and in the captions'),
       el('label', { class: 'check' }, keep, 'Also keep the text as spoken (takes twice as long; weak at written Malayalam)'),
     ],
     values: () => ({ language: language.value, task: task.value, keepOriginal: keep.checked, hints: hints.value, nameHints: nameHints.checked }),

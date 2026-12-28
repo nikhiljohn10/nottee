@@ -226,6 +226,7 @@ def process(job: dict) -> dict:
     spans = {"system": (0.08, 0.50), "mic": (0.50, 0.74)} if "system" in tracks else {"mic": (0.08, 0.74)}
     raw: dict[str, list[dict]] = {}
     detected = {}
+    respelled: dict[str, str] = {}
     for name in ("system", "mic"):
         if name not in tracks:
             continue
@@ -241,6 +242,7 @@ def process(job: dict) -> dict:
             hints=hints,
         )
         detected[name] = info
+        respelled.update(info.get("respelled") or {})
 
     original = []
     if job.get("keepOriginal") and task == "translate":
@@ -253,7 +255,7 @@ def process(job: dict) -> dict:
             step = f"Writing the text as spoken ({label})"
             emit(low, step)
             audio = mic_for_whisper if name == "mic" else tracks[name]
-            lines, _ = transcriber.transcribe(
+            lines, spoken = transcriber.transcribe(
                 audio,
                 language,
                 "transcribe",
@@ -261,6 +263,7 @@ def process(job: dict) -> dict:
                 hints=hints,
             )
             low += width
+            respelled.update(spoken.get("respelled") or {})
             original += [{"track": name, "start": s["start"], "end": s["end"], "text": s["text"]} for s in lines]
         original.sort(key=lambda s: s["start"])
 
@@ -338,6 +341,7 @@ def process(job: dict) -> dict:
             "computeType": transcriber.compute_type,
             "notes": transcriber.notes,
             "hints": hints,
+            "respelled": respelled,
             "finishedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         },
         "echo": {

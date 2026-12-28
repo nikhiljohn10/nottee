@@ -8,6 +8,23 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 1.9.3 - 2026-12-28
+
+### Fixed
+- **A transcript no longer loses half of the meeting to the name list.** nottee
+  gave Whisper the names in People, in the captions and in Settings so that it
+  would spell them your way. On a real meeting of 39 minutes Whisper then wrote
+  the end of that list in place of what was said (43 lines of names only) and
+  left out more than half of the talk. Whisper no longer gets the names.
+  Instead, a name it writes almost like one of yours ("Arjoun" for "Arjun") is
+  corrected afterwards, and the line above the transcript says which names
+  were changed. A meeting transcribed with 1.9.2 or earlier gets its missing
+  text back with **Transcribe again**.
+
+### Changed
+- In Settings, "Names and words Whisper should know" is now **Names to spell
+  your way**: it corrects names and no longer teaches Whisper other words.
+
 ## 1.9.2 - 2026-12-28
 
 ### Added

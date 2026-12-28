@@ -403,7 +403,7 @@ v2test('Meet captions are shown with the transcript, and a line can be checked b
 
   // Undo, then transcribe again: the remaining checks move to the new lines.
   assert.equal((await review(b.seq, { choice: 'none' })).json.line.review, null);
-  // Names from People, from Meet's captions and from Settings go to Whisper as hints.
+  // Names from People, from Meet's captions and from Settings go to the engine, which spells near misses that way.
   assert.equal((await call('PUT', '/api/v2/settings', { hints: 'Kozhikode, Thrissur ,Kozhikode' })).status, 200);
   assert.equal((await call('POST', `/api/v2/meetings/${id}/transcribe`, {})).status, 200);
   const redone = await waitFor(async () => { const v = await view(id); return v.v2.state === 'done' && !v.job ? v : null; }, 'the transcript to be made again');
@@ -412,6 +412,7 @@ v2test('Meet captions are shown with the transcript, and a line can be checked b
   assert.match(redone.whisper.hints, /Alice Example/);
   assert.match(redone.whisper.hints, /Bob Example/);
   assert.doesNotMatch(redone.whisper.hints, /\bYou\b/);
+  assert.deepEqual(redone.whisper.respelled, {});
   assert.equal(redone.lines.find((l) => l.start === c.start && l.track === c.track).text, 'What was really said');
 });
 

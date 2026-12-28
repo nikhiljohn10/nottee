@@ -33,6 +33,7 @@ from nottee_engine import recorder as recorder_module  # noqa: E402
 from nottee_engine.audio_io import Source, compress_track, read_mono16k  # noqa: E402
 from nottee_engine.people import AUTO_START, People  # noqa: E402
 from nottee_engine.recorder import Recorder, merge_parts  # noqa: E402
+from nottee_engine.transcriber import Transcriber, respell  # noqa: E402
 
 RATE = 16000
 
@@ -1114,6 +1115,81 @@ class PipelineTests(unittest.TestCase):
             self.assertIsNone(pipeline.load_cluster(folder, 0)[0])
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+class NameSpellingTests(unittest.TestCase):
+    """The owner's names are never given to Whisper (that cost more than half
+    of a real meeting's text); near misses are respelled afterwards."""
+
+    HINTS = "Arjun Harikumar Saijan Bhamik Bhanid Monique Fernando coral invoice"
+
+    def line(self, text: str) -> dict:
+        return {
+            "start": 0.0,
+            "end": 2.0,
+            "text": text,
+            "words": [{"start": 0.0, "end": 0.1, "word": f" {w}"} for w in text.split()],
+        }
+
+    def test_a_near_miss_of_a_name_is_respelled_with_its_words(self):
+        lines = [self.line("So Arjoun, did Sayjan and Firnandu call Moniq?")]
+        changed = respell(lines, self.HINTS)
+        self.assertEqual(lines[0]["text"], "So Arjun, did Saijan and Fernando call Monique?")
+        self.assertEqual(changed, {"Arjoun": "Arjun", "Sayjan": "Saijan", "Firnandu": "Fernando", "Moniq": "Monique"})
+        self.assertEqual([w["word"] for w in lines[0]["words"]][1:4], [" Arjun,", " did", " Saijan"])
+        self.assertEqual(lines[0]["words"][1]["end"], 0.1, "times stay as they are")
+
+    def test_what_is_not_clearly_a_name_is_left_alone(self):
+        for text in (
+            "Invoices are due. Novel idea, that.",  # a sentence starts with a capital anyway
+            "we sent the invoices and a novel today",  # Whisper did not write it as a name
+            "Ask Bhanik about it",  # as close to Bhamik as to Bhanid
+            "Ask Arjun and Bhanid about it",  # already spelled the owner's way
+            "Ask Anna and Jim about it",  # too short, too far
+            "Ask Sharon and Jameson about it",
+        ):
+            lines = [self.line(text)]
+            self.assertEqual(respell(lines, self.HINTS), {}, text)
+            self.assertEqual(lines[0]["text"], text)
+        self.assertEqual(respell([self.line("Ask Arjoun")], ""), {})
+
+    def test_a_name_typed_in_small_letters_keeps_its_capital(self):
+        lines = [self.line("Then Corel said yes")]
+        self.assertEqual(respell(lines, self.HINTS), {"Corel": "Coral"})
+        self.assertEqual(lines[0]["text"], "Then Coral said yes")
+
+    def test_whisper_gets_no_hotwords_and_no_prompt(self):
+        class Word:
+            start, end, word = 0.0, 0.4, " Arjoun"
+
+        class Segment:
+            start, end, text, words = 0.0, 1.0, " Hello Arjoun", [Word(), Word()]
+
+        class Info:
+            language, language_probability = "en", 0.99
+
+        class Model:
+            def transcribe(self, audio, **options):
+                self.options = options
+                return [Segment()], Info()
+
+        transcriber = Transcriber()
+        transcriber.model = Model()
+        with mock.patch("nottee_engine.transcriber.stub_mode", return_value=False):
+            lines, info = transcriber.transcribe(np.zeros(RATE, dtype=np.float32), None, "translate", hints=self.HINTS)
+        for option in ("hotwords", "initial_prompt", "prefix"):
+            self.assertNotIn(option, transcriber.model.options)
+        self.assertEqual(lines[0]["text"], "Hello Arjun")
+        self.assertEqual(info["respelled"], {"Arjoun": "Arjun"})
+
+    def test_the_result_says_what_was_respelled(self):
+        folder = PipelineTests.meeting_folder(self)
+        try:
+            result = pipeline.process({"dir": str(folder), "task": "translate", "hints": self.HINTS})
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        self.assertEqual(result["whisper"]["hints"], self.HINTS)
+        self.assertEqual(result["whisper"]["respelled"], {})
 
 
 class SetupModelsTests(unittest.TestCase):

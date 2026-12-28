@@ -7,6 +7,7 @@ Task "transcribe" writes each language as spoken.
 
 from __future__ import annotations
 
+import re
 import time
 
 import numpy as np
@@ -69,14 +70,16 @@ class Transcriber:
     ) -> tuple[list[dict], dict]:
         """audio: float32 mono at 16 kHz. Returns (segments, info). Each
         segment has start, end, text and words (with their own times).
-        hints: names and words likely to be said, separated by spaces; Whisper
-        then prefers those spellings when it hears them."""
+        hints: names the owner wants spelled their way, separated by spaces.
+        They are NOT given to Whisper: see respell()."""
         duration = len(audio) / TARGET_RATE
         if stub_mode():
-            return _stub_transcribe(audio, task), {
+            out = _stub_transcribe(audio, task)
+            return out, {
                 "language": language or "en",
                 "languageProbability": 1.0,
                 "duration": duration,
+                "respelled": respell(out, hints),
             }
         self.load()
         segments, info = self.model.transcribe(
@@ -88,7 +91,7 @@ class Transcriber:
             vad_filter=True,  # skip silence, where Whisper invents text
             condition_on_previous_text=False,  # no carry-over of earlier text
             word_timestamps=True,
-            hotwords=hints or None,
+            # No hotwords and no prompt: see respell() for what they cost.
         )
         out = []
         for segment in segments:
@@ -113,7 +116,98 @@ class Transcriber:
             "language": info.language,
             "languageProbability": round(float(info.language_probability), 2),
             "duration": duration,
+            "respelled": respell(out, hints),
         }
+
+
+WORD = re.compile(r"[A-Za-z]+")
+SENTENCE_END = ".?!"
+
+
+def edit_distance(a: str, b: str, limit: int) -> int:
+    """Letters to change, add or take away to get from a to b; anything
+    above the limit is reported as limit + 1."""
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        last, row[0] = row[0], i
+        for j, y in enumerate(b, 1):
+            last, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, last + (x != y))
+        if min(row) > limit:
+            return limit + 1
+    return row[-1]
+
+
+def spelling_for(word: str, names: dict[str, str]) -> str | None:
+    """The hinted name this word is a near miss of, or None. Near: the same
+    first letter and one letter different (two for names of seven letters
+    or more). A word close to two names is left alone."""
+    low = word.lower()
+    if len(low) < 4 or low in names:
+        return None
+    best, found = 3, []
+    for name in names:
+        if name[0] != low[0]:
+            continue
+        limit = 2 if len(name) >= 7 else 1
+        distance = edit_distance(low, name, limit)
+        if distance > limit or distance > best:
+            continue
+        if distance < best:
+            best, found = distance, []
+        found.append(name)
+    return names[found[0]] if len(found) == 1 else None
+
+
+def respell(segments: list[dict], hints: str) -> dict[str, str]:
+    """Writes names the way the owner does, after Whisper is done. Returns
+    what was changed, as {"Arjoun": "Arjun"}.
+
+    The names used to go to Whisper as `hotwords`. On a real meeting of 39
+    minutes (28 December 2026, English and Malayalam, 22 hint words) that
+    cost more than half of the text: 1,774 words with them against 5,372
+    without, and 42 lines that held nothing but the end of the name list.
+    So Whisper never sees them. Give it no hotwords and no prompt again
+    without a measurement on a real meeting.
+
+    Only a word Whisper itself wrote as a name is touched: it starts with a
+    capital letter and does not start a sentence. Times are not changed."""
+    names = {}
+    for word in hints.split():
+        if len(word) >= 4 and word.isascii() and word.isalpha():
+            names.setdefault(word.lower(), word if word != word.lower() else word.capitalize())
+    changed: dict[str, str] = {}
+    if not names:
+        return changed
+
+    def fix(match: re.Match, text: str) -> str:
+        word = match.group()
+        before = text[: match.start()].rstrip()
+        if not word[0].isupper() or not before or before[-1] in SENTENCE_END:
+            return word
+        better = spelling_for(word, names)
+        if better is None:
+            return word
+        changed[word] = better
+        return better
+
+    for segment in segments:
+        text = segment.get("text") or ""
+        new = WORD.sub(lambda m, text=text: fix(m, text), text)
+        if new == text:
+            continue
+        segment["text"] = new
+        pieces = new.split()
+        words = segment.get("words") or []
+        if len(pieces) == len(words):
+            for entry, piece in zip(words, pieces, strict=True):
+                old = entry["word"]
+                entry["word"] = old[: len(old) - len(old.lstrip())] + piece
+        else:
+            for entry in words:
+                entry["word"] = WORD.sub(lambda m: changed.get(m.group(), m.group()), entry["word"])
+    return changed
 
 
 def speech_regions(

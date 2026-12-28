@@ -384,6 +384,8 @@ Asked for by the owner after the first build.
   eight Malayalam names: 4 of 8 spelled right without hints, 8 of 8 with
   them; hints for names that were never spoken added nothing to the text.
   Not measured on real voices. It can be switched off in Settings.
+  **Withdrawn on 28 December 2026:** on a real meeting the hints cost more
+  than half of the text. See "Changed on 28 December 2026" below.
 - Verified by `npm test` (28 pass), `npm run test:v2-real`, and by hand in
   the browser on a simulated meeting. Not verified on a real meeting.
 
@@ -1074,6 +1076,49 @@ in English, so "Meet closer" on a Malayalam line gives Malayalam text, not
 the English target; a useful gain usually takes hours of checked audio; and
 the audio of a checked meeting must not be deleted by the retention setting
 before it is exported (today retention does not look at reviews).
+
+### Changed on 28 December 2026: Whisper gets no name hints (after 1.9.2, not released)
+
+The first real Google Meet call recorded with an installed nottee (1.9.2 on
+the first PC, 39 minutes 13 seconds, English and Malayalam, eight people in
+the captions) came out with 43 of 295 lines holding only participant names,
+and with 2,806 words where Meet's captions of the same call have 5,722.
+
+- **Cause, measured on a copy of that recording.** The names went to Whisper
+  as `hotwords`. The same computer-sound track, same model and settings:
+
+  | Hint words given | Lines | Words | Lines of names only |
+  |---|---|---|---|
+  | none | 542 | 5,372 | 0 |
+  | the first 4 | 307 | 4,330 | 8 |
+  | the first 10 | 256 | 3,481 | 17 |
+  | all 22 (as 1.9.2 did) | 161 | 1,774 | 42 |
+
+  Whisper wrote the end of the name list in place of speech, over stretches
+  of up to 35 seconds, and its other lines became longer and poorer (half of
+  them over 4.3 seconds against 2.8 without hints). The measurement of
+  21 December, on synthetic English speech, did not show this.
+- **What changed.** `Transcriber.transcribe()` gives Whisper no hotwords and
+  no prompt. The list is used afterwards: `respell()` in
+  `engine/nottee_engine/transcriber.py` corrects a word that Whisper itself
+  wrote as a name (a capital letter, not at the start of a sentence) and that
+  is one letter away from exactly one listed name (two letters for names of
+  seven letters or more). What it changed is stored as `whisper.respelled`
+  and shown above the transcript. In Settings the field is now "Names to
+  spell your way".
+- **Measured with the whole changed pipeline on the copy** (both tracks, echo
+  removal, speakers): 635 lines and 5,882 words (1.9.2: 295 lines and 2,806
+  words), no line of names only, no line of three or more words repeated
+  four times, 12 speaker groups as before. Minutes with at least 100 caption
+  words in which the transcript had under 30% of them: 11 before, 1 now (the
+  last one, of which only 13 seconds were recorded). Seven spellings of
+  names were corrected. The run took 7 minutes 44 seconds where the original took about 16.
+- **Not checked:** nobody listened to the recording to see whether the new
+  lines say what was said, or whether every corrected name is the right
+  person; word counts against captions are the only measure. The owner's stored transcript of
+  that meeting is unchanged until he presses "Transcribe again".
+- Verified by five unit tests (`NameSpellingTests`; one checks that the model
+  is called without hotwords, prompt or prefix).
 
 ### Not built
 

@@ -542,9 +542,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   /* ---------- transcription ---------- */
 
-  // Names and words Whisper is told to expect in this meeting, so it spells
-  // them the way the owner does: the owner's own list, and (unless switched
-  // off) the names in People and the names Meet's captions showed.
+  // Names the engine spells the way the owner does in this meeting's
+  // transcript: the owner's own list, and (unless switched off) the names in
+  // People and the names Meet's captions showed. Whisper itself never gets
+  // them (see respell() in engine/nottee_engine/transcriber.py).
   function hintsFor(meeting) {
     const cfg = engineConfig();
     const words = String(cfg.hints || '').split(/[,;\n]+/);
@@ -558,7 +559,6 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     for (const raw of words) {
       const word = String(raw || '').replace(/\s+/g, ' ').trim();
       if (!word || seen.has(word.toLowerCase())) continue;
-      // Whisper has room for about 200 word pieces of hints.
       if (out.length + word.length + 1 > 400) break;
       seen.add(word.toLowerCase());
       out += (out ? ' ' : '') + word;

@@ -217,7 +217,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-1.9.2.exe` installs nottee like any other
+`app\installer\out\nottee-setup-1.9.3.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -398,9 +398,11 @@ of capture, Whisper and the speaker models and writes
   what the transcript, search and exports then show; Whisper's and Meet's
   versions are kept with it. These checked lines are the material for
   training the model on your voices later (planned as v3, not built).
-- **Names Whisper should know:** Settings has a list of names and words, and
-  the names in People and in Meet's captions are added on their own, so
-  Whisper spells them your way.
+- **Names spelled your way:** Settings has a list of names, and the names in
+  People and in Meet's captions are added on their own. When Whisper writes a
+  name almost like one of them ("Arjoun" for "Arjun"), nottee corrects it and
+  the reader says which names it changed. Whisper itself is not given the
+  list: on a real meeting that made it leave out more than half of the talk.
 - **Trim the meeting:** the waveform works like the one in an audio editor.
   Drag over a part to select it, then **Cut selection** (or Delete) takes it
   out, and **Keep only selection** takes out everything before and after it.
