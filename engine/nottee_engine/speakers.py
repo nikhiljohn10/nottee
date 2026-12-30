@@ -6,6 +6,7 @@ import os
 
 import numpy as np
 
+from . import voices
 from .common import TARGET_RATE, embedding_model, segmentation_model, stub_mode
 from .transcriber import speech_regions
 
@@ -121,6 +122,38 @@ class Speakers:
                 progress(index / len(turns))
         labels = regroup_labels(turns, vectors)
         return [{**turn, "speaker": label} for turn, label in zip(turns, labels, strict=True)]
+
+    def group(self, audio: np.ndarray, turns: list[dict], count: int | None = None, progress=None) -> list[dict]:
+        """Who is who. `count` is the number of people when the owner said it.
+        Without it the grouping by turns (regroup) stays, unless listening to
+        every second of the speech finds more people than that one did."""
+        if not turns or (stub_mode() and not count):
+            return turns
+        if count == 1:
+            return [{**turn, "speaker": 0} for turn in turns]
+        tell = progress or (lambda p: None)
+        by_turns = None
+        if not count:
+            by_turns = self.regroup(audio, turns, lambda p: tell(0.4 * p))
+        places, vectors = [], []
+        asked = voices.windows(turns)
+        for i, place in enumerate(asked):
+            vector = self.embed(audio[int(place[0] * TARGET_RATE) : int(place[1] * TARGET_RATE)])
+            if vector is not None:
+                places.append(place)
+                vectors.append(vector)
+            if i % 20 == 0:
+                tell((0.0 if count else 0.4) + (1.0 if count else 0.6) * i / len(asked))
+        if count:
+            if not vectors:
+                return [{**turn, "speaker": 0} for turn in turns]
+            return voices.cut_turns(turns, places, voices.cluster(np.stack(vectors), count))
+        talked: dict[int, float] = {}
+        for turn in by_turns:
+            talked[turn["speaker"]] = talked.get(turn["speaker"], 0.0) + turn["end"] - turn["start"]
+        least = max(1, sum(1 for s in talked.values() if s >= REGROUP_SMALL_S))
+        labels = voices.find_groups(np.stack(vectors), least) if vectors else None
+        return by_turns if labels is None else voices.cut_turns(turns, places, labels)
 
     def cluster_samples(self, audio: np.ndarray, turns: list[dict]) -> dict[int, list[dict]]:
         """A few voice samples per speaker: the longest turns, each with its

@@ -9,6 +9,21 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 2.1.0 - 2026-12-30
+
+### Added
+- **"How many people spoke?"** under the speakers of a recording. Choose the
+  number and press **Sort the voices again**: every line gets its speaker anew,
+  in well under a minute for a recording of ten minutes. nottee does not
+  transcribe again, and the words, your checks and your highlights stay. Names
+  you gave in that meeting are cleared, and nottee asks before that.
+
+### Changed
+- **Speakers are told apart better.** nottee now listens to every second of
+  speech and finds people that the old way had put together. On two podcasts it
+  found 3 of 3 people (before: 1) and 5 of 6 (before: 3); with the number given,
+  6 of 6. It never finds fewer people than before.
+
 ## 2.0.1 - 2026-12-28
 
 ### Added

@@ -123,6 +123,8 @@ server/public/v2.js v2 GUI: recording bar, waveform reader, People, and the reco
 engine/nottee_engine/   the engine: api.py (loopback HTTP, token), recorder.py,
                     audio_io.py (WASAPI and fake devices), echo.py, transcriber.py,
                     speakers.py, people.py, pipeline.py (one process per transcription),
+                    voices.py (who is who, from every second of speech), regroup.py
+                    (sorts the voices again without transcribing),
                     overlap.py (where two people talk at once), clip.py (export
                     of a part of a recording), tracks.py (writing, joining and
                     cutting tracks without loss), splitter.py (one recording
@@ -133,7 +135,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (79 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (89 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -611,6 +613,9 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
   page, as a temporary add-on.
 
 **Can be done without a call.**
+- The new speaker grouping (`voices.py`) on a real call, and on the two real
+  meetings that lie on the first PC: it must not find worse groups there. It was
+  measured on two podcasts only, and one person alone only on pieces of them.
 - Release 2.0, phase 6: splitting a real meeting in the app's window. The sound
   of the 88-minute meeting was split on a copy (every sample the same); the
   whole feature ran on simulated meetings only. Leaving and joining a real
@@ -903,6 +908,20 @@ could read it before.
   `Speakers.regroup()` joins them by voice. Its thresholds at the top of
   `speakers.py` were measured on one real meeting (see the plan). Change them
   only with a measurement, and prefer too many groups over too few.
+  `Speakers.group()` then listens to every second (`voices.py`, spectral
+  clustering). Without a number from the owner its result is used only when it
+  finds more people than `regroup()` did; with one, it alone decides. Its values
+  were measured on two podcasts. The recordings, the checked moments and the
+  scripts for that are in `test/voices`, which is private and in no commit:
+  never add it to git, and never describe the owner's recordings in public files
+  beyond their numbers.
+- **"How many people spoke?"** is `meeting.speakerCount` (people on the
+  computer's sound, without the owner), written only by `sortVoices()` in
+  `server/v2.js`. It runs `regroup.py` as a job of the engine, without Whisper.
+  `v2.sorting` marks such a job: whatever goes wrong, `keepSpeakers()` leaves the
+  transcript and its speakers as they were, and nothing is transcribed again. A
+  line the owner checked is never cut or joined. `segment.whole` says which
+  pieces were one line of Whisper's, `turn.cut` which turns nottee cut itself.
 - Transcription runs in its own process (`python -m nottee_engine.pipeline`).
   Keep GPU work out of the API process, which also runs the recorder.
 - **A transcription must never be shown as running when it is not.** The

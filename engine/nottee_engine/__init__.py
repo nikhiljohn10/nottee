@@ -5,4 +5,4 @@ It listens on 127.0.0.1 only and answers only requests that carry the token
 the hub gave it. v1 (caption capture) never imports or needs this package.
 """
 
-__version__ = "2.0.1"
+__version__ = "2.1.0"

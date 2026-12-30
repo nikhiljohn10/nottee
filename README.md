@@ -354,7 +354,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-2.0.1.exe` installs nottee like any other
+`app\installer\out\nottee-setup-2.1.0.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -459,7 +459,8 @@ What it does:
   you chose by name in Settings is kept.
 - **Splits the others into speakers** ("Speaker 1", "Speaker 2") and shows
   them on a two-lane waveform: you on top, the others below, coloured by
-  speaker. Click anywhere to listen.
+  speaker. Click anywhere to listen. If the number of speakers is wrong, say how
+  many people spoke, and nottee sorts the voices again without transcribing.
 - **Learns voices.** Click a speaker, give a name once, and that person is
   recognised in later meetings. You confirm or reject what nottee proposes
   with one click, and each answer makes the next result better. The names

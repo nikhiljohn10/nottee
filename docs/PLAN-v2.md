@@ -469,6 +469,39 @@ captions "ended" half an hour after they began). `captionSpans()` in
 than its words could take to say. This affects where captions are placed in
 the reader and which caption name is offered for a speaker group.
 
+### Added on 30 December 2026: telling voices apart that sound alike
+
+Two podcasts recorded with nottee came out with too few speakers: 1 instead of
+3 (English, 5 minutes) and 3 instead of 6 (Malayalam, 10 minutes). The regrouping
+of 22 December only joins groups and never cuts one, and the splitter had already
+put different people into one group.
+
+What was added: `voices.py` makes one voice embedding for every second of speech
+(3 second windows, never across two turns) and groups them by spectral
+clustering. A turn is cut where the voice changes. With the number of people
+given, that alone decides. Without it, the number is guessed from the largest
+step between the eigenvalues, groups at least 0.80 alike are joined, and the
+result is used only when it finds more people than the regrouping did.
+
+Measured on moments of both podcasts that the owner listened to. "Right" is the
+share of the checked seconds in the right voice, every voice counting the same.
+
+| Grouping | English, 3 people | Malayalam, 6 people |
+| --- | --- | --- |
+| 2.0.1 | 1 found, 33% | 3 found, 49% |
+| New, by itself | 3 found, 99% | 5 found, 81% |
+| New, number given | 98% | 98% |
+
+Four voice models were compared with this grouping (WeSpeaker ResNet34 and
+ResNet293, TitaNet large, CAM++). None was better in both, so ResNet34 stays.
+
+Limits. The checked moments were proposed by the same model, and the owner listened
+and called them 99% right, so they favour it. The values were chosen on these two
+recordings, so the numbers are better than a new recording will give. How alike
+the two halves of one voice are was measured on pieces of the podcasts: with less
+than about a minute of speech one person can still be cut in two. Not tried on a
+real call, nor on the two real meetings used before.
+
 ### Added on 23 December 2026: trimming in a waveform editor
 
 The owner asked for a way to trim a recording: the wait at the start, the end,

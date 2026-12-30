@@ -26,6 +26,7 @@ const { Store } = require('./store');
 
 const RETENTION = new Set(['compress', 'lossless', '30d', '7d']);
 const TASKS = new Set(['translate', 'transcribe']);
+const MOST_PEOPLE = 20;   // the same number as in engine/nottee_engine/voices.py
 const AUDIO_TYPES = { '.flac': 'audio/flac', '.opus': 'audio/ogg' };
 const SETTLE_MS = Number(process.env.NOTTEE_V2_SETTLE_MS || 20000);
 const POLL_MS = Number(process.env.NOTTEE_V2_POLL_MS || 1000);
@@ -301,6 +302,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     for (const [meetingId, job] of jobs) {
       if (job.state === 'running' || job.state === 'queued') {
         jobs.delete(meetingId);
+        if (job.sorting) { keepSpeakers(meetingId, SORTING_CUT_OFF); continue; }
         mutate(meetingId, (m) => { m.v2 = { ...(m.v2 || {}), state: 'recorded', error: 'The engine stopped during the transcription. It will be tried again.' }; });
       }
     }
@@ -336,6 +338,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     for (const summary of store.list()) {
       if (!summary.v2 || summary.v2.state !== 'transcribing' || jobs.has(summary.id)) continue;
       try {
+        if (keepSpeakers(summary.id, SORTING_CUT_OFF)) continue;
         mutate(summary.id, (m) => {
           if (!m.v2 || m.v2.state !== 'transcribing') return false;
           m.v2 = { ...m.v2, state: 'recorded', error: 'Waiting to be transcribed: the recording engine is not running.' };
@@ -565,7 +568,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       Object.assign(job, { state: info.state, progress: info.progress, step: info.step, stalledS: info.stalledS || 0 });
       broadcast({ type: 'v2:job', id, state: info.state, progress: info.progress, step: info.step, stalledS: job.stalledS });
       try {
-        if (info.state === 'done') finishTranscription(id);
+        if (info.state === 'done' && job.sorting) finishSorting(id, job.count);
+        else if (info.state === 'done') finishTranscription(id);
         // A run that got stuck or whose process crashed gets one more try.
         else if (info.state === 'error') transcriptionFailed(id, job, info.error || 'The transcription failed.', info.reason === 'stalled' || info.reason === 'crashed');
       } catch (err) {
@@ -573,6 +577,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         // read). The meeting must not stay "transcribing" with no job.
         jobs.delete(id);
         console.error(`[nottee] ${id}: ${err.stack || err.message}`);
+        if (job.sorting) { keepSpeakers(id, `The voices could not be sorted anew: ${err.message}`); continue; }
         try {
           mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: `The transcript could not be stored: ${err.message} The recording is kept: press "Transcribe again" to run it once more.` }; });
         } catch (again) {
@@ -624,6 +629,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       model: cfg.model,
       computeType: cfg.computeType,
       hints: hintsFor(meeting),
+      speakers: meeting.speakerCount || undefined,
     };
     const info = await call('POST', '/jobs', spec);
     jobs.set(id, { jobId: info.id, state: info.state, progress: info.progress, step: info.step, stalledS: 0, attempt: options.attempt || 1 });
@@ -631,9 +637,120 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       m.whisperOptions = { language: spec.language, task: spec.task };
       m.v2 = { ...(m.v2 || {}), state: 'transcribing', error: options.note || '' };
       delete m.v2.stopped;
+      delete m.v2.sorting;
     });
     schedulePoll();
     return info;
+  }
+
+  /* ---------- how many people spoke ---------- */
+
+  // The owner says how many people are on the computer's sound (0: nottee
+  // finds out), and the engine sorts the voices anew. The words stay; Whisper
+  // does not run. `v2.sorting` marks such a job: when it fails, is stopped or
+  // is cut off, the transcript that was there is simply kept (keepSpeakers()).
+  const LINES_FILE = 'regroup.json';
+  const SORTING_CUT_OFF = 'Sorting the voices was cut off, so the speakers are as they were.';
+  async function sortVoices(id, count) {
+    await ready();
+    const meeting = store.get(id);
+    if (!meeting) throw fail(404, 'Meeting not found');
+    if (!Number.isInteger(count) || count < 0 || count > MOST_PEOPLE) throw fail(400, `Give a number of people from 1 to ${MOST_PEOPLE}.`);
+    if (!meeting.audio || !meeting.audio.system || meeting.audio.deletedAt) throw fail(409, 'There is no recording of the computer\'s sound to listen to.');
+    if (recording.id === id || jobs.has(id) || settleTimers.has(id) || !v2view.hasTranscript(meeting)) throw fail(409, 'Wait until the transcript is there.');
+    const given = {
+      turns: (meeting.turns || []).map((t) => ({ start: t.start, end: t.end, cut: Boolean(t.cut) })),
+      lines: (meeting.segments || []).filter((s) => s.track === 'system')
+        .map((s) => ({ old: s.id, start: s.start, end: s.end, text: s.text, words: s.words || [], whole: s.whole, checked: Boolean(s.review) })),
+    };
+    const file = path.join(audioDir(id), LINES_FILE);
+    fs.writeFileSync(file, JSON.stringify(given));
+    let info;
+    try {
+      info = await call('POST', '/jobs', { meetingId: id, dir: audioDir(id), only: 'speakers', speakers: count || undefined });
+    } catch (err) {
+      fs.rmSync(file, { force: true });
+      throw err;
+    }
+    jobs.set(id, { jobId: info.id, state: info.state, progress: info.progress, step: info.step, stalledS: 0, sorting: true, count });
+    mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'transcribing', sorting: true, error: '' }; });
+    schedulePoll();
+    return info;
+  }
+
+  // The voices were not sorted anew: everything is as it was before. False
+  // when that was not what the meeting waited for.
+  function keepSpeakers(id, error) {
+    const { v2 } = store.get(id) || {};
+    if (!v2 || !v2.sorting) return false;
+    jobs.delete(id);
+    mutate(id, (m) => {
+      m.v2 = { ...m.v2, state: 'done', error };
+      delete m.v2.sorting;
+    });
+    return true;
+  }
+
+  function finishSorting(id, count) {
+    jobs.delete(id);
+    const result = JSON.parse(fs.readFileSync(path.join(audioDir(id), 'result.json'), 'utf8'));
+    if (!result.ok) { keepSpeakers(id, `The voices could not be sorted anew: ${result.error}`); return; }
+    undo.forget(id);
+    const dropped = confirmedIn(store.get(id));
+    mutate(id, (m) => {
+      const old = new Map(m.segments.map((s) => [s.id, s]));
+      const lines = result.segments.map((s) => {
+        const line = { track: 'system', start: s.start, end: s.end, text: s.text, words: s.words || [], cluster: s.cluster == null ? null : s.cluster };
+        if (s.whole != null) line.whole = s.whole;
+        if (s.checked && old.has(s.old)) {
+          line.review = old.get(s.old).review;
+          old.delete(s.old);
+        }
+        return line;
+      });
+      // A line the owner checked while the voices were being sorted.
+      for (const late of old.values()) {
+        if (!late.review || late.track !== 'system') continue;
+        const heir = lines.find((l) => !l.review && Math.abs(l.start - late.start) <= 0.5 && Math.abs(l.end - late.end) <= 0.5);
+        if (heir) heir.review = late.review;
+        else (m.reviewArchive = m.reviewArchive || []).push({ track: 'system', start: late.start, end: late.end, ...late.review });
+      }
+      m.segments = [...m.segments.filter((s) => s.track !== 'system'), ...lines]
+        .sort((a, b) => a.start - b.start || (a.track < b.track ? -1 : 1))
+        .map((s, i) => ({ ...s, id: i }));
+      setGroups(m, result);
+      if (count) m.speakerCount = count;
+      else delete m.speakerCount;
+      m.matchedRev = v2view.loadPeople(store.dataDir).rev;
+      m.v2 = { ...m.v2, state: 'done', error: '', notes: ((m.v2 && m.v2.notes) || []).filter((n) => n !== NAMES_CLEARED) };
+      delete m.v2.sorting;
+      delete m.v2.labelledAt;
+      if (dropped.length) m.v2.notes.push(NAMES_CLEARED);
+    });
+    takeBackSamples(id, dropped);
+    onTranscribed(id);
+  }
+
+  // The speaker groups of a new result, each with what the library knows.
+  function setGroups(m, result) {
+    m.clusters = {};
+    for (const [key, c] of Object.entries(result.clusters || {})) {
+      m.clusters[key] = { seconds: c.seconds, samples: c.samples, personId: null, labelSource: null, confidence: 0, suggestion: null, rejected: [] };
+      applyMatch(m.clusters[key], c.match);
+    }
+    m.turns = result.turns || [];
+    for (const [key, name] of Object.entries(v2view.captionHints(m))) if (m.clusters[key]) m.clusters[key].captionHint = name;
+  }
+
+  const NAMES_CLEARED = 'The speakers were split anew, so the names you had confirmed in this meeting were cleared. Name them again to keep their voices.';
+  const confirmedIn = (meeting) => Object.entries((meeting && meeting.clusters) || {}).filter(([, c]) => confirmed(c)).map(([key, c]) => ({ cluster: Number(key), personId: c.personId }));
+  // The voice samples that names on the old groups gave to people go with
+  // those groups, or a wrong name could never be taken back.
+  function takeBackSamples(id, dropped) {
+    for (const label of dropped) {
+      call('POST', '/unlabel', { meetingId: id, cluster: label.cluster, personId: label.personId })
+        .catch((err) => console.error(`[nottee] ${id}: the voice samples of an earlier name could not be taken back: ${err.message}`));
+    }
   }
 
   // Stop the transcription of a meeting. The recording is not touched and can
@@ -654,6 +771,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         }
       } catch { /* the engine no longer knows the job: nothing to stop */ }
     }
+    if (job && job.sorting) keepSpeakers(id, '');
     if (!quiet) {
       mutate(id, (m) => {
         if (!m.v2 || (m.v2.state !== 'transcribing' && m.v2.state !== 'recorded')) return false;
@@ -669,6 +787,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   // meeting shows the reason and waits for the owner.
   function transcriptionFailed(id, job, error, retry) {
     jobs.delete(id);
+    if (job.sorting) { keepSpeakers(id, `The voices could not be sorted anew, so the speakers are as they were. ${error}`); return; }
     if (retry && (job.attempt || 1) < 2 && !closed) {
       console.error(`[nottee] ${id}: ${error} Trying once more.`);
       queueTranscription(id, { attempt: 2, note: `${error} nottee is trying once more.` }).catch((err) => {
@@ -695,10 +814,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     undo.forget(id);
     const rev = v2view.loadPeople(store.dataDir).rev;
     // The speaker groups are made anew, so the names on the old groups go.
-    // The voice samples those names gave to people must go with them, or a
-    // wrong name could never be taken back.
-    const before = store.get(id);
-    const dropped = Object.entries((before && before.clusters) || {}).filter(([, c]) => confirmed(c)).map(([key, c]) => ({ cluster: Number(key), personId: c.personId }));
+    const dropped = confirmedIn(store.get(id));
     mutate(id, (m) => {
       // Lines the owner checked by ear are not lost when a meeting is
       // transcribed again: a check moves to the new line that covers the same
@@ -709,18 +825,13 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         id: s.id, track: s.track, start: s.start, end: s.end, text: s.text, words: s.words || [],
         cluster: s.cluster == null ? null : s.cluster, personId: null,
         labelSource: s.track === 'mic' ? 'self' : null,
+        ...(s.whole == null ? {} : { whole: s.whole }),
       }));
       for (const old of checked) {
         const heir = sameTask && m.segments.find((s) => !s.review && s.track === old.track && Math.abs(s.start - old.start) <= 0.5 && Math.abs(s.end - old.end) <= 0.5);
         if (heir) heir.review = old.review;
         else (m.reviewArchive = m.reviewArchive || []).push({ track: old.track, start: old.start, end: old.end, ...old.review });
       }
-      m.clusters = {};
-      for (const [key, c] of Object.entries(result.clusters || {})) {
-        m.clusters[key] = { seconds: c.seconds, samples: c.samples, personId: null, labelSource: null, confidence: 0, suggestion: null, rejected: [] };
-        applyMatch(m.clusters[key], c.match);
-      }
-      m.turns = result.turns || [];
       // Where two of the others talk at once. A missing list means "not
       // known" (the search failed), which is not the same as an empty one.
       if (Array.isArray(result.overlaps)) m.overlaps = cleanOverlaps(result.overlaps);
@@ -730,17 +841,13 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       m.echo = { ...result.echo, droppedLines: result.droppedEchoLines || 0 };
       m.transcriptSource = 'whisper';
       m.matchedRev = rev;
+      setGroups(m, result);   // after the lines and `whisper`: it reads them
       placeMoments(m);
       if (result.durationMs && m.audio) m.audio.durationMs = result.durationMs;
-      const hints = v2view.captionHints(m);
-      for (const [key, name] of Object.entries(hints)) if (m.clusters[key]) m.clusters[key].captionHint = name;
       m.v2 = { state: 'done', error: '', notes: (result.whisper && result.whisper.notes) || [] };
-      if (dropped.length) m.v2.notes = [...m.v2.notes, 'The speakers were split anew, so the names you had confirmed in this meeting were cleared. Name them again to keep their voices.'];
+      if (dropped.length) m.v2.notes = [...m.v2.notes, NAMES_CLEARED];
     });
-    for (const label of dropped) {
-      call('POST', '/unlabel', { meetingId: id, cluster: label.cluster, personId: label.personId })
-        .catch((err) => console.error(`[nottee] ${id}: the voice samples of an earlier name could not be taken back: ${err.message}`));
-    }
+    takeBackSamples(id, dropped);
     onTranscribed(id);
   }
 
@@ -861,6 +968,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       // This runs when an engine has just started: it has no jobs yet, so
       // anything still listed here belongs to an engine that is gone.
       jobs.delete(summary.id);
+      if (summary.v2.state === 'transcribing' && keepSpeakers(summary.id, SORTING_CUT_OFF)) continue;
       if (summary.v2.state === 'recorded' || summary.v2.state === 'transcribing') {
         queueTranscription(summary.id).catch((err) => console.error(`[nottee] ${summary.id}: ${err.message}`));
       } else if (summary.v2.state === 'recording') {
@@ -1474,6 +1582,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       v2: meeting.v2 || null,
       undo: undo.view(meeting.id),
       noSplit: noSplit(meeting),
+      speakerCount: meeting.speakerCount || 0,
+      movedLines: (meeting.segments || []).filter((s) => s.moved).length,
       joinedAgain: joinedAgain(meeting.id),
       splitFrom: splits.origin(meeting),
       job: job ? { state: job.state, progress: job.progress, step: job.step, stalledS: job.stalledS || 0, attempt: job.attempt || 1 } : null,
@@ -1969,6 +2079,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         // Restart: end the run in progress first, then start from the beginning.
         if (b.restart === true) await stopTranscription(id, { quiet: true });
         const info = await queueTranscription(id, { language: b.language, task: b.task, keepOriginal: b.keepOriginal });
+        return send(res, 200, { ok: true, job: info });
+      }
+      if (parts[2] === 'speakers' && method === 'POST') {
+        const info = await sortVoices(id, (await body()).count);
         return send(res, 200, { ok: true, job: info });
       }
       if (parts[2] === 'labelled' && method === 'POST') {

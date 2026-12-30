@@ -11,7 +11,7 @@ const { spawnSync } = require('node:child_process');
 const { chromium } = require('playwright');
 
 const ROOT = path.resolve(__dirname, '../..');
-const PYTHON = path.join(ROOT, 'engine', '.venv', 'Scripts', 'python.exe');
+const PYTHON = process.env.NOTTEE_ENGINE_PYTHON || path.join(ROOT, 'engine', '.venv', 'Scripts', 'python.exe');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nottee-split-'));
 const PORT = 4386;
 const HUB = `http://127.0.0.1:${PORT}`;

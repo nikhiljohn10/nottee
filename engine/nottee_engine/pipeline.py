@@ -284,6 +284,37 @@ def match_clusters(folder: Path, people: People, rejected: dict | None = None) -
     return out
 
 
+def speaker_groups(folder: Path, segments: list[dict], turns: list[dict], samples: dict, people: People | None) -> dict:
+    """Each speaker of a meeting: how long they spoke, and who they may be."""
+    seconds: dict[int, float] = {}
+    for turn in turns:
+        seconds[turn["speaker"]] = seconds.get(turn["speaker"], 0.0) + turn["end"] - turn["start"]
+    used = {seg["cluster"] for seg in segments if seg["cluster"] is not None} | set(samples)
+    matches = match_clusters(folder, people) if people else {}
+    return {
+        str(cluster): {
+            "seconds": round(seconds.get(cluster, 0.0), 1),
+            "samples": len(samples.get(cluster, [])),
+            "match": matches.get(str(cluster)),
+        }
+        for cluster in sorted(used)
+    }
+
+
+def stored_turns(turns: list[dict]) -> list[dict]:
+    """The turns for the meeting's record; `cut` marks a piece that goes on
+    from the one before it (see whole_turns() in regroup.py)."""
+    return [
+        {
+            "start": round(t["start"], 2),
+            "end": round(t["end"], 2),
+            "cluster": t["speaker"],
+            **({"cut": True} if t.get("cut") else {}),
+        }
+        for t in turns
+    ]
+
+
 def process(job: dict) -> dict:
     folder = Path(job["dir"])
     language = None if job.get("language") in (None, "", "auto") else job["language"]
@@ -378,8 +409,11 @@ def process(job: dict) -> dict:
         )
         emit(0.90, "Grouping the voices")
         found = len({t["speaker"] for t in turns})
-        turns = speakers.regroup(
-            tracks["system"], turns, progress=lambda p: emit(0.90 + 0.02 * p, "Grouping the voices")
+        turns = speakers.group(
+            tracks["system"],
+            turns,
+            job.get("speakers"),
+            progress=lambda p: emit(0.90 + 0.02 * p, "Grouping the voices"),
         )
         log(f"speakers: {found} groups from the splitter, {len({t['speaker'] for t in turns})} after grouping by voice")
         emit(0.92, "Taking voice samples")
@@ -396,9 +430,11 @@ def process(job: dict) -> dict:
     save_clusters(folder, samples)
 
     segments = []
-    for seg in raw.get("system", []):
+    # `whole` says which pieces were one line of Whisper's, so that sorting the
+    # voices anew (regroup.py) can put them together again.
+    for whole, seg in enumerate(raw.get("system", [])):
         for part in split_by_speaker(seg, turns):
-            segments.append({"track": "system", **part})
+            segments.append({"track": "system", **part, "whole": whole})
     for seg in raw.get("mic", []):
         segments.append({"track": "mic", **seg, "cluster": None})
     segments.sort(key=lambda s: (s["start"], s["track"]))
@@ -407,18 +443,8 @@ def process(job: dict) -> dict:
         seg["start"], seg["end"] = round(seg["start"], 2), round(seg["end"], 2)
 
     emit(0.97, "Comparing voices with the people you named")
-    clusters = {}
-    seconds: dict[int, float] = {}
-    for turn in turns:
-        seconds[turn["speaker"]] = seconds.get(turn["speaker"], 0.0) + turn["end"] - turn["start"]
-    used = {seg["cluster"] for seg in segments if seg["cluster"] is not None} | set(samples)
-    matches = match_clusters(folder, People(Path(job["peopleDir"]))) if job.get("peopleDir") else {}
-    for cluster in sorted(used):
-        clusters[str(cluster)] = {
-            "seconds": round(seconds.get(cluster, 0.0), 1),
-            "samples": len(samples.get(cluster, [])),
-            "match": matches.get(str(cluster)),
-        }
+    people = People(Path(job["peopleDir"])) if job.get("peopleDir") else None
+    clusters = speaker_groups(folder, segments, turns, samples, people)
 
     main = detected.get("system") or detected.get("mic") or {}
     result = {
@@ -453,7 +479,7 @@ def process(job: dict) -> dict:
         "segments": segments,
         "original": original,
         "clusters": clusters,
-        "turns": [{"start": round(t["start"], 2), "end": round(t["end"], 2), "cluster": t["speaker"]} for t in turns],
+        "turns": stored_turns(turns),
         "overlaps": overlaps,
     }
     write_json_atomic(folder / "result.json", result)

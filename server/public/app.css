@@ -330,6 +330,7 @@ canvas.wave-over { display: block; width: 100%; height: 26px; background: var(--
 .wave-time { font-variant-numeric: tabular-nums; font-size: var(--s1); color: var(--muted); min-width: 6.5rem; }
 
 .speakerpanel { margin-top: 1.75rem; }
+.how-many { margin: 0.75rem 0; }
 .speakerpanel h2 { font: 700 var(--s3)/1.3 var(--ui); margin: 0 0 0.5rem; }
 .speakers { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.15rem; }
 .speakers li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.6rem; padding: 0.35rem 0.5rem; border-radius: 4px; }

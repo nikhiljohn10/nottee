@@ -1144,6 +1144,122 @@ class RegroupTests(unittest.TestCase):
         self.assertNotIn(labels[2], (labels[0], labels[3]), "nobody spoke near it: it stays on its own")
 
 
+class VoiceGroupTests(unittest.TestCase):
+    """Groups from one voice embedding for every second (voices.py)."""
+
+    @staticmethod
+    def voices(sizes, spread=0.9, seed=2):
+        rng = np.random.default_rng(seed)
+        centres = np.random.default_rng(77).normal(size=(len(sizes), 64))
+        rows, who = [], []
+        for person, size in enumerate(sizes):
+            rows.append(centres[person] + rng.normal(size=(size, 64)) * spread)
+            who += [person] * size
+        rows = np.vstack(rows)
+        return rows / np.linalg.norm(rows, axis=1, keepdims=True), np.array(who)
+
+    def same_groups(self, labels, who):
+        self.assertEqual(len(set(zip(labels.tolist(), who.tolist(), strict=True))), len(set(who.tolist())))
+
+    def test_the_number_the_owner_gave_is_used(self):
+        from nottee_engine import voices
+
+        vectors, who = self.voices([60, 40, 25, 80])
+        labels = voices.cluster(vectors, 4)
+        self.same_groups(labels, who)
+        self.assertEqual(len(set(voices.cluster(vectors, 2).tolist())), 2)
+
+    def test_more_people_than_before_are_found_but_never_fewer(self):
+        from nottee_engine import voices
+
+        vectors, who = self.voices([60, 50, 70])
+        self.same_groups(voices.find_groups(vectors, 1), who)
+        self.assertIsNone(voices.find_groups(vectors, 3), "no more than before: the grouping by turns stays")
+        self.assertIsNone(voices.find_groups(vectors, 5))
+
+    def test_one_person_alone_is_not_cut_in_two(self):
+        from nottee_engine import voices
+
+        for size in (45, 120, 400):
+            vectors, _ = self.voices([size], seed=size)
+            self.assertIsNone(voices.find_groups(vectors, 1), f"{size} windows of one voice")
+        self.assertIsNone(voices.find_groups(self.voices([20, 15])[0], 1), "too little speech to say")
+
+    def test_a_long_meeting_is_grouped_from_a_part_of_its_windows(self):
+        from nottee_engine import voices
+
+        vectors, who = self.voices([1500, 900])
+        self.same_groups(voices.cluster(vectors, 2), who)
+        long = voices.windows([{"start": 0.0, "end": 4 * 3600.0}])
+        self.assertLessEqual(len(long), voices.MOST_WINDOWS + 1)
+
+    def test_a_turn_is_cut_where_the_voice_changes(self):
+        from nottee_engine import voices
+
+        turns = [
+            {"start": 0.0, "end": 10.0, "speaker": 0},
+            {"start": 10.5, "end": 11.0, "speaker": 0},
+            {"start": 12.0, "end": 18.0, "speaker": 0},
+        ]
+        places = voices.windows(turns)
+        self.assertTrue(all(turns[i]["start"] <= s < e <= turns[i]["end"] for s, e, _, i in places))
+        labels = [7 if c < 5 or i == 2 else 3 for _, _, c, i in places]
+        labels[2] = 3  # one second alone is no change of speaker
+        out = voices.cut_turns(turns, places, labels)
+        self.assertEqual([t["speaker"] for t in out], [0, 1, 1, 0])
+        self.assertAlmostEqual(out[0]["end"], 5.0, delta=0.6)
+        self.assertEqual(out[0]["end"], out[1]["start"])
+        self.assertEqual([bool(t.get("cut")) for t in out], [False, True, False, False])
+        self.assertEqual(sum(t["end"] - t["start"] for t in out), 16.5)
+
+
+class SortAgainTests(unittest.TestCase):
+    """The voices sorted anew without Whisper (regroup.py)."""
+
+    @staticmethod
+    def line(start, words, **more):
+        times = [{"start": start + i, "end": start + i + 0.9, "word": f" {w}"} for i, w in enumerate(words.split())]
+        return {"start": start, "end": times[-1]["end"], "text": words, "words": times, **more}
+
+    def test_pieces_are_joined_cut_anew_and_a_checked_line_is_left_whole(self):
+        from nottee_engine.regroup import new_lines
+
+        lines = [
+            self.line(0.0, "one two three", whole=0, old=0),
+            self.line(3.0, "four five six", whole=0, old=1),
+            self.line(10.0, "seven eight nine ten", whole=1, old=2, checked=True),
+            self.line(20.0, "from before", old=3),
+        ]
+        turns = [
+            {"start": 0.0, "end": 4.0, "speaker": 0},
+            {"start": 4.0, "end": 6.0, "speaker": 1},
+            {"start": 10.0, "end": 11.0, "speaker": 0},
+            {"start": 11.0, "end": 14.0, "speaker": 1},
+            {"start": 20.0, "end": 23.0, "speaker": 1},
+        ]
+        out = new_lines(lines, turns)
+        self.assertEqual(
+            [(s["text"], s["cluster"]) for s in out],
+            [("one two three four", 0), ("five six", 1), ("seven eight nine ten", 1), ("from before", 1)],
+        )
+        self.assertEqual(out[2]["old"], 2)
+        self.assertEqual(len(out[2]["words"]), 4)
+        # Everybody in one group again: the pieces are one line again.
+        back = new_lines(out[:2], [{"start": 0.0, "end": 6.0, "speaker": 0}])
+        self.assertEqual([s["text"] for s in back], ["one two three four five six"])
+
+    def test_turns_cut_by_an_earlier_grouping_are_whole_again(self):
+        from nottee_engine.regroup import whole_turns
+
+        turns = [
+            {"start": 0.0, "end": 4.0},
+            {"start": 4.0, "end": 9.0, "cut": True},
+            {"start": 9.0, "end": 12.0},
+        ]
+        # The border at 9 seconds is the splitter's own, so it stays.
+        self.assertEqual([(t["start"], t["end"]) for t in whole_turns(turns)], [(0.0, 9.0), (9.0, 12.0)])
+
+
 class LongTurnTests(unittest.TestCase):
     def test_a_normal_turn_is_embedded_whole_and_a_very_long_one_in_part(self):
         from nottee_engine.speakers import EMBED_MAX_S, turn_audio

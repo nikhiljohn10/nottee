@@ -411,7 +411,7 @@ function summarize(meeting, myName = '', stored = meeting) {
     platform: stored.platform || 'google-meet',
     source: meeting === stored ? 'captions' : 'recording',
     texts: v2view.textsOf(stored),
-    v2: stored.v2 ? { state: stored.v2.state || '', error: stored.v2.error || '' } : null,
+    v2: stored.v2 ? { state: stored.v2.state || '', error: stored.v2.error || '', sorting: stored.v2.sorting } : null,
     minutesState: minutesState(stored),
     splitFrom: splitFrom(stored),
     hasAudio: Boolean(stored.audio && (stored.audio.mic || stored.audio.system)),

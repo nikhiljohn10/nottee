@@ -26,6 +26,7 @@ from .audio_io import compress_track, track_path
 from .common import ENGINE_DIR, log, models_present, query_gpu, read_json, stub_mode, write_json_atomic
 from .people import People
 from .recorder import Recorder, merge_parts
+from .voices import MOST_PEOPLE
 
 MAX_BODY = 2 * 1024 * 1024
 # A transcription process is ended when it sends nothing for this long (it
@@ -151,6 +152,7 @@ class Jobs:
         job["progressAt"] = job["heardAt"] = time.time()
         folder = Path(job["spec"]["dir"])
         job_file = folder / "job.json"
+        module = "nottee_engine.regroup" if job["spec"].get("only") == "speakers" else "nottee_engine.pipeline"
         try:
             write_json_atomic(job_file, job["spec"])
             (folder / "result.json").unlink(missing_ok=True)
@@ -162,7 +164,7 @@ class Jobs:
             log_file = folder / "transcribe.log"
             with open(log_file, "w", encoding="utf-8", errors="replace") as errors_out:
                 self.child = subprocess.Popen(
-                    [sys.executable, "-X", "faulthandler", "-m", "nottee_engine.pipeline", str(job_file)],
+                    [sys.executable, "-X", "faulthandler", "-m", module, str(job_file)],
                     cwd=str(ENGINE_DIR),
                     stdout=subprocess.PIPE,
                     stderr=errors_out,
@@ -342,6 +344,8 @@ class Engine:
             # The model's name becomes a folder name under data/models.
             if spec.get("model") and not re.fullmatch(r"[A-Za-z0-9._-]+", str(spec["model"])):
                 raise ValueError("Not a model name")
+            if spec.get("speakers") is not None:
+                spec["speakers"] = max(1, min(MOST_PEOPLE, int(spec["speakers"])))
             spec["dir"] = str(self.inside_data(body["dir"]))
             spec["peopleDir"] = str(self.data_dir / "people")
             return self.jobs.add(spec)

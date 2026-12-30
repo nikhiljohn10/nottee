@@ -263,6 +263,7 @@ export function listMeta(m) {
   const job = jobs.get(m.id);
   const when = ctx.clock(m.startedAt, false);
   if (m.v2.state === 'recording') return `Recording since ${when}`;
+  if (m.v2.state === 'transcribing' && m.v2.sorting) return `${when}, sorting the voices${job && job.progress ? ` ${percent(job.progress)}` : ''}`;
   if (m.v2.state === 'transcribing') return `${when}, transcribing${job && job.progress ? ` ${percent(job.progress)}` : ''}`;
   if (m.v2.state === 'recorded') return `${when}, recorded, waiting to be transcribed`;
   if (m.v2.state === 'error') return `${when}, transcription failed`;
@@ -2852,15 +2853,17 @@ function fillJobBanner(box, id, job) {
     } catch (err) { ctx.toast(err.message); }
   };
   box.classList.toggle('warn', hubLost || minutes >= 2);
+  // Sorting the voices leaves the transcript as it is, so there is nothing to start again.
+  const sorting = Boolean(reader.view && reader.view.id === id && reader.view.v2 && reader.view.v2.sorting);
   box.replaceChildren(...[
     el('span', { class: 'job-step', text: `${job.step || 'Transcribing'} ${percent(job.progress || 0)}` }),
     el('span', { class: 'progress' }, el('span', { style: { width: percent(job.progress || 0) } })),
     hubLost
-      ? el('span', { role: 'alert', text: 'nottee has stopped answering, so this number is not moving. Start nottee again; the recording is kept and its transcription starts again by itself.' })
-      : minutes >= 2 && el('span', { role: 'alert', text: `No progress for ${minutes} minutes. If it stays like this, nottee stops this run and tries once more by itself; you can also restart it now. The recording is kept either way.` }),
+      ? el('span', { role: 'alert', text: `nottee has stopped answering, so this number is not moving. Start nottee again; ${sorting ? 'the transcript is kept.' : 'the recording is kept and its transcription starts again by itself.'}` })
+      : minutes >= 2 && el('span', { role: 'alert', text: sorting ? `No progress for ${minutes} minutes. You can stop it; the speakers then stay as they were.` : `No progress for ${minutes} minutes. If it stays like this, nottee stops this run and tries once more by itself; you can also restart it now. The recording is kept either way.` }),
     !hubLost && el('span', { class: 'inline-form' },
-      el('button', { class: 'btn small', type: 'button', title: 'End this run and transcribe the recording from the beginning', text: 'Restart transcription', onclick: act('transcribe', { restart: true }, 'Transcription started again from the beginning.') }),
-      el('button', { class: 'btn small', type: 'button', title: 'End this run. The recording is kept and can be transcribed later.', text: 'Stop', onclick: act('transcribe/stop', {}, 'Transcription stopped. The recording is kept.') })),
+      !sorting && el('button', { class: 'btn small', type: 'button', title: 'End this run and transcribe the recording from the beginning', text: 'Restart transcription', onclick: act('transcribe', { restart: true }, 'Transcription started again from the beginning.') }),
+      el('button', { class: 'btn small', type: 'button', title: sorting ? 'The speakers stay as they were.' : 'End this run. The recording is kept and can be transcribed later.', text: 'Stop', onclick: act('transcribe/stop', {}, sorting ? 'Stopped. The speakers are as they were.' : 'Transcription stopped. The recording is kept.') })),
   ].filter(Boolean));
 }
 
@@ -2983,7 +2986,33 @@ function speakerPanel(view) {
       ? el('button', { class: 'linkish small', type: 'button', text: 'Not finished after all', onclick: () => act('labelled', { done: false }) })
       : el('button', { class: 'btn small', type: 'button', title: 'Tells nottee the names are final. The audio is then kept, compressed or deleted as chosen in Settings.', text: 'Finished labelling', onclick: () => act('labelled', { done: true }, 'Marked as labelled.') }),
   );
-  return el('section', { class: 'speakerpanel', 'aria-label': 'Speakers' }, el('h2', { text: 'Speakers' }), list, foot);
+  return el('section', { class: 'speakerpanel', 'aria-label': 'Speakers' }, el('h2', { text: 'Speakers' }), list, howMany(view), foot);
+}
+
+// "How many people spoke?": the voices of the others are sorted anew, without
+// transcribing again. Told apart are only the people on the computer's sound.
+const MOST_PEOPLE = 20;
+function howMany(view) {
+  if (!view.audio || !view.audio.system || view.audio.deletedAt || !view.whisper || !view.v2 || view.v2.state !== 'done') return null;
+  const own = view.lines.some((l) => l.track === 'mic');
+  const chosen = view.speakerCount || 0;
+  const field = el('select', { id: 'how-many' },
+    el('option', { value: '0', text: 'Let nottee find out', selected: chosen === 0 }),
+    Array.from({ length: MOST_PEOPLE }, (_, i) => el('option', { value: String(i + 1), text: String(i + 1), selected: chosen === i + 1 })));
+  return el('form', { class: 'how-many inline-form', onsubmit: async (event) => {
+    event.preventDefault();
+    const named = view.clusters.filter((c) => c.personId && c.labelSource !== 'auto').length;
+    const moved = view.movedLines > 0;
+    if ((named || moved) && !window.confirm(`Sort the voices again?\n\n${named ? 'The names you gave the speakers of this meeting are cleared, and their voices have to be named again. ' : ''}${moved ? 'Lines you moved to another speaker are sorted again too. ' : ''}The words, your checks and your highlights stay.`)) return;
+    try {
+      await ctx.api(`/api/v2/meetings/${view.id}/speakers`, { method: 'POST', body: { count: Number(field.value) } });
+      reader.editing = null;
+      await renderReader(view.id, null, true);
+    } catch (err) { ctx.toast(err.message); }
+  } },
+    el('label', { for: 'how-many', text: own ? 'How many people spoke, without you?' : 'How many people spoke?' }),
+    field,
+    el('button', { class: 'btn small', type: 'submit', title: 'Listens to the voices again and gives every line its speaker anew. The words are not changed.', text: 'Sort the voices again' }));
 }
 
 /* ---------- People ---------- */

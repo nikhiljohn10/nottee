@@ -1038,6 +1038,60 @@ v2test('transcribing again clears the confirmed names and takes their voice samp
   await waitFor(async () => (await samplesOf()).length === 0, 'the samples of the old name to be taken back');
 });
 
+v2test('the owner says how many people spoke, and the voices are sorted anew without transcribing', async () => {
+  const id = '20260307-1500-count-eeee';
+  const done = await runMeeting(id, { seconds: 30 });
+  const send = (count) => call('POST', `/api/v2/meetings/${id}/speakers`, { count });
+  const sorted = () => waitFor(async () => { const v = await view(id); return v.v2.state === 'done' ? v : null; }, 'the voices to be sorted');
+  const words = (v) => v.lines.map((l) => l.text).join(' ');
+  assert.equal(done.speakerCount, 0);
+  for (const wrong of [-1, 21, 1.5, '2', null]) assert.equal((await send(wrong)).status, 400, String(wrong));
+
+  // A check, a highlight and a name are there before.
+  const checked = done.lines.filter((l) => l.track === 'system')[1];
+  await call('POST', `/api/v2/meetings/${id}/segments/${checked.seq}/review`, { choice: 'edited', text: 'What was really said' });
+  await call('POST', `/api/v2/meetings/${id}/segments/${checked.seq}/highlight`, { kind: 'star' });
+  const named = await call('POST', `/api/v2/meetings/${id}/clusters/${done.clusters[0].id}/name`, { name: 'Gina Count' });
+  assert.equal(named.status, 200);
+  const before = await view(id);
+  const finishedAt = stored(id).whisper.finishedAt;
+
+  assert.equal((await send(1)).status, 200);
+  assert.equal((await send(2)).status, 409, 'one at a time');
+  const one = await sorted();
+  assert.equal(one.clusters.length, 1);
+  assert.equal(one.speakerCount, 1);
+  assert.equal(words(one), words(before), 'the words are the same');
+  assert.equal(stored(id).whisper.finishedAt, finishedAt, 'Whisper did not run');
+  assert.equal(stored(id).segments.find((s) => s.review).review.text, 'What was really said');
+  assert.equal(one.highlights.filter((h) => h.seq != null).length, 1);
+  assert.equal(one.undo, null, 'a name given to the old groups cannot be undone into the new ones');
+  assert.ok(one.v2.notes.some((n) => /were cleared/.test(n)));
+  assert.deepEqual(stored(id).segments.map((s) => s.id), stored(id).segments.map((_, i) => i));
+  await waitFor(async () => (await call('GET', `/api/v2/people/${named.json.person.id}/samples`)).json.samples.every((s) => s.meeting !== id), 'the samples of the old name to be taken back');
+  assert.ok(!fs.existsSync(path.join(tmp, 'data', 'audio', id, 'regroup.json')), 'nothing is left behind');
+
+  assert.equal((await send(2)).status, 200);
+  assert.equal((await sorted()).clusters.length, 2);
+  assert.equal((await send(0)).status, 200);
+  assert.equal((await sorted()).speakerCount, 0);
+
+  // Stopped, or stuck: the transcript and its speakers stay as they were.
+  const hang = path.join(tmp, 'data', 'audio', id, 'hang.test');
+  const same = stored(id);
+  for (const stop of [true, false]) {
+    fs.writeFileSync(hang, '1');
+    assert.equal((await send(1)).status, 200);
+    if (stop) assert.equal((await call('POST', `/api/v2/meetings/${id}/transcribe/stop`, {})).status, 200);
+    const after = await sorted();
+    assert.equal(after.v2.sorting, undefined);
+    assert.deepEqual(stored(id).segments, same.segments);
+    assert.deepEqual(stored(id).clusters, same.clusters);
+    if (!stop) assert.match(after.v2.error, /speakers are as they were/);
+    fs.rmSync(hang, { force: true });
+  }
+});
+
 v2test('a broken engine does not break caption capture', async () => {
   hub.v2.engine.child.kill();
   await waitFor(() => hub.v2.engine.state !== 'ready', 'the engine to be gone');
