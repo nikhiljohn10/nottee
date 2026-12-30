@@ -17,12 +17,22 @@ with what was measured and verified, are under "As built" in
   in well under a minute for a recording of ten minutes. nottee does not
   transcribe again, and the words, your checks and your highlights stay. Names
   you gave in that meeting are cleared, and nottee asks before that.
+- **"Speaker not sure".** nottee marks short lines that could be somebody else's.
+  **Listen to the next**, under the speakers, plays them one by one; answer
+  **right** or **not them** on the line.
 
 ### Changed
 - **Speakers are told apart better.** nottee now listens to every second of
   speech and finds people that the old way had put together. On two podcasts it
   found 3 of 3 people (before: 1) and 5 of 6 (before: 3); with the number given,
   6 of 6. It never finds fewer people than before.
+- **Short lines go to the right person more often.** A line of up to 2.5 seconds
+  is now also compared with the voices themselves, and a line is no longer cut in
+  the wrong place when Whisper gives no times for its words. On two podcasts that
+  the owner corrected by hand, words with the right person rose from 87% to 90%
+  and from 86% to 92%.
+- A line you gave to another speaker stays theirs when the voices are sorted
+  again or the meeting is transcribed again.
 
 ## 2.0.1 - 2026-12-28
 

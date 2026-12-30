@@ -290,6 +290,7 @@ function lines(meeting, { myName = '', dataDir = '', captions = false, raw = fal
       line.whisperText = seg.text;
       line.group = seg.track === 'mic' || seg.cluster == null ? who.name : `Speaker ${numbers.get(seg.cluster) || '?'}`;
       line.caption = shown.get(seg.id) || '';
+      line.unsure = Boolean(seg.unsure);
       line.review = review ? { choice: review.choice, at: review.at } : null;
     }
     return line;

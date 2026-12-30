@@ -661,7 +661,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const given = {
       turns: (meeting.turns || []).map((t) => ({ start: t.start, end: t.end, cut: Boolean(t.cut) })),
       lines: (meeting.segments || []).filter((s) => s.track === 'system')
-        .map((s) => ({ old: s.id, start: s.start, end: s.end, text: s.text, words: s.words || [], whole: s.whole, checked: Boolean(s.review) })),
+        .map((s) => ({ old: s.id, start: s.start, end: s.end, text: s.text, words: s.words || [], whole: s.whole, checked: Boolean(s.review || s.moved) })),
     };
     const file = path.join(audioDir(id), LINES_FILE);
     fs.writeFileSync(file, JSON.stringify(given));
@@ -702,8 +702,9 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       const lines = result.segments.map((s) => {
         const line = { track: 'system', start: s.start, end: s.end, text: s.text, words: s.words || [], cluster: s.cluster == null ? null : s.cluster };
         if (s.whole != null) line.whole = s.whole;
+        if (s.unsure) line.unsure = true;
         if (s.checked && old.has(s.old)) {
-          line.review = old.get(s.old).review;
+          if (old.get(s.old).review) line.review = old.get(s.old).review;
           old.delete(s.old);
         }
         return line;
@@ -715,10 +716,12 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         if (heir) heir.review = late.review;
         else (m.reviewArchive = m.reviewArchive || []).push({ track: 'system', start: late.start, end: late.end, ...late.review });
       }
-      m.segments = [...m.segments.filter((s) => s.track !== 'system'), ...lines]
+      const were = m.segments;
+      m.segments = [...were.filter((s) => s.track !== 'system'), ...lines]
         .sort((a, b) => a.start - b.start || (a.track < b.track ? -1 : 1))
         .map((s, i) => ({ ...s, id: i }));
       setGroups(m, result);
+      keepMoved(m, were);
       if (count) m.speakerCount = count;
       else delete m.speakerCount;
       m.matchedRev = v2view.loadPeople(store.dataDir).rev;
@@ -740,6 +743,38 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     }
     m.turns = result.turns || [];
     for (const [key, name] of Object.entries(v2view.captionHints(m))) if (m.clusters[key]) m.clusters[key].captionHint = name;
+  }
+
+  // A line the owner gave to somebody stays theirs when the speakers are made
+  // anew. The groups have other numbers then: an old group is the new one that
+  // holds most of its lines, by time. `were` are the lines from before.
+  function keepMoved(m, were) {
+    const system = (list) => list.filter((s) => s.track === 'system' && s.cluster != null);
+    const given = system(were).filter((s) => s.moved);
+    if (!given.length) return;
+    const now = system(m.segments);
+    const shared = (a, b) => Math.min(a.end, b.end) - Math.max(a.start, b.start);
+    const becameOf = (cluster) => {
+      const seconds = new Map();
+      for (const old of were) {
+        if (old.track !== 'system' || old.cluster !== cluster) continue;
+        for (const seg of now) { const s = shared(old, seg); if (s > 0) seconds.set(seg.cluster, (seconds.get(seg.cluster) || 0) + s); }
+      }
+      const [best] = [...seconds].sort((a, b) => b[1] - a[1]);
+      return best ? best[0] : null;
+    };
+    const became = new Map([...new Set(given.map((s) => s.cluster))].map((c) => [c, becameOf(c)]));
+    const kept = new Set();
+    for (const old of given) {
+      const to = became.get(old.cluster);
+      const near = (s) => Math.abs(s.start - old.start) + Math.abs(s.end - old.end);
+      const heir = m.segments.filter((s) => s.track === 'system' && !kept.has(s) && near(s) <= 1).sort((a, b) => near(a) - near(b))[0];
+      if (to == null || !heir) continue;
+      kept.add(heir);
+      heir.cluster = to;
+      heir.moved = true;
+      delete heir.unsure;
+    }
   }
 
   const NAMES_CLEARED = 'The speakers were split anew, so the names you had confirmed in this meeting were cleared. Name them again to keep their voices.';
@@ -819,13 +854,15 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       // Lines the owner checked by ear are not lost when a meeting is
       // transcribed again: a check moves to the new line that covers the same
       // moment on the same track, and the rest are kept in reviewArchive.
-      const checked = (m.segments || []).filter((s) => s.review);
+      const were = m.segments || [];
+      const checked = were.filter((s) => s.review);
       const sameTask = !m.whisper || !result.whisper || m.whisper.task === result.whisper.task;
       m.segments = result.segments.map((s) => ({
         id: s.id, track: s.track, start: s.start, end: s.end, text: s.text, words: s.words || [],
         cluster: s.cluster == null ? null : s.cluster, personId: null,
         labelSource: s.track === 'mic' ? 'self' : null,
         ...(s.whole == null ? {} : { whole: s.whole }),
+        ...(s.unsure ? { unsure: true } : {}),
       }));
       for (const old of checked) {
         const heir = sameTask && m.segments.find((s) => !s.review && s.track === old.track && Math.abs(s.start - old.start) <= 0.5 && Math.abs(s.end - old.end) <= 0.5);
@@ -842,6 +879,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       m.transcriptSource = 'whisper';
       m.matchedRev = rev;
       setGroups(m, result);   // after the lines and `whisper`: it reads them
+      keepMoved(m, were);
       placeMoments(m);
       if (result.durationMs && m.audio) m.audio.durationMs = result.durationMs;
       m.v2 = { state: 'done', error: '', notes: (result.whisper && result.whisper.notes) || [] };
@@ -1393,7 +1431,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         if (!m.clusters[String(target)]) throw fail(404, 'No such speaker in this meeting');
         seg.cluster = Number(target);
       }
-      seg.moved = true; // put here by hand, not by the speaker splitting
+      seg.moved = true; // put here (or left here) by hand, not by the speaker splitting
+      delete seg.unsure;
     });
     return created;
   }
@@ -1583,7 +1622,6 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       undo: undo.view(meeting.id),
       noSplit: noSplit(meeting),
       speakerCount: meeting.speakerCount || 0,
-      movedLines: (meeting.segments || []).filter((s) => s.moved).length,
       joinedAgain: joinedAgain(meeting.id),
       splitFrom: splits.origin(meeting),
       job: job ? { state: job.state, progress: job.progress, step: job.step, stalledS: job.stalledS || 0, attempt: job.attempt || 1 } : null,

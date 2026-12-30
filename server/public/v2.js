@@ -959,14 +959,15 @@ function textForm(view, line) {
 }
 
 // A line that belongs to another speaker of the meeting, or to a new one ('new').
-async function moveLine(seq, cluster) {
+// `same`: it is right where it is, so nottee need not ask about it any more.
+async function moveLine(seq, cluster, same = false) {
   const { id } = reader;
   try {
     await ctx.api(`/api/v2/meetings/${id}/segments/${seq}/move`, { method: 'POST', body: { cluster } });
     reader.editing = null;
     didDeed();
     await renderReader(id, null, true);
-    if (reader.id === id && deedAt()) ctx.toast('The line was moved.', { text: 'Undo', run: undoDeed });
+    if (reader.id === id && deedAt()) ctx.toast(same ? 'Noted: the speaker of this line is right.' : 'The line was moved.', { text: 'Undo', run: undoDeed });
   } catch (err) { ctx.toast(err.message); }
 }
 
@@ -978,7 +979,9 @@ function lineRow(view, line, hasAudio) {
     el('span', { text: line.speaker }),
     line.labelSource === 'auto' && el('span', { class: 'tag', title: 'Recognised by voice. Confirm or correct it in the list of speakers.', text: `voice match ${percent(line.confidence)}` }),
     line.twoVoices > 0 && el('span', { class: 'tag two', title: `Two people talk at once for ${lengthOf(line.twoVoices)} of this line. The text may mix them or miss one of them, so this line is worth checking by ear.`, text: 'two voices' }),
-    line.track === 'system' && el('button', { class: 'linkish small', type: 'button', title: 'This line belongs to someone else', text: 'not them', onclick: () => { reader.editing = editing ? null : { kind: 'move', seq: line.seq }; renderReader(view.id, null, true); } }),
+    line.unsure && el('span', { class: 'tag two unsure', title: 'This line is short, and two people here sound nearly the same in it. Listen, then press “right” or “not them”.', text: 'speaker not sure' }),
+    line.unsure && el('button', { class: 'linkish small answer', type: 'button', title: `${line.speaker} did say this`, text: 'right', onclick: () => moveLine(line.seq, line.cluster, true) }),
+    line.track === 'system' && el('button', { class: `linkish small${line.unsure ? ' answer' : ''}`, type: 'button', title: 'This line belongs to someone else', text: 'not them', onclick: () => { reader.editing = editing ? null : { kind: 'move', seq: line.seq }; renderReader(view.id, null, true); } }),
     // Shown only on a line that is trimmed away.
     hasAudio && el('button', { class: 'linkish small restore-line', type: 'button', title: 'Take this line out of the cuts. Nothing is saved until you press Save trim.', text: 'bring back', onclick: () => restoreSpan(line.start, line.end) }),
   );
@@ -2986,7 +2989,29 @@ function speakerPanel(view) {
       ? el('button', { class: 'linkish small', type: 'button', text: 'Not finished after all', onclick: () => act('labelled', { done: false }) })
       : el('button', { class: 'btn small', type: 'button', title: 'Tells nottee the names are final. The audio is then kept, compressed or deleted as chosen in Settings.', text: 'Finished labelling', onclick: () => act('labelled', { done: true }, 'Marked as labelled.') }),
   );
-  return el('section', { class: 'speakerpanel', 'aria-label': 'Speakers' }, el('h2', { text: 'Speakers' }), list, howMany(view), foot);
+  return el('section', { class: 'speakerpanel', 'aria-label': 'Speakers' }, el('h2', { text: 'Speakers' }), list, doubtful(view), howMany(view), foot);
+}
+
+// The lines that nottee could not give to anybody with certainty, one by one.
+function doubtful(view) {
+  const open = view.lines.filter((l) => l.unsure);
+  if (!open.length) return null;
+  return el('div', { class: 'doubtful inline-form' },
+    el('span', { text: `${ctx.plural(open.length, 'line')} where nottee is not sure who speaks.` }),
+    el('button', { class: 'btn small', type: 'button', id: 'next-doubt', title: 'Shows the next of these lines and plays it in a loop. Say “right” or “not them” on the line.', text: 'Listen to the next', onclick: () => nextDoubt() }));
+}
+
+let lastDoubt = { id: '', seq: -1 };
+function nextDoubt() {
+  const open = reader.view.lines.filter((l) => l.unsure);
+  if (!open.length) return;
+  const after = lastDoubt.id === reader.id ? lastDoubt.seq : -1;
+  const line = open.find((l) => l.seq > after) || open[0];
+  lastDoubt = { id: reader.id, seq: line.seq };
+  jumpToLine(line.seq, true);
+  // A very short line is played with half a second around it.
+  const around = Math.max(0, (1 - (line.end - line.start)) / 2);
+  if (master()) playLoop(`l${line.seq}`, Math.max(0, line.start - around), line.end + around);
 }
 
 // "How many people spoke?": the voices of the others are sorted anew, without
@@ -3002,8 +3027,7 @@ function howMany(view) {
   return el('form', { class: 'how-many inline-form', onsubmit: async (event) => {
     event.preventDefault();
     const named = view.clusters.filter((c) => c.personId && c.labelSource !== 'auto').length;
-    const moved = view.movedLines > 0;
-    if ((named || moved) && !window.confirm(`Sort the voices again?\n\n${named ? 'The names you gave the speakers of this meeting are cleared, and their voices have to be named again. ' : ''}${moved ? 'Lines you moved to another speaker are sorted again too. ' : ''}The words, your checks and your highlights stay.`)) return;
+    if (named && !window.confirm('Sort the voices again?\n\nThe names you gave the speakers of this meeting are cleared, and their voices have to be named again. The words, your checks, your highlights and the lines you moved stay.')) return;
     try {
       await ctx.api(`/api/v2/meetings/${view.id}/speakers`, { method: 'POST', body: { count: Number(field.value) } });
       reader.editing = null;

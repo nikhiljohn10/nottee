@@ -1092,6 +1092,41 @@ v2test('the owner says how many people spoke, and the voices are sorted anew wit
   }
 });
 
+v2test('a line the owner gave to somebody stays theirs when the voices are sorted or transcribed again', async () => {
+  const id = '20260307-1600-given-eeee';
+  const done = await runMeeting(id, { seconds: 30 });
+  assert.ok(done.lines.every((l) => typeof l.unsure === 'boolean'));
+  const system = done.lines.filter((l) => l.track === 'system');
+  const wrong = system[1];
+  const other = done.clusters.find((c) => c.id !== wrong.cluster).id;
+  assert.equal((await post(id, `segments/${wrong.seq}/move`, { cluster: other })).status, 200);
+
+  // A doubtful line is settled by saying that it is right, and that can be undone.
+  hub.store.mutate(id, (m) => { m.segments.find((s) => s.id === system[2].seq).unsure = true; });
+  const lineOf = async (seq) => (await view(id)).lines.find((l) => l.seq === seq);
+  assert.equal((await lineOf(system[2].seq)).unsure, true);
+  assert.equal((await post(id, `segments/${system[2].seq}/move`, { cluster: system[2].cluster })).status, 200);
+  assert.equal((await lineOf(system[2].seq)).unsure, false);
+  assert.equal((await post(id, 'undo')).status, 200);
+  assert.equal((await lineOf(system[2].seq)).unsure, true);
+
+  // Whom a group holds, by a line of theirs that was not touched.
+  const at = (m, line) => m.segments.find((s) => s.track === 'system' && Math.abs(s.start - line.start) < 0.3);
+  const theirs = system.find((l) => l.cluster === other && l.seq !== wrong.seq && l.seq !== system[2].seq);
+  const holds = (what) => {
+    const m = stored(id);
+    assert.equal(at(m, wrong).cluster, at(m, theirs).cluster, `${what}: the line is still the other person's`);
+    assert.equal(at(m, wrong).moved, true, what);
+  };
+  const ended = () => waitFor(async () => (await view(id)).v2.state === 'done', 'the work to end');
+  assert.equal((await post(id, 'speakers', { count: 2 })).status, 200);
+  await ended();
+  holds('sorted again');
+  assert.equal((await post(id, 'transcribe', {})).status, 200);
+  await ended();
+  holds('transcribed again');
+});
+
 v2test('a broken engine does not break caption capture', async () => {
   hub.v2.engine.child.kill();
   await waitFor(() => hub.v2.engine.state !== 'ready', 'the engine to be gone');

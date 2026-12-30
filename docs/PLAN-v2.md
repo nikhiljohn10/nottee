@@ -502,6 +502,30 @@ the two halves of one voice are was measured on pieces of the podcasts: with les
 than about a minute of speech one person can still be cut in two. Not tried on a
 real call, nor on the two real meetings used before.
 
+### Added on 30 December 2026: short lines
+
+The owner corrected who speaks in the first 2 minutes of two more podcasts: 28 of
+126 lines were moved. The voices were told apart well; the lines were not. In
+the English one all 15 wrong lines were under 1.2 seconds, in the Malayalam one 9
+of 13. Two causes: the turns are rough in quick talk, and in the Malayalam one 144
+of 321 words had no length, because Whisper's word times are poor when it
+translates, so lines were cut in the wrong place.
+
+What was added: a line is not cut at a word without a length, nor for a piece
+under 0.3 seconds; and `placing.py` compares each line of up to 2.5 seconds
+with a profile of each voice, made from where nobody else speaks.
+
+| Words with the right person | English (284 words) | Malayalam (321 words) |
+| --- | --- | --- |
+| 2.1.0 before this | 87% | 86% |
+| Lines cut better | 87% | 87% |
+| And compared with the voices | 90% | 92% |
+
+12 of 68 and 5 of 48 lines are then still wrong, and 18 and 5 are marked as not
+sure; 8 and 2 of the wrong ones are among the marked. Making the voice profiles
+from the owner's corrections changed nothing. Limits: the values were chosen on
+these lines, and a line the owner did not move is taken as right.
+
 ### Added on 23 December 2026: trimming in a waveform editor
 
 The owner asked for a way to trim a recording: the wait at the start, the end,

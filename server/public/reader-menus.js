@@ -234,6 +234,7 @@ function finalLine(view, line) {
     ] },
     { text: 'Mark as', off: view.whisper ? '' : 'This meeting has no transcript yet.', items: markItems(line.highlight ? line.highlight.kind : null, (kind) => r.markLine(line.seq, kind, line.highlight ? line.highlight.note : ''), Boolean(line.highlight)) },
     line.highlight && { text: line.highlight.note ? 'Change the note' : 'Add a note', run: () => r.noteLine(line.seq) },
+    line.unsure && { text: `Yes, ${short(line.speaker)} said this`, run: () => r.moveLine(line.seq, line.cluster, true) },
     { text: 'Said by', off: line.track === 'system' ? '' : 'This line is on your own track.', items: [
       ...others.map((c) => ({ text: short(c.name, 40), run: () => r.moveLine(line.seq, c.id) })),
       '-',

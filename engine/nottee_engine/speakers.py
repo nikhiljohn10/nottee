@@ -6,7 +6,7 @@ import os
 
 import numpy as np
 
-from . import voices
+from . import placing, voices
 from .common import TARGET_RATE, embedding_model, segmentation_model, stub_mode
 from .transcriber import speech_regions
 
@@ -154,6 +154,10 @@ class Speakers:
         least = max(1, sum(1 for s in talked.values() if s >= REGROUP_SMALL_S))
         labels = voices.find_groups(np.stack(vectors), least) if vectors else None
         return by_turns if labels is None else voices.cut_turns(turns, places, labels)
+
+    def place(self, audio: np.ndarray, turns: list[dict], lines: list[dict], progress=None) -> list[dict]:
+        """Short lines go to the voice they sound like (placing.py)."""
+        return placing.place(audio, turns, lines, self.embed, progress)
 
     def cluster_samples(self, audio: np.ndarray, turns: list[dict]) -> dict[int, list[dict]]:
         """A few voice samples per speaker: the longest turns, each with its

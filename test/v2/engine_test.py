@@ -1213,6 +1213,71 @@ class VoiceGroupTests(unittest.TestCase):
         self.assertEqual(sum(t["end"] - t["start"] for t in out), 16.5)
 
 
+class PlacingTests(unittest.TestCase):
+    """Short lines go to the voice they sound like (placing.py). The sound here
+    is a number for each person, and the "embedding" reads it back."""
+
+    RATE = 16000
+
+    def meeting(self, spans, seconds=40):
+        audio = np.zeros(seconds * self.RATE, dtype=np.float32)
+        for start, end, person in spans:
+            audio[int(start * self.RATE) : int(end * self.RATE)] = person
+        return audio
+
+    @staticmethod
+    def embed(piece):
+        # As many parts of each voice as there is of each person in the piece.
+        out = np.array([np.mean(piece == person) for person in (1, 2, 3)], dtype=np.float32)
+        norm = float(np.linalg.norm(out))
+        return out / norm if norm else None
+
+    def place(self, audio, lines, turns=None):
+        from nottee_engine import placing
+
+        turns = turns or [{"start": 0.0, "end": 10.0, "speaker": 0}, {"start": 10.0, "end": 20.0, "speaker": 1}]
+        return placing.place(audio, turns, lines, self.embed)
+
+    def test_a_short_line_goes_to_the_voice_and_a_long_one_stays(self):
+        audio = self.meeting([(0, 10, 1), (10, 20, 2), (4, 5, 2), (6, 9, 2)])
+        out = self.place(
+            audio,
+            [
+                {"start": 4.0, "end": 5.0, "cluster": 0},
+                {"start": 1.0, "end": 2.0, "cluster": 0},
+                {"start": 6.0, "end": 9.0, "cluster": 0},
+            ],
+        )
+        self.assertEqual([s["cluster"] for s in out], [1, 0, 0])
+        self.assertFalse(any(s.get("unsure") for s in out))
+
+    def test_a_line_that_fits_two_people_stays_and_is_marked(self):
+        audio = self.meeting([(0, 10, 1), (10, 20, 2), (4.4, 5, 2)])
+        [line] = self.place(audio, [{"start": 4.0, "end": 5.0, "cluster": 0}])
+        self.assertEqual((line["cluster"], line["unsure"]), (0, True))
+
+    def test_a_profile_comes_from_where_nobody_else_speaks(self):
+        from nottee_engine import placing
+
+        audio = self.meeting([(0, 10, 1), (10, 20, 2)])
+        turns = [
+            {"start": 0.0, "end": 14.0, "speaker": 0},
+            {"start": 10.0, "end": 20.0, "speaker": 1},
+            {"start": 2.0, "end": 2.4, "speaker": 2},
+        ]
+        known = placing.profiles(audio, turns, self.embed)
+        self.assertEqual(sorted(known), [0, 1], "a voice never heard alone has no profile")
+        self.assertAlmostEqual(float(known[0][0]), 1.0, places=5)
+        self.assertAlmostEqual(float(known[1][1]), 1.0, places=5)
+
+    def test_nothing_changes_with_one_person_or_without_a_group(self):
+        audio = self.meeting([(0, 20, 1)])
+        lines = [{"start": 1.0, "end": 2.0, "cluster": 0}]
+        self.assertEqual(self.place(audio, lines, [{"start": 0.0, "end": 20.0, "speaker": 0}]), lines)
+        lines = [{"start": 30.0, "end": 31.0, "cluster": None}]
+        self.assertEqual(self.place(self.meeting([(0, 10, 1), (10, 20, 2)]), lines), lines)
+
+
 class SortAgainTests(unittest.TestCase):
     """The voices sorted anew without Whisper (regroup.py)."""
 
@@ -1365,6 +1430,16 @@ class PipelineTests(unittest.TestCase):
     def test_lines_without_words_or_speakers(self):
         segment = {"start": 1.0, "end": 2.0, "text": "hello", "words": []}
         self.assertIsNone(pipeline.split_by_speaker(segment, [])[0]["cluster"])
+        # Words without a length say nothing about where they were spoken.
+        both = [{"start": 0.0, "end": 2.0, "speaker": 4}, {"start": 2.0, "end": 3.0, "speaker": 5}]
+        words = [{"start": 0.1, "end": 1.9, "word": " a"}] + [{"start": 2.5, "end": 2.5, "word": " b"}] * 3
+        flat = {"start": 0.1, "end": 2.5, "text": "a b b b", "words": words}
+        self.assertEqual([p["cluster"] for p in pipeline.split_by_speaker(flat, both)], [4])
+        # Nor is a fifth of a second cut off as somebody else's.
+        words = [{"start": i * 0.5, "end": i * 0.5 + 0.5, "word": " a"} for i in range(4)]
+        words += [{"start": 2.0 + i * 0.1, "end": 2.1 + i * 0.1, "word": " b"} for i in range(2)]
+        brief = {"start": 0.0, "end": 2.2, "text": "a a a a b b", "words": words}
+        self.assertEqual([p["cluster"] for p in pipeline.split_by_speaker(brief, both)], [4])
         turns = [{"start": 0.0, "end": 3.0, "speaker": 4}]
         self.assertEqual(pipeline.split_by_speaker(segment, turns)[0]["cluster"], 4)
         far = {"start": 20.0, "end": 21.0, "text": "late", "words": []}

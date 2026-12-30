@@ -124,7 +124,8 @@ engine/nottee_engine/   the engine: api.py (loopback HTTP, token), recorder.py,
                     audio_io.py (WASAPI and fake devices), echo.py, transcriber.py,
                     speakers.py, people.py, pipeline.py (one process per transcription),
                     voices.py (who is who, from every second of speech), regroup.py
-                    (sorts the voices again without transcribing),
+                    (sorts the voices again without transcribing), placing.py (whose
+                    line it is, by its own voice),
                     overlap.py (where two people talk at once), clip.py (export
                     of a part of a recording), tracks.py (writing, joining and
                     cutting tracks without loss), splitter.py (one recording
@@ -135,7 +136,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (89 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (93 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -616,6 +617,8 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
 - The new speaker grouping (`voices.py`) on a real call, and on the two real
   meetings that lie on the first PC: it must not find worse groups there. It was
   measured on two podcasts only, and one person alone only on pieces of them.
+- Short lines given by their own voice (`placing.py`): measured on the first 2
+  minutes of two podcasts, which is also where its values were chosen.
 - Release 2.0, phase 6: splitting a real meeting in the app's window. The sound
   of the 88-minute meeting was split on a copy (every sample the same); the
   whole feature ran on simulated meetings only. Leaving and joining a real
@@ -915,6 +918,15 @@ could read it before.
   scripts for that are in `test/voices`, which is private and in no commit:
   never add it to git, and never describe the owner's recordings in public files
   beyond their numbers.
+- **Whose line it is.** `placing.py` compares each line of up to 2.5 seconds with
+  the voices and overrules the turns only when somebody else is much nearer
+  (`CLEAR`). The values were measured on lines the owner corrected (in
+  `test/voices`): change them only with `place_check.py` there. `segment.unsure`
+  marks a line that could be somebody else's; the owner's answer (`moveSegment()`,
+  also for "right") takes it away. `segment.moved` is the owner's word: `keepMoved()`
+  carries it over when the voices are sorted or the meeting is transcribed again.
+  Never cut a line at a word without a length: Whisper gives many such words
+  when it translates.
 - **"How many people spoke?"** is `meeting.speakerCount` (people on the
   computer's sound, without the owner), written only by `sortVoices()` in
   `server/v2.js`. It runs `regroup.py` as a job of the engine, without Whisper.

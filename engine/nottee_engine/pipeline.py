@@ -43,6 +43,10 @@ def emit(progress: float, step: str) -> None:
     print(json.dumps({"progress": round(float(progress), 3), "step": step}), flush=True)
 
 
+WORD_S = 0.03  # a word shorter than this has no real time
+PIECE_S = 0.3  # a piece of a line shorter than this is not cut off
+
+
 def split_by_speaker(segment: dict, turns: list[dict]) -> list[dict]:
     """Cut one Whisper line where the speaker changes, using word times."""
 
@@ -64,7 +68,11 @@ def split_by_speaker(segment: dict, turns: list[dict]) -> list[dict]:
         return [dict(segment, cluster=None)]
     if len(words) < 2:
         return [dict(segment, cluster=speaker_at(segment["start"], segment["end"]))]
-    labels = [speaker_at(w["start"], w["end"]) for w in words]
+    # When Whisper translates, it often gives a word no length: then its place
+    # is not known, and it must not be a reason to cut the line.
+    labels = [speaker_at(w["start"], w["end"]) if w["end"] - w["start"] >= WORD_S else None for w in words]
+    if all(label is None for label in labels):
+        return [dict(segment, cluster=speaker_at(segment["start"], segment["end"]))]
     # A word without a speaker belongs to its neighbour.
     for i, label in enumerate(labels):
         if label is None:
@@ -79,12 +87,16 @@ def split_by_speaker(segment: dict, turns: list[dict]) -> list[dict]:
             groups[-1].append(i)
         else:
             groups.append([i])
-    # One stray word is not a speaker change.
+
+    # One stray word is not a speaker change, nor is a moment.
+    def stray(group: list[int]) -> bool:
+        return len(group) < 2 or words[group[-1]]["end"] - words[group[0]]["start"] < PIECE_S
+
     merged: list[list[int]] = []
     for group in groups:
-        if merged and len(group) < 2:
+        if merged and stray(group):
             merged[-1].extend(group)
-        elif merged and len(merged[-1]) < 2:
+        elif merged and stray(merged[-1]):
             merged[-1].extend(group)
             for i in merged[-1]:
                 labels[i] = labels[group[0]]
@@ -430,11 +442,16 @@ def process(job: dict) -> dict:
     save_clusters(folder, samples)
 
     segments = []
+    system: list[dict] = []
     # `whole` says which pieces were one line of Whisper's, so that sorting the
     # voices anew (regroup.py) can put them together again.
     for whole, seg in enumerate(raw.get("system", [])):
         for part in split_by_speaker(seg, turns):
-            segments.append({"track": "system", **part, "whole": whole})
+            system.append({"track": "system", **part, "whole": whole})
+    if system and "system" in tracks:
+        emit(0.96, "Listening to the short lines")
+        system = speakers.place(tracks["system"], turns, system)
+    segments += system
     for seg in raw.get("mic", []):
         segments.append({"track": "mic", **seg, "cluster": None})
     segments.sort(key=lambda s: (s["start"], s["track"]))

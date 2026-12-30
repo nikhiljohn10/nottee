@@ -85,7 +85,10 @@ def process(job: dict) -> dict:
     turns = speakers.group(audio, turns, job.get("speakers"), lambda p: emit(0.45 + 0.4 * p, "Grouping the voices"))
     emit(0.86, "Taking voice samples")
     samples = speakers.cluster_samples(audio, turns)
-    segments = new_lines(given["lines"], turns)
+    emit(0.90, "Listening to the short lines")
+    segments = speakers.place(
+        audio, turns, new_lines(given["lines"], turns), lambda p: emit(0.90 + 0.05 * p, "Listening to the short lines")
+    )
     emit(0.95, "Comparing voices with the people you named")
     save_clusters(folder, samples)
     people = People(Path(job["peopleDir"])) if job.get("peopleDir") else None
