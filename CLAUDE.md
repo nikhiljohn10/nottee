@@ -87,6 +87,7 @@ mcp/server.js       stdio MCP server: list_meetings, search_transcripts, get_tra
                     list_highlights, save_minutes_draft
 test/hub.test.js    node:test suite
 test/e2e/           Playwright runner and the simulated Meet page; menus.js for the menus,
+                    versions.js for the texts of several models,
                     split.js for splitting a recording (needs engine/.venv)
 server/private.js   closes nottee's folder in the profile to other accounts
 server/log.js       a log file that starts again at 1 MB (engine-setup.log)
@@ -110,6 +111,7 @@ server/undo.js      undo for names and lines, in memory; the voices' part is kee
                     put_back() in people.py
 server/import.js    a sound file becomes a meeting; importer.py in the engine decodes it
 server/split.js     one recording becomes several meetings, and back; what a push does afterwards
+server/versions.js  one transcript for each model: the files of those not shown, the change
 server/models.js    the models: which are here, the download of a larger one, the choice;
                     its window is server/public/models.js
 server/zip.js       a ZIP file from a few texts (several meetings exported at once)
@@ -139,7 +141,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (95 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (96 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -620,6 +622,8 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
 - The new speaker grouping (`voices.py`) on a real call, and on the two real
   meetings that lie on the first PC: it must not find worse groups there. It was
   measured on two podcasts only, and one person alone only on pieces of them.
+- Changing between the texts of two models on a real recording, with the real models
+  (stand-in models and a made-up meeting in a browser only).
 - Short lines given by their own voice (`placing.py`): measured on the first 2
   minutes of two podcasts, which is also where its values were chosen.
 - Release 2.0, phase 6: splitting a real meeting in the app's window. The sound
@@ -931,6 +935,17 @@ could read it before.
   carries it over when the voices are sorted or the meeting is transcribed again.
   Never cut a line at a word without a length: Whisper gives many such words
   when it translates.
+- **One text for each model** (`server/versions.js`, the owner asked for it on
+  31 December 2026). The meeting's record holds the text that is shown, and
+  everything reads that one. The others are `version.<model>-<task>.json` in the
+  meeting's audio folder, with `clusters.<model>-<task>.npz` and `.json`, and
+  `meeting.versions` lists them. A field of the record that belongs to a text and
+  not to the recording must be added to `FIELDS` there. Highlights, cuts, moments,
+  overlaps and minutes belong to the recording. `park()` sets the voice samples
+  aside before a run writes new ones; every way a run can fail must end in
+  `backToOldVoices()`. Only the text that is shown has samples in the library:
+  `showVersion()` takes those of the one it leaves back. Deleting or joining a
+  person reaches the hidden texts too. The parts of a split get the shown text only.
 - **The choice of a model** is `config.engine.model`; `server/models.js` lists,
   downloads, chooses and removes. Only a Whisper model can be chosen. The voice
   model is fixed: with another one every stored voiceprint would be worthless.

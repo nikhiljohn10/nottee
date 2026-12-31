@@ -597,7 +597,35 @@ function buildReader(view) {
 
 function textPanel(view) {
   reader.shownTab = meet.tabOf(view.texts, reader.tab);
-  return meet.textPanel({ texts: view.texts, tab: reader.shownTab, pick: pickText, body: () => textBody(view, reader.shownTab) });
+  return meet.textPanel({ texts: view.texts, tab: reader.shownTab, pick: pickText, above: reader.shownTab === 'captions' ? null : versionPicker(view), body: () => textBody(view, reader.shownTab) });
+}
+
+// Which model's text is shown, when more than one wrote a text of this meeting.
+const versionName = (v) => `Whisper ${v.model}, ${v.task === 'translate' ? 'in English' : 'as spoken'}`;
+function versionPicker(view) {
+  if (!view.versions || view.versions.length < 2) return '';
+  const ready = Boolean(view.v2 && ['done', 'error'].includes(view.v2.state));
+  const list = [...view.versions].sort((a, b) => (versionName(a) < versionName(b) ? -1 : 1));
+  const field = el('select', { class: 'btn small', id: 'which-version', disabled: !ready }, list.map((v) => el('option', { value: v.key, selected: Boolean(v.shown), text: `${versionName(v)} (${ctx.plural(v.lines, 'line')})` })));
+  const shown = list.find((v) => v.shown).key;
+  field.addEventListener('change', async () => {
+    if (typingLine() && !window.confirm('The text you are typing is not saved. Leave it?')) { field.value = shown; return; }
+    field.disabled = true;
+    try {
+      await ctx.api(`/api/v2/meetings/${view.id}/version`, { method: 'POST', body: { key: field.value } });
+      reader.editing = null;
+      if (reader.reviewing) stopReview();
+      await renderReader(view.id, null, true);
+      const again = document.getElementById('which-version');
+      if (again) again.focus({ preventScroll: true });
+    } catch (err) {
+      field.value = shown;
+      field.disabled = false;
+      ctx.toast(err.message);
+    }
+  });
+  return el('div', { class: 'which-version', title: 'Each text has its own speakers, names and checks. The text you choose is the one that is searched, exported and shared.' },
+    el('label', { for: 'which-version', text: 'Text by' }), field);
 }
 
 // The lines of a text, for "Find in this meeting".
@@ -1042,17 +1070,28 @@ function transcribeForm(view) {
   // Only a computer with more than one model has something to choose.
   const here = ((status && status.models && status.models.list) || []).filter((m) => m.there);
   const model = here.length > 1 && el('select', { id: 're-model' }, here.map((m) => el('option', { value: m.id, text: `Whisper ${m.id}`, selected: m.id === status.models.used })));
+  // One text for each model and way of writing: the same again replaces it.
+  const replaces = el('p', { class: 'hint', role: 'status' });
+  const say = () => {
+    const name = model ? model.value : status && status.models && status.models.used;
+    const have = view.versions && view.versions.length ? view.versions : view.whisper ? [{ model: view.whisper.model, task: view.whisper.task }] : [];
+    const same = have.find((v) => v.model === name && v.task === task.value);
+    replaces.textContent = !have.length ? '' : same ? `This replaces the text by ${versionName(same)}.` : 'The text you have now is kept. You can change between them above the text.';
+  };
+  for (const one of [task, model]) if (one) one.addEventListener('change', say);
+  say();
   return el('form', { class: 'panel', onsubmit: async (event) => {
     event.preventDefault();
     try {
       await ctx.api(`/api/v2/meetings/${view.id}/transcribe`, { method: 'POST', body: { language: language.value, task: task.value, model: model ? model.value : undefined } });
       reader.editing = null;
-      ctx.toast('Transcribing again. Speaker names of this meeting are set anew.');
+      ctx.toast('Transcribing again.');
       await renderReader(view.id, null, true);
     } catch (err) { ctx.toast(err.message); }
   } },
     el('h2', { text: 'Transcribe again' }),
-    el('p', { class: 'hint', text: 'Runs Whisper on the recording once more. The speakers of this meeting are worked out anew, so names you gave here have to be confirmed again; people you already named are recognised by voice. Lines you gave to a speaker stay theirs where the new text has a line in the same place; another model often has not.' }),
+    el('p', { class: 'hint', text: 'Runs Whisper on the recording once more. The speakers of the new text are worked out anew, so names you gave have to be confirmed again; people you already named are recognised by voice. Lines you gave to a speaker stay theirs where the new text has a line in the same place; another model often has not.' }),
+    replaces,
     el('div', { class: 'field' }, el('label', { for: 're-language', text: 'Language spoken' }), language),
     el('div', { class: 'field' }, el('label', { for: 're-task', text: 'Write the transcript' }), task),
     model && el('div', { class: 'field' }, el('label', { for: 're-model', text: 'Model, for this meeting' }), model),

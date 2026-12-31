@@ -140,6 +140,7 @@ export function draw() {
     el('div', { class: 'split-tools' }, button('Split at the playhead', () => { if (addBorder(r.currentTime())) changed(); else ctx.toast('Move the playhead to where the next meeting begins.'); })),
     parts.length > 1 && el('ol', { class: 'split-list' }, parts.map(partRow)),
     minutes && parts.length > 1 && el('div', { class: 'field' }, el('label', { for: 'split-minutes', text: 'The minutes go to' }), which),
+    (view.versions || []).length > 1 && el('p', { class: 'hint', text: 'The parts get the text that is shown now. The texts by other models stay with the whole recording in the trash folder.' }),
     parts.some((p) => !p.keep) && el('p', { class: 'hint', text: 'A part you do not keep is only in the whole recording in the trash folder.' }),
     view.drive && view.drive.link && el('p', { class: 'hint', text: 'The transcript that is already in Google Drive stays there as it is.' }),
     el('div', { class: 'formrow' }, go, button('Cancel', close, '', 'btn')),

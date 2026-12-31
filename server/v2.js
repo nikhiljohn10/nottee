@@ -19,6 +19,7 @@ const { createLog } = require('./log');
 const { createImport } = require('./import.js');
 const { createModels } = require('./models.js');
 const { createUndo } = require('./undo.js');
+const { createVersions, keyOf, about: aboutText } = require('./versions.js');
 const { createSplit } = require('./split.js');
 const v2view = require('./v2view');
 const format = require('./format');
@@ -150,6 +151,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     libraryRev: () => v2view.loadPeople(store.dataDir).rev,
     changed: (id) => rematch(id),
   });
+
+  const versions = createVersions({ audioDir: (id) => audioDir(id) });
 
   const imports = createImport({
     store, mutate, call: (...args) => call(...args), ready: () => ready(),
@@ -585,6 +588,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         jobs.delete(id);
         console.error(`[nottee] ${id}: ${err.stack || err.message}`);
         if (job.sorting) { keepSpeakers(id, `The voices could not be sorted anew: ${err.message}`); continue; }
+        backToOldVoices(id);
         try {
           mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: `The transcript could not be stored: ${err.message} The recording is kept: press "Transcribe again" to run it once more.` }; });
         } catch (again) {
@@ -638,6 +642,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       hints: hintsFor(meeting),
       speakers: meeting.speakerCount || undefined,
     };
+    // The run writes new voice samples; those of the text that is there stay.
+    versions.park(id, meeting);
     const info = await call('POST', '/jobs', spec);
     jobs.set(id, { jobId: info.id, state: info.state, progress: info.progress, step: info.step, stalledS: 0, attempt: options.attempt || 1 });
     mutate(id, (m) => {
@@ -800,6 +806,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     return lost ? [`${lost} ${lost === 1 ? 'line' : 'lines'} you had given to a speaker could not be found again in the new text. Look through the short lines once more.`] : [];
   }
 
+  const NAMES_STAY = 'This is a new text with speakers of its own. The names you had confirmed stay with the text you had before; choose it above the text to see it again. Name the speakers here too to keep their voices.';
   const NAMES_CLEARED = 'The speakers were split anew, so the names you had confirmed in this meeting were cleared. Name them again to keep their voices.';
   const confirmedIn = (meeting) => Object.entries((meeting && meeting.clusters) || {}).filter(([, c]) => confirmed(c)).map(([key, c]) => ({ cluster: Number(key), personId: c.personId }));
   // The voice samples that names on the old groups gave to people go with
@@ -809,6 +816,12 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       call('POST', '/unlabel', { meetingId: id, cluster: label.cluster, personId: label.personId })
         .catch((err) => console.error(`[nottee] ${id}: the voice samples of an earlier name could not be taken back: ${err.message}`));
     }
+  }
+
+  // A transcription that brought nothing may have written voice samples. They
+  // would not fit the text that is still there.
+  function backToOldVoices(id) {
+    try { versions.unpark(id, store.get(id)); } catch (err) { console.error(`[nottee] ${id}: the voice samples could not be put back: ${err.message}`); }
   }
 
   // Stop the transcription of a meeting. The recording is not touched and can
@@ -830,6 +843,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       } catch { /* the engine no longer knows the job: nothing to stop */ }
     }
     if (job && job.sorting) keepSpeakers(id, '');
+    else if (job) backToOldVoices(id);
     if (!quiet) {
       mutate(id, (m) => {
         if (!m.v2 || (m.v2.state !== 'transcribing' && m.v2.state !== 'recorded')) return false;
@@ -853,6 +867,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       });
       return;
     }
+    backToOldVoices(id);
     mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: `${error}${retry ? ' That was the second try. The recording is kept: press "Transcribe again" to run it once more.' : ''}` }; });
   }
 
@@ -862,24 +877,36 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     try {
       result = JSON.parse(fs.readFileSync(path.join(audioDir(id), 'result.json'), 'utf8'));
     } catch (err) {
+      backToOldVoices(id);
       mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: `The transcription result could not be read: ${err.message}` }; });
       return;
     }
     if (!result.ok) {
+      backToOldVoices(id);
       mutate(id, (m) => { m.v2 = { ...(m.v2 || {}), state: 'error', error: result.error || 'The transcription failed.' }; });
       return;
     }
     undo.forget(id);
     const rev = v2view.loadPeople(store.dataDir).rev;
     // The speaker groups are made anew, so the names on the old groups go.
-    const dropped = confirmedIn(store.get(id));
+    const before = store.get(id);
+    const dropped = confirmedIn(before);
+    // The text of another model is kept as it is (versions.js). An earlier
+    // text of this same model is replaced, whether it is shown or not.
+    const key = keyOf(result.whisper);
+    const shown = v2view.hasTranscript(before) && keyOf(before.whisper) ? aboutText(before.whisper, before.segments.length) : null;
+    const stays = Boolean(shown && key && shown.key !== key);
+    const replaced = versions.load(before, key);
+    if (stays) versions.keep(before);
     mutate(id, (m) => {
       // Lines the owner checked by ear are not lost when a meeting is
       // transcribed again: a check moves to the new line that covers the same
       // moment on the same track, and the rest are kept in reviewArchive.
+      // What stays with a text that is kept needs no archive.
       const were = m.segments || [];
-      const checked = were.filter((s) => s.review);
+      const earlier = (replaced && replaced.segments) || [];
       const sameTask = !m.whisper || !result.whisper || m.whisper.task === result.whisper.task;
+      const checked = [...earlier.map((s) => [s, true, true]), ...were.map((s) => [s, sameTask, !stays])].filter(([s]) => s.review);
       m.segments = result.segments.map((s) => ({
         id: s.id, track: s.track, start: s.start, end: s.end, text: s.text, words: s.words || [],
         cluster: s.cluster == null ? null : s.cluster, personId: null,
@@ -887,10 +914,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         ...(s.whole == null ? {} : { whole: s.whole }),
         ...(s.unsure ? { unsure: true } : {}),
       }));
-      for (const old of checked) {
-        const heir = sameTask && m.segments.find((s) => !s.review && s.track === old.track && Math.abs(s.start - old.start) <= 0.5 && Math.abs(s.end - old.end) <= 0.5);
+      for (const [old, fits, archive] of checked) {
+        const heir = fits && m.segments.find((s) => !s.review && s.track === old.track && Math.abs(s.start - old.start) <= 0.5 && Math.abs(s.end - old.end) <= 0.5);
         if (heir) heir.review = old.review;
-        else (m.reviewArchive = m.reviewArchive || []).push({ track: old.track, start: old.start, end: old.end, ...old.review });
+        else if (archive) (m.reviewArchive = m.reviewArchive || []).push({ track: old.track, start: old.start, end: old.end, ...old.review });
       }
       // Where two of the others talk at once. A missing list means "not
       // known" (the search failed), which is not the same as an empty one.
@@ -902,13 +929,65 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       m.transcriptSource = 'whisper';
       m.matchedRev = rev;
       setGroups(m, result);   // after the lines and `whisper`: it reads them
-      const about = keepMoved(m, were);
+      const lostLines = keepMoved(m, earlier.some((s) => s.moved) ? earlier : were);
+      const list = versions.relist(m, stays ? shown : null, key);
+      if (list.length) m.versions = list;
+      else delete m.versions;
       placeMoments(m);
       if (result.durationMs && m.audio) m.audio.durationMs = result.durationMs;
-      m.v2 = { state: 'done', error: '', notes: [...((result.whisper && result.whisper.notes) || []), ...about] };
-      if (dropped.length) m.v2.notes = [...m.v2.notes, NAMES_CLEARED];
+      m.v2 = { state: 'done', error: '', notes: [...((result.whisper && result.whisper.notes) || []), ...lostLines] };
+      if (dropped.length) m.v2.notes = [...m.v2.notes, stays ? NAMES_STAY : NAMES_CLEARED];
     });
+    // Of a text that is kept, the samples that were set aside are part.
+    if (!stays && shown) versions.drop(id, shown.key);
+    if (key) versions.drop(id, key);
     takeBackSamples(id, dropped);
+    onTranscribed(id);
+  }
+
+  // The owner chose the text another model wrote. The names given in a text
+  // go with it: the people have the voice samples of the text that is shown.
+  let switching = false;
+  async function showVersion(id, key) {
+    const meeting = store.get(id);
+    if (!meeting) throw fail(404, 'Meeting not found');
+    const state = (meeting.v2 && meeting.v2.state) || '';
+    if (switching || recording.id === id || jobs.has(id) || settleTimers.has(id) || splits.running() || !v2view.hasTranscript(meeting) || !['done', 'error'].includes(state)) throw fail(409, 'Wait until the transcript is there.');
+    const next = versions.load(meeting, key);
+    if (!next) throw fail(404, 'This meeting has no such text, or its file cannot be read.');
+    const leaving = confirmedIn(meeting);
+    switching = true;
+    try {
+      if (leaving.length || confirmedIn(next).length) await ready();
+      // Nothing waits from here to the end of the change.
+      const now = store.get(id);
+      if (!now || jobs.has(id)) throw fail(409, 'Wait until the transcript is there.');
+      const { people } = v2view.loadPeople(store.dataDir);
+      const done = versions.swap(now, key, (version, list) => mutate(id, (m) => {
+        versions.apply(m, version);
+        m.versions = list;
+        for (const c of Object.values(m.clusters || {})) {
+          // Deleted while this text lay in the trash folder.
+          if (c.personId && !people.has(c.personId)) Object.assign(c, { personId: null, labelSource: null, confidence: 0 });
+          if (c.suggestion && !people.has(c.suggestion.personId)) c.suggestion = null;
+        }
+        m.matchedRev = -1;
+        m.v2 = { state: 'done', error: '', notes: Array.isArray(version.notes) ? version.notes : [] };
+        // The days until the sound may be deleted are counted from now on.
+        if (version.labelled) m.v2.labelledAt = new Date().toISOString();
+      }));
+      if (!done) throw fail(404, 'The file of this text cannot be read.');
+      undo.forget(id);
+      try {
+        for (const label of leaving) await call('POST', '/unlabel', { meetingId: id, cluster: label.cluster, personId: label.personId });
+        for (const label of confirmedIn(store.get(id))) await call('POST', '/label', { dir: audioDir(id), meetingId: id, cluster: label.cluster, personId: label.personId, kind: 'manual' });
+      } catch (err) {
+        console.error(`[nottee] ${id}: the voice samples did not follow the change of the text: ${err.message}`);
+      }
+    } finally {
+      switching = false;
+    }
+    await rematch(id);
     onTranscribed(id);
   }
 
@@ -1484,9 +1563,16 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     // Each meeting also holds samples of its speakers, next to its sound.
     const voices = [];
     for (const { id } of store.list()) {
-      const { clusters } = store.get(id) || {};
-      const mine = Object.keys(clusters || {}).filter((key) => clusters[key].personId === personId).map(Number);
-      if (mine.length && fs.existsSync(audioDir(id))) voices.push({ dir: audioDir(id), clusters: mine });
+      const meeting = store.get(id);
+      if (!meeting || !fs.existsSync(audioDir(id))) continue;
+      const add = (clusters, version) => {
+        const mine = Object.keys(clusters || {}).filter((key) => clusters[key].personId === personId).map(Number);
+        if (mine.length) voices.push({ dir: audioDir(id), clusters: mine, version });
+      };
+      add(meeting.clusters);
+      const aside = versions.parked(id, meeting);
+      if (aside) add(meeting.clusters, aside);
+      versions.each(meeting, (version, key) => { add(version.clusters, key); return false; });
     }
     await call('POST', `/people/${encodeURIComponent(personId)}/delete`, { voices });
     scrubPerson(personId, null);
@@ -1503,13 +1589,11 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   function scrubPerson(personId, replacement) {
     for (const summary of store.list()) {
       const meeting = store.get(summary.id);
-      if (!meeting || !meeting.clusters) continue;
-      const used = Object.values(meeting.clusters).some((c) => c.personId === personId || (c.suggestion && c.suggestion.personId === personId) || (c.rejected || []).includes(personId))
-        || (meeting.segments || []).some((s) => s.personId === personId);
-      // (lines are refreshed from their groups after the change)
-      if (!used) continue;
-      mutate(summary.id, (m) => {
-        for (const c of Object.values(m.clusters)) {
+      if (!meeting) continue;
+      const isUsed = (text) => Object.values(text.clusters || {}).some((c) => c.personId === personId || (c.suggestion && c.suggestion.personId === personId) || (c.rejected || []).includes(personId))
+        || (text.segments || []).some((s) => s.personId === personId);
+      const scrub = (text) => {
+        for (const c of Object.values(text.clusters || {})) {
           if (c.personId === personId) {
             c.personId = replacement;
             if (!replacement) { c.labelSource = null; c.confidence = 0; }
@@ -1517,6 +1601,18 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
           if (c.suggestion && c.suggestion.personId === personId) c.suggestion = replacement ? { ...c.suggestion, personId: replacement } : null;
           c.rejected = (c.rejected || []).filter((p) => p !== personId);
         }
+      };
+      versions.each(meeting, (version) => {
+        if (!isUsed(version)) return false;
+        scrub(version);
+        denormalize(version);
+        if (!replacement) version.labelled = false;
+        return true;
+      });
+      // (lines are refreshed from their groups after the change)
+      if (!meeting.clusters || !isUsed(meeting)) continue;
+      mutate(summary.id, (m) => {
+        scrub(m);
         m.matchedRev = -1;
         if (!replacement && m.v2) delete m.v2.labelledAt;
       });
@@ -1638,6 +1734,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       audio: meeting.audio || null,
       whisper: meeting.whisper || null,
       whisperOptions: meeting.whisperOptions || null,
+      // One for each model that wrote a text; empty when there is only one.
+      versions: versions.view(meeting),
       echo: meeting.echo || null,
       cuts: v2view.cutsOf(meeting),
       // Where two of the others talk at once; null while that is not known.
@@ -2152,6 +2250,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         if (b.restart === true) await stopTranscription(id, { quiet: true });
         const info = await queueTranscription(id, { language: b.language, task: b.task, keepOriginal: b.keepOriginal, model: b.model });
         return send(res, 200, { ok: true, job: info });
+      }
+      if (parts[2] === 'version' && method === 'POST') {
+        await showVersion(id, String((await body()).key || ''));
+        return send(res, 200, { ok: true });
       }
       if (parts[2] === 'speakers' && method === 'POST') {
         const info = await sortVoices(id, (await body()).count);

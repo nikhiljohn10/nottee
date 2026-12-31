@@ -961,6 +961,17 @@ class PeopleTests(unittest.TestCase):
         pipeline.forget_clusters(self.folder, [1])
         self.assertFalse((self.folder / "clusters.npz").exists())
 
+    def test_forgetting_a_speaker_of_a_text_that_is_not_shown(self):
+        one = [{"start": 1.0, "end": 4.0, "embedding": voice(0)[0]}]
+        two = [{"start": 5.0, "end": 9.0, "embedding": voice(1)[0]}]
+        pipeline.save_clusters(self.folder, {0: one, 1: two})
+        for ext in ("npz", "json"):
+            shutil.copyfile(self.folder / f"clusters.{ext}", self.folder / f"clusters.large-v3-translate.{ext}")
+        pipeline.forget_clusters(self.folder, [0], "large-v3-translate")
+        with np.load(self.folder / "clusters.large-v3-translate.npz") as data:
+            self.assertEqual(data.files, ["c1"])
+        self.assertEqual(len(pipeline.load_cluster(self.folder, 0)[0]), 1)  # the text that is shown
+
     def test_deleting_a_person_removes_a_leftover_temporary_voice_file(self):
         alice = self.people.create("Alice")
         bob = self.people.create("Bob")

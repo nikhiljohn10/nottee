@@ -363,7 +363,10 @@ class Engine:
             # First the samples in the meetings: when one of them cannot be
             # written the person is still there, and deleting can be repeated.
             for one in body.get("voices", []):
-                pipeline.forget_clusters(self.inside_data(one["dir"]), one["clusters"])
+                version = str(one.get("version") or "")
+                if version and not re.fullmatch(r"[A-Za-z0-9]+([._-][A-Za-z0-9]+)*", version):
+                    raise ValueError("No such text")
+                pipeline.forget_clusters(self.inside_data(one["dir"]), one["clusters"], version)
             people.delete(parts[1])
             return {"ok": True}
 

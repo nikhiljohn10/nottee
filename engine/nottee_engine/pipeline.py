@@ -265,23 +265,25 @@ def merge_clusters(folder: Path, source: int, target: int) -> None:
     write_json_atomic(folder / "clusters.json", refs)
 
 
-def forget_clusters(folder: Path, clusters: list[int]) -> None:
+def forget_clusters(folder: Path, clusters: list[int], version: str = "") -> None:
     """Somebody was deleted: the voice samples of the speakers that carried
-    their name go too."""
-    path = folder / "clusters.npz"
+    their name go too. `version` names a text of the meeting that is not shown
+    (server/versions.js); its samples have a file of their own."""
+    name = f"clusters.{version}" if version else "clusters"
+    path = folder / f"{name}.npz"
     gone = {int(c) for c in clusters}
     if path.is_file():
         with np.load(path, allow_pickle=False) as data:
             arrays = {k: data[k] for k in data.files if k not in {f"c{c}" for c in gone}}
         if arrays:
-            tmp = path.with_name("clusters.tmp.npz")
+            tmp = path.with_name(f"{name}.tmp.npz")
             np.savez(tmp, **arrays)
             os.replace(tmp, path)
         else:
             path.unlink()
-    refs = read_json(folder / "clusters.json", None)
+    refs = read_json(folder / f"{name}.json", None)
     if refs is not None:
-        write_json_atomic(folder / "clusters.json", {k: v for k, v in refs.items() if int(k) not in gone})
+        write_json_atomic(folder / f"{name}.json", {k: v for k, v in refs.items() if int(k) not in gone})
 
 
 def match_clusters(folder: Path, people: People, rejected: dict | None = None) -> dict:

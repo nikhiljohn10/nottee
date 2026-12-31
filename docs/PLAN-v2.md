@@ -548,6 +548,24 @@ The owner chooses in the Models window (`server/models.js`,
 `server/public/models.js`). Large-v3-turbo is not offered: it was not made for
 translating, which is what nottee does by default.
 
+### Added on 31 December 2026: one text for each model
+
+Until now a meeting had one transcript, and transcribing it with another model
+threw the old one away. Now each model, and each way of writing (in English, as
+spoken), keeps its own. `server/versions.js` holds the texts that are not shown as
+files next to the sound; "Text by" above the text changes between them.
+
+- They are files because a transcript is large: about 1 MB of JSON for ten minutes,
+  written anew at every change of the record.
+- The names given in a text go with it. The voice library holds the samples of the
+  shown text only, so a wrong name in one text can still be taken back completely.
+- A text that was marked as labelled starts its days until the sound may be deleted
+  anew when it is shown again.
+- A run that fails now also puts the voice samples back that belong to the text
+  that is still there. Before, such a run could leave samples of another grouping.
+- Verified with stand-in models (`test/v2.test.js`) and in a real browser on a
+  made-up meeting (`test/e2e/versions.js`). Not tried on a real recording.
+
 ### Added on 23 December 2026: trimming in a waveform editor
 
 The owner asked for a way to trim a recording: the wait at the start, the end,

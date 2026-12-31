@@ -151,7 +151,7 @@ export const tabOf = (texts, picked) => picked || (texts && texts.has[0]) || 'fi
 
 // What the text panel holds. `body` makes the nodes for a text that exists;
 // a text that is missing says why.
-export function textPanel({ texts, tab, pick, body }) {
+export function textPanel({ texts, tab, pick, body, above = null }) {
   const move = (event) => {
     const at = TEXTS.findIndex(([id]) => id === tab);
     const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: TEXTS.length - 1 }[event.key];
@@ -170,6 +170,7 @@ export function textPanel({ texts, tab, pick, body }) {
       el('button', { class: 'linkish small', type: 'button', title: 'Find words in the texts of this meeting (Ctrl+F)', text: 'Find', onclick: () => find.show() }),
       el('button', { class: 'meet-fold linkish small', type: 'button', title: 'Hide the text and give the recording the whole width', text: 'Hide', onclick: () => fold(true) })),
     find.bar(),
+    above || '',
     el('div', { class: 'meet-text-body', id: 'meet-text-body', role: 'tabpanel', 'aria-labelledby': `text-tab-${tab}`, tabindex: '-1' },
       texts.has.includes(tab) ? body() : el('p', { class: 'no-text', text: texts.why[tab] || 'This meeting does not have this text.' })),
   ];

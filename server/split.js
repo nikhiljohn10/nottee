@@ -55,7 +55,7 @@ function takePart(meeting, parts, index, { id, withMinutes, samples = {}, tracks
   const clipped = (list) => (list || []).filter((one) => Math.min(one.end, part.end) - Math.max(one.start, part.start) > 0.001).map(moved);
 
   const out = JSON.parse(JSON.stringify(meeting));
-  for (const key of ['drive', 'mdFile', 'mirrorFile', 'splitFrom', 'minutes', 'minutesDraft', 'speakerCount']) delete out[key];
+  for (const key of ['drive', 'mdFile', 'mirrorFile', 'splitFrom', 'minutes', 'minutesDraft', 'speakerCount', 'versions']) delete out[key];
   Object.assign(out, { id, title: part.title, titleEdited: true, startedAt: time(part.start), endedAt: time(part.end), status: 'ended', updatedAt: new Date().toISOString() });
 
   const spans = new Map(v2view.captionSpans(meeting).map((s) => [s.entry, s]));

@@ -22,6 +22,11 @@ with what was measured and verified, are under "As built" in
   it needs. Whisper large-v2 and large-v3 (3.1 GB each) are downloaded only when
   you press the button; a download can be paused, and a model removed again.
   "Transcribe again" offers the models you have, for that meeting only.
+- **Every model keeps its text.** Transcribing a meeting again with another model,
+  or in the other way of writing (in English, as spoken), no longer replaces the
+  text you have. Choose between them with **Text by**, above the text. Each has its
+  own speakers, names and checks; the one you choose is searched, exported and
+  shared. The same model again replaces its own text, and nottee says so before.
 - Buttons for the extension in the stores of Chrome, Edge and Firefox, now that all
   three have it.
 - **"Speaker not sure".** nottee marks short lines that could be somebody else's.

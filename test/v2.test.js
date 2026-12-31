@@ -435,6 +435,85 @@ v2test('a manual recording works without a Meet tab and can be transcribed again
   assert.equal(redone.whisper.language, 'ml');
 });
 
+v2test('each model keeps its text: changing between them brings back the lines, the names and the voice samples', async () => {
+  const id = '20260302-1100-text-aaaa';
+  const before = await runMeeting(id, { captions: false });
+  const folder = path.join(tmp, 'data', 'audio', id);
+  const files = () => fs.readdirSync(folder).filter((f) => /^(version|clusters)\./.test(f)).sort();
+  const samples = () => fs.readFileSync(path.join(folder, 'clusters.json'), 'utf8');
+  const people = async () => (await call('GET', '/api/v2/people')).json.people;
+  const heard = async (name) => ((await people()).find((p) => p.name === name) || {}).sampleCount;
+  const again = async (task) => {
+    const sent = await call('POST', `/api/v2/meetings/${id}/transcribe`, { task });
+    assert.equal(sent.status, 200, JSON.stringify(sent.json));
+    return waitFor(async () => { const v = await view(id); return v.v2.state === 'done' && !v.job ? v : null; }, `the text by ${task}`);
+  };
+  const choose = (key) => call('POST', `/api/v2/meetings/${id}/version`, { key });
+  assert.deepEqual(before.versions, [], 'with one text there is nothing to choose');
+
+  // Work on the first text: a name, a checked line, a line given to somebody.
+  const speaker = before.clusters[0];
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/clusters/${speaker.id}/name`, { name: 'Version Person' })).status, 200);
+  const line = before.lines[0];
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/segments/${line.seq}/review`, { choice: 'edited', text: 'Typed into the first text' })).status, 200);
+  const first = stored(id);
+  const firstSamples = samples();
+  const count = await heard('Version Person');
+  assert.ok(count > 0);
+
+  // A second text: the first is kept as it was, and its names left the library.
+  const second = await again('transcribe');
+  assert.match(second.lines[0].text, /^spoken line/);
+  const [now, other] = second.versions;
+  assert.equal(second.versions.length, 2);
+  assert.ok(now.shown && now.task === 'transcribe' && other.task === 'translate' && !other.shown);
+  assert.equal(other.lines, before.lines.length);
+  assert.ok(second.v2.notes.some((n) => /stay with the text you had before/.test(n)));
+  assert.equal(stored(id).reviewArchive, undefined, 'a check that stays with its text is not archived');
+  await waitFor(async () => (await heard('Version Person')) === 0, 'the samples to be taken back');
+  assert.ok(files().includes(`version.${other.key}.json`));
+
+  // Back to the first: lines, name, check and samples are those of before.
+  assert.equal((await choose(other.key)).status, 200);
+  const back = await view(id);
+  assert.equal(back.lines[0].text, 'Typed into the first text');
+  assert.equal(back.clusters.find((c) => c.id === speaker.id).name, 'Version Person');
+  assert.deepEqual(stored(id).segments, first.segments);
+  assert.equal(samples(), firstSamples);
+  assert.equal(await heard('Version Person'), count);
+  assert.match(fs.readFileSync(path.join(tmp, 'data', 'transcripts', stored(id).mdFile), 'utf8'), /Typed into the first text/);
+  assert.ok(files().includes(`version.${now.key}.json`) && !files().includes(`version.${other.key}.json`));
+
+  // What does not exist, or is no plain name, is refused and changes nothing.
+  for (const key of [other.key, 'large-v3-translate', '../../meetings/x-translate', '']) assert.equal((await choose(key)).status, 404, key);
+
+  // The same way of writing again replaces that text; the other one stays.
+  const third = await again('translate');
+  assert.deepEqual(third.versions.map((v) => v.key), [other.key, now.key]);
+  assert.equal(third.lines[0].text, 'Typed into the first text', 'a check moves to the new line');
+
+  // A person who is deleted leaves every text, also one that is not shown.
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/clusters/${third.clusters[0].id}/name`, { name: 'Version Person' })).status, 200);
+  assert.equal((await choose(now.key)).status, 200);
+  const hidden = `clusters.${other.key}.json`;
+  const key = String(third.clusters[0].id);
+  assert.ok(JSON.parse(fs.readFileSync(path.join(folder, hidden), 'utf8'))[key]);
+  const { id: personId } = (await people()).find((p) => p.name === 'Version Person');
+  assert.equal((await call('DELETE', `/api/v2/people/${personId}`)).status, 200);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(folder, hidden), 'utf8'))[key], undefined, 'their voice samples are gone there too');
+  assert.ok(!fs.readFileSync(path.join(folder, `version.${other.key}.json`), 'utf8').includes(personId));
+
+  // A run that dies leaves the text and its voice samples as they were.
+  const kept = samples();
+  fs.writeFileSync(path.join(folder, 'crash.test'), '2');
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/transcribe`, { task: 'translate' })).status, 200);
+  await waitFor(async () => { const v = await view(id); return v.v2.state === 'error' && !v.job; }, 'the run to fail twice');
+  assert.equal(samples(), kept);
+  assert.ok(!files().includes(`clusters.${now.key}.json`), 'nothing set aside is left over');
+  assert.equal((await choose(other.key)).status, 200);
+  assert.equal((await view(id)).v2.state, 'done');
+});
+
 v2test('Meet captions are shown with the transcript, and a line can be checked by ear', async () => {
   const id = first.id;
   const before = await view(id);
