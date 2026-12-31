@@ -7,6 +7,7 @@
 import { menuFor } from './menu.js';
 import * as meet from './meet.js';
 import * as find from './find.js';
+import * as words from './words.js';
 
 let ctx;
 let r; // readerTools
@@ -91,6 +92,7 @@ function selectionMenu(spans) {
     { text: 'Zoom to the selection', run: r.zoomToSelection },
     '-',
     { text: lines.length ? `Copy its text (${ctx.plural(lines.length, 'line')})` : 'Copy its text', key: 'Ctrl+C', off: none, run: r.copyPicked },
+    { text: 'Edit who says these words…', off: several || (r.view().whisper ? '' : 'This meeting has no transcript yet.'), run: r.editWords },
     { text: 'Mark its lines', off: none || (r.view().whisper ? '' : 'This meeting has no transcript yet.'), items: markItems(undefined, r.markPickedLines, lines.some((l) => l.highlight)) },
     { text: 'Export it as audio', items: audioItems('selection') },
     { text: 'Make this part a meeting of its own…', off: several || r.view().noSplit, run: r.splitHere },
@@ -240,6 +242,7 @@ function finalLine(view, line) {
       '-',
       { text: 'Someone not in the list', run: () => r.moveLine(line.seq, 'new') },
     ] },
+    { text: 'More than one person speaks…', off: silent || (line.track === 'system' ? '' : 'This line is on your own track.'), run: () => words.start({ a: line.start, b: Math.max(line.end, line.start + 0.05) }) },
     '-',
     { text: 'Select on the waveform', off: silent, run: () => r.pickLine(line.seq) },
     { text: 'Export its audio', off: silent, items: [['mp3', 'MP3'], ['flac', 'FLAC, lossless']].map(([kind, text]) => ({ text, run: () => r.exportAudio({ what: 'selection', kind, spans: [{ start: body.a, end: body.b }] }) })) },
@@ -298,6 +301,7 @@ export function init(context, tools) {
   r = tools;
   menuFor('canvas.wave', waveMenu);
   menuFor('canvas.wave-over', overviewMenu);
+  menuFor('.we-stage', (stage, event) => words.menuAt(event.target));
   menuFor('.sp-chips .chip', chipMenu);
   menuFor('.speakers > li', speakerRowMenu);
   menuFor('.script .line', lineMenu);

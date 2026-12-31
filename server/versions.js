@@ -14,7 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const FIELDS = ['segments', 'clusters', 'turns', 'original', 'whisper', 'echo', 'speakerCount'];
+const FIELDS = ['segments', 'clusters', 'turns', 'original', 'whisper', 'echo', 'speakerCount', 'missed'];
 const VOICES = ['npz', 'json'];
 // Part of a file name, and it can come from a backup somebody else wrote.
 const KEY = /^[A-Za-z0-9]+([._-][A-Za-z0-9]+)*-(translate|transcribe)$/;

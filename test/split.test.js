@@ -127,3 +127,36 @@ test('a journal that says nonsense moves and removes nothing', (t) => {
   assert.equal(fs.readFileSync(at('audio', ID, 'system.flac'), 'utf8'), 'the sound');
   assert.ok(fs.existsSync(at('meetings', `${ID}.json`)));
 });
+
+test('a recording that is no longer played can be moved', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nottee-played-'));
+  Object.assign(process.env, {
+    NOTTEE_PORT: '4383', NOTTEE_DATA_DIR: path.join(dir, 'data'), NOTTEE_CONFIG: path.join(dir, 'config.json'), NOTTEE_CONNECTOR_QUIET: '1',
+    NOTTEE_ENGINE_PYTHON: path.join(dir, 'none', 'python.exe'), NOTTEE_SETUP_CMD: path.join(dir, 'none', 'setup.cmd'),
+  });
+  const { createHub } = require('../server/index.js');
+  const hub = createHub();
+  await new Promise((done) => hub.server.listen(4383, '127.0.0.1', done));
+  t.after(async () => { await hub.close(); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
+  const folder = path.join(dir, 'data', 'audio', ID);
+  hub.store.write({
+    id: ID, platform: 'google-meet', title: 'Played', status: 'ended', createdAt: iso(0), startedAt: iso(0), updatedAt: iso(9), endedAt: iso(9), entries: [], speakerAliases: {},
+    audio: { startedAt: iso(0), mic: null, system: 'system.flac', format: 'flac', durationMs: 9000, warnings: [] },
+  });
+  fs.mkdirSync(folder, { recursive: true });
+  // Larger than what the network takes in one go, so that the hub is still reading.
+  fs.writeFileSync(path.join(folder, 'system.flac'), Buffer.alloc(40e6));
+  for (const headers of [{}, { Range: 'bytes=1000-' }]) {
+    const leave = new AbortController();
+    const answer = await fetch(`http://127.0.0.1:4383/api/v2/meetings/${ID}/audio/system`, { headers: { 'X-Nottee-Key': hub.key, ...headers }, signal: leave.signal });
+    assert.ok(answer.ok);
+    await answer.body.getReader().read();
+    leave.abort();
+  }
+  let moved = false;
+  for (let i = 0; i < 20 && !moved; i += 1) {
+    await new Promise((done) => { setTimeout(done, 100); });
+    try { fs.renameSync(folder, `${folder}.moved`); moved = true; } catch (err) { if (!['EPERM', 'EBUSY', 'EACCES'].includes(err.code)) throw err; }
+  }
+  assert.ok(moved, 'the hub still holds the sound file after the page let go of it');
+});

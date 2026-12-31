@@ -102,6 +102,7 @@ public sealed partial class MainWindow : Window
             if (message.RootElement.TryGetProperty("drawn", out _)) { PageDrawn("page drawn"); return; }
             if (message.RootElement.TryGetProperty("mini", out _)) { _app.ShowStrip(); return; }
             if (message.RootElement.TryGetProperty("theme", out var theme)) { UseTheme(theme.GetString() ?? ""); return; }
+            if (message.RootElement.TryGetProperty("panel", out var panel) && panel.GetBoolean() != _panel) { _panel = !_panel; PaintButtons(); }
             if (!message.RootElement.TryGetProperty("clicks", out var clicks) || clicks.GetArrayLength() > 20) return;
             var places = new List<RectInt32>();
             foreach (var r in clicks.EnumerateArray()) places.Add(new RectInt32(r[0].GetInt32(), r[1].GetInt32(), r[2].GetInt32(), r[3].GetInt32()));
@@ -167,15 +168,7 @@ public sealed partial class MainWindow : Window
         Dwm(34, contrast ? WindowsDecides : Bgr(line));         // DWMWA_BORDER_COLOR
         Dwm(35, contrast ? WindowsDecides : Bgr(paper));        // DWMWA_CAPTION_COLOR
         Dwm(36, contrast ? WindowsDecides : Bgr(text));         // DWMWA_TEXT_COLOR
-        var bar = AppWindow.TitleBar;
-        if (bar.ExtendsContentIntoTitleBar)
-        {
-            Windows.UI.Color? Own(int rgb) => contrast ? null : Rgb(rgb);
-            bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Own(paper);
-            bar.ButtonForegroundColor = bar.ButtonHoverForegroundColor = bar.ButtonPressedForegroundColor = Own(dark ? 0xe8ecf4 : 0x1b2233);
-            bar.ButtonInactiveForegroundColor = Own(dark ? 0x98a3b8 : 0x5f6b85);
-            bar.ButtonHoverBackgroundColor = bar.ButtonPressedBackgroundColor = Own(line);
-        }
+        PaintButtons();
         // The same colour behind the page, so nothing flashes while it loads.
         var under = Rgb(paper);
         Web.DefaultBackgroundColor = under;
@@ -185,6 +178,23 @@ public sealed partial class MainWindow : Window
         SplashText.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Rgb(dark ? 0x98a3b8 : 0x5f6b85));
         if (contrast) Notice.ClearValue(Microsoft.UI.Xaml.Controls.Panel.BackgroundProperty);
         else Notice.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(under);
+    }
+
+    // The window's three buttons, in the colour of what the page shows under
+    // them: the page itself (--paper), or the text of a meeting (--surface).
+    private bool _panel;
+
+    private void PaintButtons()
+    {
+        var bar = AppWindow.TitleBar;
+        if (!bar.ExtendsContentIntoTitleBar) return;
+        var contrast = new Windows.UI.ViewManagement.AccessibilitySettings().HighContrast;
+        Windows.UI.Color? Own(int rgb) => contrast ? null : Rgb(rgb);
+        var under = _panel ? (_dark ? 0x1a1f2a : 0xffffff) : (_dark ? 0x12151c : 0xf3f5f8);
+        bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Own(under);
+        bar.ButtonForegroundColor = bar.ButtonHoverForegroundColor = bar.ButtonPressedForegroundColor = Own(_dark ? 0xe8ecf4 : 0x1b2233);
+        bar.ButtonInactiveForegroundColor = Own(_dark ? 0x98a3b8 : 0x5f6b85);
+        bar.ButtonHoverBackgroundColor = bar.ButtonPressedBackgroundColor = Own(_dark ? 0x2c3444 : 0xd9dee8);
     }
 
     private const int WindowsDecides = -1;   // DWMWA_COLOR_DEFAULT

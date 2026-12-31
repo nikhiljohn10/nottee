@@ -29,6 +29,24 @@ with what was measured and verified, are under "As built" in
   shared. The same model again replaces its own text, and nottee says so before.
 - Buttons for the extension in the stores of Chrome, Edge and Firefox, now that all
   three have it.
+- **Edit transcript: move words to whoever said them.** The recording is shown
+  zoomed in, with every word under its sound and one track for each speaker. Drag
+  across words to select them, then up or down to another speaker, or press the
+  speaker's number. Move as much as you like and press **Save** once: the lines
+  are cut accordingly. It is under the waveform and in the right-click menus, and
+  Undo takes all of it back.
+- **A second pass for what Whisper skipped.** Where somebody speaks and no words
+  were written, nottee listens twice more. When both times say nearly the same, the
+  words are added and marked "second pass"; otherwise they are only offered to you.
+  On by default with an NVIDIA graphics card, off without one; Settings, Recording
+  has the choice. On one podcast of 9 minutes in Malayalam it added 12 passages.
+- **Add missing words in "Edit transcript".** Parts without words are framed; the
+  button at the top goes from one to the next. Take a suggestion, press **Listen
+  again**, or type what is said. Lines you added are marked and stay when the
+  meeting is transcribed again, unless the new text has words there itself.
+- **Your corrections teach nottee the voices.** Words or a line you give to a
+  speaker becomes a sample of that voice, and leaves the samples of the speaker
+  who had it. When the speaker has a name, later meetings are compared with it.
 - **"Speaker not sure".** nottee marks short lines that could be somebody else's.
   **Listen to the next**, under the speakers, plays them one by one; answer
   **right** or **not them** on the line.
@@ -48,6 +66,18 @@ with what was measured and verified, are under "As built" in
 - A line you gave to another speaker stays theirs when the voices are sorted
   again or the meeting is transcribed again. If the new text has no line in that
   place, nottee says how many it could not find.
+- The box that shows how far a transcription is no longer touches the buttons
+  above it or, in a small window, the recording below it.
+
+### Fixed
+- The panel with the text of a meeting reaches the top of the window, and the window's
+  three buttons have its colour.
+- The lists of choices open at their field again. With a larger text size in Windows
+  they opened far to the right of it.
+- Undoing several changes of names and lines one after the other could stop half-way.
+- Splitting or deleting a meeting after listening to it no longer fails with
+  "The recording is in use by another program": nottee kept the sound file open
+  when you stopped listening half-way.
 
 ## 2.0.1 - 2026-12-28
 

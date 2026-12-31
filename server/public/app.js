@@ -19,6 +19,7 @@ import * as meet from './meet.js';
 import * as find from './find.js';
 import * as importer from './import.js';
 import * as split from './split.js';
+import * as words from './words.js';
 import { init as initMinutes, minutesSection } from './minutes.js';
 
 
@@ -701,6 +702,7 @@ function renderSettings(saved) {
     h('div', { class: 'fields' },
       field('myName', 'Your name', 'Written instead of “You”.', text('myName', s.myName)),
       spoken && spoken.main),
+      spoken && spoken.second,
     h('details', {}, h('summary', { text: 'More choices' }),
       spoken && spoken.more,
       field('stale', 'Close a meeting after this many silent minutes', 'For when the browser crashes during a meeting.', h('input', { id: 'stale', type: 'number', min: '1', max: '240', value: String(s.staleMinutes) }))),
@@ -1215,6 +1217,7 @@ menu.menuFor('.people .person', personMenu);
 menu.menuFor('.act-list > li', actionMenu);
 readerMenus.init(context, v2.readerTools);
 split.init(context, v2.readerTools);
+words.init(context, v2.readerTools);
 // Another set of colours: the open meeting is drawn with it.
 let painted = colors.inUse();
 window.addEventListener('nottee-look', () => {

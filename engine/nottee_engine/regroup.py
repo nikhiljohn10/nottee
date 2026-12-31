@@ -64,7 +64,8 @@ def new_lines(lines: list[dict], turns: list[dict]) -> list[dict]:
             who = split_by_speaker({**line, "words": []}, turns)[0]["cluster"]
             out.append({**line, "cluster": who})
         else:
-            out += [{**part, "whole": line.get("whole")} for part in split_by_speaker(line, turns)]
+            kept = {"whole": line.get("whole"), **({"second": True} if line.get("second") else {})}
+            out += [{**part, **kept} for part in split_by_speaker(line, turns)]
     return out
 
 

@@ -140,6 +140,28 @@ class Transcriber:
             "respelled": respell(out, hints),
         }
 
+    def hear(self, audio: np.ndarray, language: str | None, task: str) -> list[dict]:
+        """The words in one short part. Speech is known to be there, so nothing
+        is left out as silence (second.py decides what to believe)."""
+        if stub_mode():
+            return [word for line in _stub_transcribe(audio, task) for word in line["words"]]
+        self.load()
+        segments, _ = self.model.transcribe(
+            audio,
+            task=task,
+            language=language,
+            multilingual=language is None,
+            beam_size=5,
+            vad_filter=False,
+            condition_on_previous_text=False,
+            word_timestamps=True,
+        )
+        return [
+            {"start": round(float(w.start), 2), "end": round(float(w.end), 2), "word": w.word}
+            for segment in segments
+            for w in (segment.words or [])
+        ]
+
 
 WORD = re.compile(r"[A-Za-z]+")
 SENTENCE_END = ".?!"

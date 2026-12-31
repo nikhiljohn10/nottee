@@ -64,7 +64,8 @@ engine\.venv\Scripts\python.exe -m unittest test.v2.engine_test   # engine unit 
   `NOTTEE_JOB_STALL_S` and `NOTTEE_JOB_SILENT_S` (when a transcription counts
   as stuck). In stand-in mode a file `hang.test` holding a number in a
   meeting's audio folder makes that many transcription runs get stuck, and
-  `crash.test` makes that many die with an exit code and no message.
+  `crash.test` makes that many die with an exit code and no message; `skip.test`
+  makes Whisper miss the line with that number.
   `NOTTEE_ENGINE_LOG=1` prints the engine's log. Test audio is made from
   Windows' built-in voices by `test/v2/make-speech.ps1` and `make_meeting.py`.
 
@@ -111,6 +112,8 @@ server/undo.js      undo for names and lines, in memory; the voices' part is kee
                     put_back() in people.py
 server/import.js    a sound file becomes a meeting; importer.py in the engine decodes it
 server/split.js     one recording becomes several meetings, and back; what a push does afterwards
+server/give.js      who says which words: cuts the lines, moves the turns; its editor is
+                    server/public/words.js, its voice samples teach.py in the engine
 server/versions.js  one transcript for each model: the files of those not shown, the change
 server/models.js    the models: which are here, the download of a larger one, the choice;
                     its window is server/public/models.js
@@ -129,7 +132,9 @@ engine/nottee_engine/   the engine: api.py (loopback HTTP, token), recorder.py,
                     audio_io.py (WASAPI and fake devices), echo.py, transcriber.py,
                     speakers.py, people.py, pipeline.py (one process per transcription),
                     voices.py (who is who, from every second of speech), regroup.py
-                    (sorts the voices again without transcribing), placing.py (whose
+                    (sorts the voices again without transcribing), teach.py (voice samples
+                    follow the owner's corrections), second.py (hears the parts without
+                    words again), placing.py (whose
                     line it is, by its own voice),
                     overlap.py (where two people talk at once), clip.py (export
                     of a part of a recording), tracks.py (writing, joining and
@@ -141,7 +146,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (96 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (109 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -449,9 +454,10 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   720 pixel rule in `app.css` belong together: the app always shows the list
   next to the page. The logo, the menu and the recording box are never hidden,
   at any width (the e2e checks it).
-- `PaintFrame()` in `MainWindow.xaml.cs` repeats four colours of `app.css`
-  (`--paper`, `--ink`, `--muted`, `--line`) for the window's buttons and border.
-  Change them in both places.
+- `PaintFrame()` and `PaintButtons()` in `MainWindow.xaml.cs` repeat five colours of `app.css`
+  (`--paper`, `--surface`, `--ink`, `--muted`, `--line`) for the window's buttons and border.
+  Change them in both places. The buttons take the colour of what the page shows
+  under them: `frame.js` says whether that is the panel with the text (`panel`).
 - **The strip** (`MiniWindow.cs`) is a second window with the hub's page
   `mini.html`; the big window is only hidden, so nothing typed in it is lost.
   `FollowRecording()` in `App.xaml.cs` decides once for each recording. It must
@@ -622,6 +628,11 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
 - The new speaker grouping (`voices.py`) on a real call, and on the two real
   meetings that lie on the first PC: it must not find worse groups there. It was
   measured on two podcasts only, and one person alone only on pieces of them.
+- The second pass on a real call, and how long it takes on the GTX 1080 Ti and without an
+  NVIDIA card. It ran on copies of two podcasts; nobody has checked the added words by ear.
+- Edit transcript, and the lists of choices, in the app's window at another text size, and
+  Edit transcript on a real recording with its sound: tried in a browser only, on made-up
+  meetings and with the word times of two podcasts.
 - Changing between the texts of two models on a real recording, with the real models
   (stand-in models and a made-up meeting in a browser only).
 - Short lines given by their own voice (`placing.py`): measured on the first 2
@@ -935,6 +946,37 @@ could read it before.
   carries it over when the voices are sorted or the meeting is transcribed again.
   Never cut a line at a word without a length: Whisper gives many such words
   when it translates.
+- **Edit transcript** (`server/public/words.js`, `server/give.js`; the owner designed it on
+  31 December 2026). Every word lies under its sound, one track for each speaker; words
+  move only up and down, and nothing is stored before one Save. `assign()` checks
+  everything before it changes the record, cuts lines only between words and never
+  changes a word. A line whose text the owner corrected is one piece. A new speaker made
+  by hand is never recognised as somebody who is in that meeting (`newGroup()`). What is
+  not saved is kept while another page is open. `measure()` keeps a word at its sound:
+  its values were measured on two podcasts, change them only with a measurement. Only
+  the words in view are elements; keep it so (a meeting has more than 10,000).
+- **The second pass** (`second.py`, the owner asked for it on 31 December 2026). A part
+  where somebody speaks and no word is near is heard alone and with 4 seconds around
+  it. Only what both say nearly the same is added (`segment.second`); the rest is
+  `meeting.missed`, shown in Edit transcript and nowhere else. Whisper invents sentences
+  where it understands nothing, so never add more than that: `SAME` and `LEAST_WORDS`
+  were measured on 70 parts, change them only with a measurement. `config.engine.secondPass`
+  is null until the owner chooses, and then follows the graphics card (`secondPass()` in
+  `server/v2.js`). The rule for a skipped part is in two places, `skipped()` there and
+  `gaps()` in `server/give.js`: keep them the same.
+- **Words the owner added** are lines with `added` (and `moved`), written only by `assign()`.
+  They belong to the recording: `keepAdded()` takes them into a new text, unless that has
+  words of its own there; then they go to `meeting.reviewArchive`. "Listen again"
+  (`listenAgain()`) stores nothing and never runs while something is recorded or transcribed.
+- **Corrections teach the voices.** `learn()` in `server/v2.js` lets the voice samples
+  follow moved words and lines: not from less than 1 second (0.6 when nothing else is
+  known of that speaker), not where two people talk. A correction stands also when the
+  engine is not there. Measured on 84 corrected lines of two podcasts: it did no harm,
+  and those lines were right before too (83 of 84), so do not claim that it makes
+  nottee better at them.
+- **The lists of choices are drawn by the page** (`appearance: base-select` in `app.css`).
+  The system's list is a window that WebView2 puts in the wrong place when the text size
+  in Windows is not 100%. Do not go back to it.
 - **One text for each model** (`server/versions.js`, the owner asked for it on
   31 December 2026). The meeting's record holds the text that is shown, and
   everything reads that one. The others are `version.<model>-<task>.json` in the

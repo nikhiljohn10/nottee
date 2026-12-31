@@ -10,7 +10,7 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nottee-versions-'));
-const PORT = 4386;
+const PORT = 4392;
 const HUB = `http://127.0.0.1:${PORT}`;
 const ID = '20261220-1700-abc-defg-hij-text';
 const FOLDER = path.join(tmp, 'data', 'audio', ID);
@@ -86,8 +86,55 @@ const meeting = {
     const box = await field.boundingBox();
     assert.ok(box && box.x >= 0 && box.x + box.width <= 840, 'the choice fits into the smallest window');
     await shot('versions-small');
+
+    // The box about a transcription has room above it, and so has the reason of one that failed.
+    let phase = { state: 'transcribing', error: '', notes: [] };
+    await page.route(`**/api/v2/meetings/${ID}`, async (route) => {
+      const answer = await route.fetch();
+      await route.fulfill({ response: answer, json: { ...await answer.json(), v2: phase } });
+    });
+    for (const [state, box, width, height] of [['transcribing', '#reader-job', 1280, 720], ['transcribing', '#reader-job', 840, 560], ['error', '#meet-top > .banner.warn', 1280, 720]]) {
+      phase = { state, error: state === 'error' ? 'The graphics card ran out of memory.' : '', notes: [] };
+      await page.setViewportSize({ width, height });
+      await page.reload();
+      await page.waitForSelector(box);
+      const gap = await page.evaluate((to) => document.querySelector(to).getBoundingClientRect().top - document.querySelector('#meet-top .actions').getBoundingClientRect().bottom, box);
+      assert.ok(gap >= 8, `${state} at ${width} px: ${gap} px between the buttons and the box`);
+      const under = await page.evaluate((to) => document.querySelector('.wave-box').getBoundingClientRect().top - document.querySelector(to).getBoundingClientRect().bottom, box);
+      assert.ok(under >= 8, `${state} at ${width} px: ${under} px between the box and the recording`);
+      await shot(`versions-${state}-${width}`);
+    }
+    step('the box about a transcription keeps its distance from the buttons and the recording');
     assert.deepEqual(errors, []);
     step('nothing broke on the page');
+
+    // In the app's window: the panel with the text reaches the top, and the app is
+    // told so, because it paints the window's buttons (a stand-in for the app here).
+    const own = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+    await own.addInitScript(() => {
+      window.told = [];
+      window.chrome = Object.assign(window.chrome || {}, { webview: {
+        postMessage: (m) => window.told.push(m),
+        addEventListener: (type, answer) => setTimeout(() => answer({ data: { height: 48, right: 144 } }), 100),
+      } });
+    });
+    const app = await own.newPage();
+    app.setDefaultTimeout(5000);
+    const told = (panel) => app.waitForFunction((want) => { const last = window.told.filter((m) => 'panel' in m).at(-1); return last && last.panel === want; }, panel);
+    await app.goto(hub.enterUrl());
+    await app.goto(`${HUB}/#/m/${ID}`);
+    await app.waitForSelector('#l1');
+    await told(true);
+    const place = await app.evaluate(() => ['#meet-text', '#text-tab-final', 'h1.title'].map((s) => document.querySelector(s).getBoundingClientRect().top));
+    assert.equal(place[0], 0, 'the panel reaches the top of the window');
+    assert.ok(place[1] >= 48 && place[2] >= 48, `nothing lies under the window's buttons: ${place}`);
+    await app.locator('.meet-fold').click();
+    await told(false);
+    await app.locator('.meet-unfold').click();
+    await told(true);
+    await app.evaluate(() => { window.location.hash = '#/settings'; });
+    await told(false);
+    step('the top of the app\'s window has one colour with what is under it');
   } finally {
     await browser.close();
     await hub.close();

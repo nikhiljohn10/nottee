@@ -291,6 +291,8 @@ function lines(meeting, { myName = '', dataDir = '', captions = false, raw = fal
       line.group = seg.track === 'mic' || seg.cluster == null ? who.name : `Speaker ${numbers.get(seg.cluster) || '?'}`;
       line.caption = shown.get(seg.id) || '';
       line.unsure = Boolean(seg.unsure);
+      // Where the words come from, when not from the first pass of Whisper.
+      line.origin = seg.added ? 'added' : seg.second ? 'second' : '';
       line.review = review ? { choice: review.choice, at: review.at } : null;
     }
     return line;

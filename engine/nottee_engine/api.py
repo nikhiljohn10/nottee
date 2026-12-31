@@ -406,6 +406,28 @@ class Engine:
         if parts == ["clusters", "merge"]:
             pipeline.merge_clusters(self.inside_data(body["dir"]), int(body["from"]), int(body["to"]))
             return {"ok": True}
+        if parts == ["clusters", "teach"]:
+            # The owner said who speaks in a stretch: the voice samples follow.
+            spec = {
+                "dir": str(self.inside_data(body["dir"])),
+                "to": int(body["to"]),
+                "spans": [{"start": float(s["start"]), "end": float(s["end"])} for s in body["spans"]],
+                "overlaps": body.get("overlaps") or [],
+            }
+            answer = _own_process("nottee_engine.teach", [], "Listening to the part", json.dumps(spec))
+            return {k: answer[k] for k in ("changed", "samples", "learned")}
+        if parts == ["listen"]:
+            # One part that the owner selected is heard again by Whisper.
+            if body.get("model") and not re.fullmatch(r"[A-Za-z0-9._-]+", str(body["model"])):
+                raise ValueError("Not a model name")
+            spec = {k: body.get(k) for k in ("model", "computeType", "task", "language", "hints")}
+            spec |= {
+                "dir": str(self.inside_data(body["dir"])),
+                "start": float(body["start"]),
+                "end": float(body["end"]),
+            }
+            answer = _own_process("nottee_engine.second", [], "Listening again", json.dumps(spec))
+            return {k: answer[k] for k in ("options", "sure")}
         if parts == ["undo", "keep"]:
             return people.keep(self.inside_data(body["dir"]))
         if parts == ["undo", "restore"]:

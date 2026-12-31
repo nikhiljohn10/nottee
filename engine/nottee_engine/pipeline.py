@@ -32,6 +32,7 @@ import numpy as np
 
 from . import echo as echo_mod
 from . import overlap as overlap_mod
+from . import second as second_mod
 from .audio_io import read_mono16k, track_path
 from .common import TARGET_RATE, log, read_json, stub_mode, write_json_atomic
 from .people import People
@@ -443,13 +444,35 @@ def process(job: dict) -> dict:
             overlaps = None
     save_clusters(folder, samples)
 
+    # The parts where somebody speaks and no word was written are heard again
+    # (second.py). It only adds to the transcript, so a failure costs nothing.
+    missed: list[dict] = []
+    if "system" in tracks:
+        _test_skip(folder, raw["system"])
+        if job.get("secondPass"):
+            try:
+                found, missed = second_mod.run(
+                    tracks["system"],
+                    turns,
+                    raw["system"],
+                    lambda piece: transcriber.hear(piece, language, task),
+                    hints,
+                    lambda n, of: emit(0.955, f"Listening again to parts without words ({n + 1} of {of})"),
+                )
+                raw["system"] += found
+                log(f"second pass: {len(found)} parts added, {len(missed)} left as suggestions")
+            except Exception as error:
+                log(f"second pass: {type(error).__name__}: {error}")
+
     segments = []
     system: list[dict] = []
     # `whole` says which pieces were one line of Whisper's, so that sorting the
     # voices anew (regroup.py) can put them together again.
     for whole, seg in enumerate(raw.get("system", [])):
         for part in split_by_speaker(seg, turns):
-            system.append({"track": "system", **part, "whole": whole})
+            system.append(
+                {"track": "system", **part, "whole": whole, **({"second": True} if seg.get("second") else {})}
+            )
     if system and "system" in tracks:
         emit(0.96, "Listening to the short lines")
         system = speakers.place(tracks["system"], turns, system)
@@ -500,6 +523,7 @@ def process(job: dict) -> dict:
         "clusters": clusters,
         "turns": stored_turns(turns),
         "overlaps": overlaps,
+        "missed": missed,
     }
     write_json_atomic(folder / "result.json", result)
     return result
@@ -518,6 +542,14 @@ def _signs_of_life() -> None:
                 return
 
     threading.Thread(target=beat, daemon=True).start()
+
+
+def _test_skip(folder: Path, lines: list[dict]) -> None:
+    """Stand-in mode only: a file `skip.test` holding a number makes Whisper
+    miss that line, to test the second pass."""
+    marker = folder / "skip.test"
+    if stub_mode() and marker.is_file():
+        lines[:] = [line for i, line in enumerate(lines) if i != int(marker.read_text(encoding="utf-8"))]
 
 
 def _test_hang(folder: Path) -> None:

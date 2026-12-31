@@ -13,6 +13,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
+const { pipeline } = require('node:stream');
 
 const configFile = require('./config');
 const { createLog } = require('./log');
@@ -21,6 +22,7 @@ const { createModels } = require('./models.js');
 const { createUndo } = require('./undo.js');
 const { createVersions, keyOf, about: aboutText } = require('./versions.js');
 const { createSplit } = require('./split.js');
+const giving = require('./give.js');
 const v2view = require('./v2view');
 const format = require('./format');
 const minutes = require('./minutes');
@@ -29,6 +31,7 @@ const { Store } = require('./store');
 const RETENTION = new Set(['compress', 'lossless', '30d', '7d']);
 const TASKS = new Set(['translate', 'transcribe']);
 const MOST_PEOPLE = 20;   // the same number as in engine/nottee_engine/voices.py
+const MOST_LISTEN_S = 30; // one part that is heard again: as much as Whisper hears at once
 const AUDIO_TYPES = { '.flac': 'audio/flac', '.opus': 'audio/ogg' };
 const SETTLE_MS = Number(process.env.NOTTEE_V2_SETTLE_MS || 20000);
 const POLL_MS = Number(process.env.NOTTEE_V2_POLL_MS || 1000);
@@ -624,6 +627,40 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     return out;
   }
 
+  // Whether parts without words are heard again. As long as the owner chose
+  // nothing it follows the graphics card: without one it would take long.
+  function secondPass() {
+    const { secondPass: chosen } = engineConfig();
+    const card = Boolean(engine.health && engine.health.gpu) && !fs.existsSync(path.join(stateDir, 'no-nvidia'));
+    return { on: typeof chosen === 'boolean' ? chosen : card, chosen: typeof chosen === 'boolean', card };
+  }
+
+  // One part that the owner selected, heard again by one model. Nothing is
+  // stored: the window shows the answers, and the owner says what is right.
+  let listening = false;
+  async function listenAgain(id, { start, end, model }) {
+    await ready();
+    const meeting = store.get(id);
+    if (!meeting) throw fail(404, 'Meeting not found');
+    if (!meeting.audio || !meeting.audio.system || meeting.audio.deletedAt) throw fail(409, 'There is no recording of the computer\'s sound to listen to.');
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end - start < 0.2) throw fail(400, 'Select a longer part.');
+    if (end - start > MOST_LISTEN_S) throw fail(400, `Select at most ${MOST_LISTEN_S} seconds.`);
+    if (recording.id || jobs.size) throw fail(409, 'Wait until the recording or the transcription has finished: both need the graphics card.');
+    if (listening) throw fail(409, 'nottee is still listening to another part.');
+    const shown = (meeting.whisper && meeting.whisper.model) || '';
+    const use = modelStore.usable(modelStore.has(model) ? model : modelStore.has(shown) ? shown : engineConfig().model);
+    listening = true;
+    try {
+      const answer = await call('POST', '/listen', {
+        dir: audioDir(id), start, end, model: use, computeType: engineConfig().computeType, hints: hintsFor(meeting),
+        task: (meeting.whisper && meeting.whisper.task) || engineConfig().task, language: (meeting.whisper && meeting.whisper.language) || engineConfig().language,
+      });
+      return { model: use, options: answer.options, sure: answer.sure };
+    } finally {
+      listening = false;
+    }
+  }
+
   async function queueTranscription(id, options = {}) {
     await ready();
     const meeting = store.get(id);
@@ -641,6 +678,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       computeType: cfg.computeType,
       hints: hintsFor(meeting),
       speakers: meeting.speakerCount || undefined,
+      secondPass: secondPass().on,
     };
     // The run writes new voice samples; those of the text that is there stay.
     versions.park(id, meeting);
@@ -674,7 +712,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const given = {
       turns: (meeting.turns || []).map((t) => ({ start: t.start, end: t.end, cut: Boolean(t.cut) })),
       lines: (meeting.segments || []).filter((s) => s.track === 'system')
-        .map((s) => ({ old: s.id, start: s.start, end: s.end, text: s.text, words: s.words || [], whole: s.whole, checked: Boolean(s.review || s.moved) })),
+        .map((s) => ({ old: s.id, start: s.start, end: s.end, text: s.text, words: s.words || [], whole: s.whole, second: s.second, checked: Boolean(s.review || s.moved || s.added) })),
     };
     const file = path.join(audioDir(id), LINES_FILE);
     fs.writeFileSync(file, JSON.stringify(given));
@@ -716,8 +754,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         const line = { track: 'system', start: s.start, end: s.end, text: s.text, words: s.words || [], cluster: s.cluster == null ? null : s.cluster };
         if (s.whole != null) line.whole = s.whole;
         if (s.unsure) line.unsure = true;
+        if (s.second) line.second = true;
         if (s.checked && old.has(s.old)) {
           if (old.get(s.old).review) line.review = old.get(s.old).review;
+          if (old.get(s.old).added) line.added = true;
           old.delete(s.old);
         }
         return line;
@@ -758,6 +798,42 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     for (const [key, name] of Object.entries(v2view.captionHints(m))) if (m.clusters[key]) m.clusters[key].captionHint = name;
   }
 
+  // Whom a speaker group of before became: the new group that holds most of its
+  // lines, by time.
+  function becameOf(were, now, cluster) {
+    const seconds = new Map();
+    for (const old of were) {
+      if (old.track !== 'system' || old.cluster !== cluster) continue;
+      for (const seg of now) {
+        const s = Math.min(old.end, seg.end) - Math.max(old.start, seg.start);
+        if (s > 0 && seg.cluster != null) seconds.set(seg.cluster, (seconds.get(seg.cluster) || 0) + s);
+      }
+    }
+    const [best] = [...seconds].sort((a, b) => b[1] - a[1]);
+    return best ? best[0] : null;
+  }
+
+  // Lines the owner added (give.js) belong to the recording: they go into a new
+  // text too, unless that one has words of its own there. Then the owner's go to
+  // the archive. Returns how many did.
+  function keepAdded(m, were) {
+    let covered = 0;
+    const system = m.segments.filter((s) => s.track === 'system');
+    for (const old of were.filter((s) => s.added)) {
+      if (m.segments.some((s) => s.added && Math.abs(s.start - old.start) < 0.05 && s.text === old.text)) continue;
+      let inside = 0;
+      for (const seg of system) for (const w of seg.words && seg.words.length ? seg.words : [seg]) inside += Math.max(0, Math.min(w.end, old.end) - Math.max(w.start, old.start));
+      if (inside >= (old.end - old.start) / 2) {
+        covered += 1;
+        (m.reviewArchive = m.reviewArchive || []).push({ track: 'system', start: old.start, end: old.end, choice: 'added', text: old.text, at: new Date().toISOString() });
+        continue;
+      }
+      m.segments.push({ ...old, personId: null, confidence: 0, labelSource: null, cluster: becameOf(were, system, old.cluster) });
+    }
+    m.segments = m.segments.sort((a, b) => a.start - b.start || (a.track < b.track ? -1 : 1)).map((s, i) => ({ ...s, id: i }));
+    return covered;
+  }
+
   // A line the owner gave to somebody stays theirs when the speakers are made
   // anew. The groups have other numbers then: an old group is the new one that
   // holds most of its lines, by time. `were` are the lines from before. Returns
@@ -768,16 +844,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (!given.length) return [];
     const now = system(m.segments);
     const shared = (a, b) => Math.min(a.end, b.end) - Math.max(a.start, b.start);
-    const becameOf = (cluster) => {
-      const seconds = new Map();
-      for (const old of were) {
-        if (old.track !== 'system' || old.cluster !== cluster) continue;
-        for (const seg of now) { const s = shared(old, seg); if (s > 0) seconds.set(seg.cluster, (seconds.get(seg.cluster) || 0) + s); }
-      }
-      const [best] = [...seconds].sort((a, b) => b[1] - a[1]);
-      return best ? best[0] : null;
-    };
-    const became = new Map([...new Set(given.map((s) => s.cluster))].map((c) => [c, becameOf(c)]));
+    const became = new Map([...new Set(given.map((s) => s.cluster))].map((c) => [c, becameOf(were, now, c)]));
     const kept = new Set();
     let lost = 0;
     const give = (seg, to) => {
@@ -913,6 +980,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         labelSource: s.track === 'mic' ? 'self' : null,
         ...(s.whole == null ? {} : { whole: s.whole }),
         ...(s.unsure ? { unsure: true } : {}),
+        ...(s.second ? { second: true } : {}),
       }));
       for (const [old, fits, archive] of checked) {
         const heir = fits && m.segments.find((s) => !s.review && s.track === old.track && Math.abs(s.start - old.start) <= 0.5 && Math.abs(s.end - old.end) <= 0.5);
@@ -924,12 +992,16 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       if (Array.isArray(result.overlaps)) m.overlaps = cleanOverlaps(result.overlaps);
       else delete m.overlaps;
       m.original = result.original || [];
+      if (Array.isArray(result.missed) && result.missed.length) m.missed = result.missed;
+      else delete m.missed;
       m.whisper = result.whisper;
       m.echo = { ...result.echo, droppedLines: result.droppedEchoLines || 0 };
       m.transcriptSource = 'whisper';
       m.matchedRev = rev;
       setGroups(m, result);   // after the lines and `whisper`: it reads them
+      const covered = keepAdded(m, earlier) + keepAdded(m, were);
       const lostLines = keepMoved(m, earlier.some((s) => s.moved) ? earlier : were);
+      if (covered) lostLines.push(`${covered === 1 ? 'A line you had added was' : `${covered} lines you had added were`} left out, because the new text has words of its own there.`);
       const list = versions.relist(m, stays ? shown : null, key);
       if (list.length) m.versions = list;
       else delete m.versions;
@@ -1364,6 +1436,12 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     }
   }
 
+  // pipe() alone keeps the file open when the page stops listening half-way,
+  // and Windows moves no file that is open: splitting and deleting then fail.
+  function sendFile(res, file, part) {
+    pipeline(fs.createReadStream(file, part), res, () => {});
+  }
+
   function serveClip(res, token) {
     const clip = clips.get(token);
     if (!clip || !fs.existsSync(clip.file)) return send(res, 404, { error: 'That export is gone. Export it again.' });
@@ -1372,7 +1450,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       'Content-Disposition': `attachment; filename="${clip.name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(clip.name)}`,
       'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
     });
-    return fs.createReadStream(clip.file).pipe(res);
+    return sendFile(res, clip.file);
   }
 
   // Trimming. The owner's cuts are stored as times on `meeting.cuts` and
@@ -1516,17 +1594,18 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   }
 
   // One line was put in the wrong group: move just that line.
-  function moveSegment(id, segmentId, target) {
+  async function moveSegment(id, segmentId, target) {
     const meeting = store.get(id);
     if (!meeting) throw fail(404, 'Meeting not found');
-    const exists = (meeting.segments || []).some((s) => s.id === segmentId && s.track === 'system');
-    if (!exists) throw fail(404, 'No such line on the computer-sound track');
+    const line = (meeting.segments || []).find((s) => s.id === segmentId && s.track === 'system');
+    if (!line) throw fail(404, 'No such line on the computer-sound track');
+    const from = line.cluster;
     let created = null;
     mutate(id, (m) => {
       const seg = m.segments.find((s) => s.id === segmentId);
       if (target === 'new') {
-        const next = Math.max(-1, ...Object.keys(m.clusters || {}).map(Number)) + 1;
-        m.clusters[String(next)] = { seconds: Math.round((seg.end - seg.start) * 10) / 10, samples: 0, personId: null, labelSource: null, confidence: 0, suggestion: null, rejected: [] };
+        const next = giving.nextGroup(m);
+        m.clusters[String(next)] = giving.newGroup(m, seg.end - seg.start);
         seg.cluster = next;
         created = next;
       } else {
@@ -1536,7 +1615,59 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       seg.moved = true; // put here (or left here) by hand, not by the speaker splitting
       delete seg.unsure;
     });
+    const to = created == null ? Number(target) : created;
+    if (to !== from) await learn(id, to, [{ start: line.start, end: line.end }]);
     return created;
+  }
+
+  // The owner moved words from one speaker to another (give.js).
+  function whyNoWords(m) {
+    if (!v2view.hasTranscript(m)) return 'This meeting has no transcript yet.';
+    if (jobs.has(m.id) || (m.v2 && m.v2.state !== 'done')) return 'Wait until the transcription has finished.';
+    return '';
+  }
+  async function assignWords(id, changes, added) {
+    let done;
+    mutate(id, (m) => {
+      done = giving.assign(m, changes, added);
+      if (done.created.length && m.v2) delete m.v2.labelledAt; // somebody without a name
+    });
+    let learned = 0;
+    for (const cluster of new Set(done.spans.map((s) => s.cluster))) {
+      learned += await learn(id, cluster, done.spans.filter((s) => s.cluster === cluster).map(({ start, end }) => ({ start, end })));
+    }
+    onTranscribed(id);
+    return { moved: done.moved, added: done.added, created: done.created, learned };
+  }
+
+  // What the owner corrected teaches nottee the voices: the stretch becomes a
+  // sample of the speaker it belongs to and leaves the samples of the others.
+  // A speaker with a confirmed name passes that on to the person, for the next
+  // meetings. The correction itself stands also when the engine is not there.
+  const canLearn = (id) => engine.state === 'ready' && fs.existsSync(path.join(audioDir(id), 'clusters.json'));
+  async function learn(id, to, spans) {
+    if (!canLearn(id) || !spans.length) return 0;
+    try {
+      const { overlaps } = store.get(id);
+      const answer = await call('POST', '/clusters/teach', { dir: audioDir(id), to, spans, overlaps: Array.isArray(overlaps) ? overlaps : [] });
+      if (!answer.changed.length) return 0;
+      mutate(id, (m) => {
+        for (const [key, c] of Object.entries(m.clusters || {})) c.samples = answer.samples[key] || 0;
+        m.matchedRev = -1;
+      });
+      const { clusters } = store.get(id);
+      for (const key of answer.changed) {
+        const c = clusters[String(key)];
+        if (!c || !confirmed(c)) continue;
+        if (answer.samples[key]) await call('POST', '/label', { dir: audioDir(id), meetingId: id, cluster: Number(key), personId: c.personId, kind: 'manual' });
+        else await call('POST', '/unlabel', { meetingId: id, cluster: Number(key), personId: c.personId });
+      }
+      await rematch(id);
+      return answer.learned;
+    } catch (err) {
+      console.error(`[nottee] ${id}: the voices could not follow a correction: ${err.message}`);
+      return 0;
+    }
   }
 
   // A meeting counts as labelled by itself only when the owner has confirmed
@@ -1693,6 +1824,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       window: { recording: look.recording, markKey: look.markKey },
       monitor: monitor.on ? recording.status : null,
       models: modelStore.view(),
+      secondPass: secondPass(),
       jobs: [...jobs].map(([id, job]) => ({ id, state: job.state, progress: job.progress, step: job.step, stalledS: job.stalledS || 0 })),
       settings: engineConfig(),
     };
@@ -1783,10 +1915,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         return res.end();
       }
       res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 });
-      return fs.createReadStream(file, { start, end }).pipe(res);
+      return sendFile(res, file, { start, end });
     }
     res.writeHead(200, { ...headers, 'Content-Length': size });
-    return fs.createReadStream(file).pipe(res);
+    return sendFile(res, file);
   }
 
   function applySettings(patch) {
@@ -1795,6 +1927,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (typeof patch.language === 'string' && /^(auto|[a-z]{2,3})$/.test(patch.language.trim())) e.language = patch.language.trim();
     if (TASKS.has(patch.task)) e.task = patch.task;
     if (typeof patch.keepOriginal === 'boolean') e.keepOriginal = patch.keepOriginal;
+    if (typeof patch.secondPass === 'boolean') e.secondPass = patch.secondPass;
     if (typeof patch.hints === 'string') e.hints = patch.hints.replace(/\s+/g, ' ').trim().slice(0, 1000);
     if (typeof patch.nameHints === 'boolean') e.nameHints = patch.nameHints;
     if (RETENTION.has(patch.retention)) e.retention = patch.retention;
@@ -2299,6 +2432,23 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
           return send(res, 200, { ok: true });
         }
       }
+      if (parts[2] === 'listen' && method === 'POST') {
+        const b = await body();
+        return send(res, 200, await listenAgain(id, { start: Number(b.start), end: Number(b.end), model: b.model }));
+      }
+      // The words with their times, and who says them after the owner moved some.
+      if (parts[2] === 'words' && parts.length === 3) {
+        const meeting = store.get(id);
+        if (!meeting) throw fail(404, 'Meeting not found');
+        const why = whyNoWords(meeting);
+        if (why) throw fail(409, why);
+        if (method === 'GET') return send(res, 200, { lines: giving.words(meeting), gaps: giving.gaps(meeting) });
+        if (method === 'POST') {
+          const b = await body();
+          const answer = await undo.labels(id, { what: 'who says what', redo: { path: 'words', body: b }, dir: canLearn(id) ? audioDir(id) : undefined, cuts: true }, () => assignWords(id, b.lines, b.added));
+          return send(res, 200, { ok: true, ...answer });
+        }
+      }
       if (parts[2] === 'segments' && parts[4] === 'review' && method === 'POST') {
         const b = await body();
         const seq = Number(parts[3]);
@@ -2315,7 +2465,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       if (parts[2] === 'segments' && parts[4] === 'move' && method === 'POST') {
         const b = await body();
         if (b.cluster !== 'new' && !/^\d{1,4}$/.test(String(b.cluster))) throw fail(400, 'Not a speaker group.');
-        const created = await undo.labels(id, { what: 'moving a line', redo: { path: `segments/${parts[3]}/move`, body: b } }, () => moveSegment(id, Number(parts[3]), b.cluster === 'new' ? 'new' : String(b.cluster)));
+        const created = await undo.labels(id, { what: 'moving a line', redo: { path: `segments/${parts[3]}/move`, body: b }, dir: canLearn(id) ? audioDir(id) : undefined }, () => moveSegment(id, Number(parts[3]), b.cluster === 'new' ? 'new' : String(b.cluster)));
         return send(res, 200, { ok: true, cluster: created });
       }
     }

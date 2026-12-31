@@ -31,9 +31,12 @@ function createUndo({ store, mutate, call, libraryRev, changed }) {
 
   // Run a change of the speakers so that it can be taken back. `dir` is the
   // meeting's audio folder when the change reaches the voice library.
-  function labels(id, { what, redo, dir }, run) {
+  // `cuts`: the change makes other lines (give.js), so the lines are kept whole.
+  function labels(id, { what, redo, dir, cuts }, run) {
     return inTurn(async () => {
-      const before = labelsOf(store.get(id) || {});
+      const meeting = store.get(id) || {};
+      const before = labelsOf(meeting);
+      if (cuts) before.whole = { segments: copy(meeting.segments), turns: copy(meeting.turns) };
       let kept = null;
       // An engine that cannot keep it does not stop the owner: only the undo is missing.
       if (dir) { try { kept = await call('POST', '/undo/keep', { dir }); } catch { kept = null; } }
@@ -84,11 +87,16 @@ function createUndo({ store, mutate, call, libraryRev, changed }) {
       }
       // The library is as it was, under a new number: steps before this one
       // that waited for the old number go on with the new one.
-      for (const list of steps.values()) for (const s of list) if (s !== step && s.revAfter === step.revBefore) s.revAfter = answer.rev;
+      for (const list of steps.values()) for (const s of list) {
+        if (s === step) continue;
+        if (s.revAfter === step.revBefore) s.revAfter = answer.rev;
+        if (s.revBefore === step.revBefore) s.revBefore = answer.rev;
+      }
     }
     mutate(id, (m) => {
       const { before } = step;
       m.clusters = copy(before.clusters);
+      if (before.whole) Object.assign(m, copy(before.whole));
       const was = new Map(before.lines.map(([key, cluster, moved, unsure]) => [key, { cluster, moved, unsure }]));
       for (const seg of m.segments || []) {
         const old = was.get(seg.id);

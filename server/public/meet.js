@@ -8,6 +8,7 @@
 
 import * as appearance from './appearance.js';
 import * as find from './find.js';
+import { relayout } from './frame.js';
 
 // In pixels at the normal text size; they grow with the size of the text.
 const LOW = 760;         // a stacked page lower than this keeps only the play controls at the top
@@ -34,7 +35,9 @@ export const folded = () => onScreen() && now.root.classList.contains('folded');
 // `top`, `below`: lists of nodes. `text`: the panel's content (textPanel()).
 // `wave`: { get, set } for the height of the two tracks, or null when the
 // meeting has no recording.
-export function frame({ top, below, text, wave = null }) {
+// `wide`: the text is out of the way for now ("Edit transcript" shows every word
+// itself); what the owner chose for the panel stays as it is.
+export function frame({ top, below, text, wave = null, wide = false }) {
   if (now && now.sizes) now.sizes.disconnect();
   const parts = {
     top: el('div', { class: 'meet-top', id: 'meet-top' }, top),
@@ -43,7 +46,7 @@ export function frame({ top, below, text, wave = null }) {
   };
   const waveBar = wave && divider('wave');
   const textBar = divider('text');
-  const root = el('div', { class: `meet${wave ? '' : ' no-wave'}` },
+  const root = el('div', { class: `meet${wave ? '' : ' no-wave'}${wide ? ' wide' : ''}` },
     el('div', { class: 'meet-centre', id: 'meet-centre' }, parts.top, waveBar, parts.below),
     textBar, parts.text,
     el('button', { class: 'meet-unfold', type: 'button', title: 'Show the text of the meeting', onclick: () => fold(false) }, el('span', { text: 'Show text' })));
@@ -72,14 +75,15 @@ export function place() {
   const stack = width < STACK * k;
   root.classList.toggle('stacked', stack);
   root.classList.toggle('low', stack && ctx.main.clientHeight < LOW * k);
-  root.classList.toggle('folded', !stack && want.textFolded);
+  root.classList.toggle('folded', !stack && (want.textFolded || root.classList.contains('wide')));
+  window.requestAnimationFrame(relayout);
   const widest = Math.max(MIN_TEXT * k, width - MIN_CENTRE * k);
   const textWidth = Math.round(clamp(want.textWidth || width * 0.42, MIN_TEXT * k, widest));
   root.style.setProperty('--text-w', `${textWidth}px`);
   says(now.textBar, textWidth, MIN_TEXT * k, widest);
   if (!wave) return;
   const others = top.scrollHeight - wave.get(); // all of the top part except the two tracks
-  const high = root.clientHeight;
+  const high = root.clientHeight - (parseFloat(getComputedStyle(root.firstElementChild).paddingTop) || 0); // without the window's buttons
   const room = stack ? TRACKS[1] : Math.max(TRACKS[0], high - others - MIN_BELOW * k);
   const own = stack ? 108 : clamp(high * 0.2, 108, 220);
   wave.set(Math.round(clamp(want.waveHeight || own, TRACKS[0], Math.min(TRACKS[1], room))));

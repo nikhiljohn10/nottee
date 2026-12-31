@@ -27,7 +27,8 @@ function report() {
   const clicks = [...document.querySelectorAll('.rail-head a, dialog[open], .menu')].map((node) => node.getBoundingClientRect())
     .filter((r) => r.width > 0 && r.top * scale < bar.height)
     .map((r) => [r.left, r.top, r.width, r.height].map((n) => Math.round(n * scale)));
-  host.postMessage({ clicks });
+  // What lies under the window's buttons: the page, or the panel with the text of a meeting.
+  host.postMessage({ clicks, panel: Boolean(document.querySelector('.meet:not(.stacked, .folded) .meet-text')) });
 }
 
 if (host) {
@@ -39,6 +40,9 @@ if (host) {
   });
   window.addEventListener('resize', report);
   window.addEventListener('hashchange', report);
+  // A page that was just drawn gets its layout in the next frame (meet.js).
+  const later = () => window.requestAnimationFrame(() => window.requestAnimationFrame(report));
+  new MutationObserver(later).observe(document.getElementById('main'), { childList: true });
   new MutationObserver(report).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
   host.postMessage({ ready: true });
 }

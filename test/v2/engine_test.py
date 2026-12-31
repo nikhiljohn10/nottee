@@ -33,7 +33,9 @@ import preflight  # noqa: E402
 
 from nottee_engine import api, echo, importer, overlap, pipeline, splitter  # noqa: E402
 from nottee_engine import recorder as recorder_module  # noqa: E402
+from nottee_engine import second as second_pass  # noqa: E402
 from nottee_engine.audio_io import Source, compress_track, read_mono16k  # noqa: E402
+from nottee_engine.common import TARGET_RATE  # noqa: E402
 from nottee_engine.people import AUTO_START, People  # noqa: E402
 from nottee_engine.recorder import Recorder, merge_parts  # noqa: E402
 from nottee_engine.transcriber import Transcriber, respell  # noqa: E402
@@ -1835,6 +1837,134 @@ class SetupModelsTests(unittest.TestCase):
         # The download "worked" but the files are not there (or the disk is full).
         code, _ = self.run_step(assume_yes=True, present=False, fails=False)
         self.assertEqual(code, 1)
+
+
+class Teaching(unittest.TestCase):
+    """The owner says who speaks in a stretch (teach.py)."""
+
+    def setUp(self):
+        self.audio = np.zeros(TARGET_RATE * 40, dtype=np.float32)
+        self.heard = []
+
+    def embed(self, audio):
+        self.heard.append(round(len(audio) / TARGET_RATE, 2))
+        return np.ones(4, dtype=np.float32) / 2
+
+    def run_teach(self, samples, spans, to=1, overlaps=()):
+        from nottee_engine.teach import teach
+
+        full = {k: [{"start": a, "end": b, "embedding": np.zeros(4)} for a, b in v] for k, v in samples.items()}
+        spec = {"to": to, "spans": [{"start": a, "end": b} for a, b in spans], "overlaps": list(overlaps)}
+        out = teach(self.audio, full, spec, self.embed)
+        return {k: [(s["start"], s["end"]) for s in v] for k, v in out.items()}
+
+    def test_the_stretch_leaves_one_speaker_and_joins_the_other(self):
+        out = self.run_teach({0: [(0, 10), (20, 25)], 1: [(30, 35)]}, [(4, 6)])
+        self.assertEqual(sorted(out[0]), [(0, 4), (6, 10), (20, 25)])
+        self.assertEqual(sorted(out[1]), [(4, 6), (30, 35)])
+
+    def test_a_short_stretch_teaches_nothing_unless_nothing_is_known(self):
+        self.assertEqual(self.run_teach({1: [(30, 35)]}, [(4, 4.8)]), {1: [(30, 35)]})
+        self.assertEqual(self.run_teach({0: [(20, 25)]}, [(4, 4.8)])[1], [(4, 4.8)])
+
+    def test_where_two_talk_nothing_is_learned(self):
+        self.assertEqual(
+            self.run_teach({1: [(30, 35)]}, [(4, 6)], overlaps=[{"start": 4.5, "end": 6}]), {1: [(30, 35)]}
+        )
+
+    def test_a_speaker_without_a_sample_left_has_none(self):
+        self.assertNotIn(0, self.run_teach({0: [(4, 6)], 1: [(30, 35)]}, [(3.9, 6.1)]))
+
+    def test_the_owners_samples_stay_when_there_are_many(self):
+        out = self.run_teach({1: [(i, i + 1.5) for i in range(10, 36)]}, [(2, 4)])
+        self.assertEqual(len(out[1]), 16)
+        self.assertIn((2, 4), out[1])
+
+
+class SecondPassTests(unittest.TestCase):
+    """Parts without words are heard again (second.py)."""
+
+    def words(self, text, start, each=0.3):
+        return [
+            {"word": f" {w}", "start": round(start + i * each, 2), "end": round(start + (i + 1) * each, 2)}
+            for i, w in enumerate(text.split())
+        ]
+
+    def line(self, text, start):
+        words = self.words(text, start)
+        return {"start": start, "end": words[-1]["end"], "text": text, "words": words}
+
+    def run_second(self, alone, around, hints=""):
+        turns = [{"start": 0.0, "end": 10.0, "speaker": 0}]
+        lines = [self.line("one two three", 0.2), self.line("eight nine", 8.6)]
+        answers = [alone, around]
+        audio = np.zeros(TARGET_RATE * 12, dtype=np.float32)
+        return second_pass.run(audio, turns, lines, lambda piece: answers.pop(0), hints)
+
+    def test_it_finds_where_somebody_speaks_without_words(self):
+        turns = [{"start": 0.0, "end": 4.0, "speaker": 0}, {"start": 6.0, "end": 9.0, "speaker": 1}]
+        parts = second_pass.skipped(turns, [self.line("one two", 0.0), self.line("late", 6.2)])
+        self.assertEqual(parts, [(0.85, 4.0), (6.75, 9.0)])
+        self.assertEqual(second_pass.skipped([], []), [])
+        self.assertEqual(second_pass.skipped([{"start": 1.0, "end": 1.5, "speaker": 0}], []), [], "too short")
+
+    def test_two_answers_that_agree_are_added(self):
+        # The part is 1.35 to 8.35; heard alone it begins at 1.15, with more around it at 0.
+        added, missed = self.run_second(self.words("we ship on Friday", 1.0), self.words("we ship on Friday", 2.1))
+        self.assertEqual([(a["text"], a["second"]) for a in added], [("we ship on Friday", True)])
+        self.assertEqual(added[0]["start"], 2.15)
+        self.assertEqual(missed, [])
+
+    def test_two_answers_that_differ_are_only_suggested(self):
+        added, missed = self.run_second(self.words("a different party", 1.0), self.words("make it a tree", 2.1))
+        self.assertEqual(added, [])
+        self.assertEqual([o["text"] for o in missed[0]["options"]], ["a different party", "make it a tree"])
+
+    def test_a_word_or_two_is_never_added_by_itself(self):
+        added, missed = self.run_second(self.words("yes yes", 1.0), self.words("yes yes", 2.1))
+        self.assertEqual((added, len(missed[0]["options"])), ([], 1))
+
+    def test_words_beside_the_part_do_not_count(self):
+        added, _ = self.run_second(
+            self.words("we ship on Friday", 1.0), self.words("one two three we ship on Friday", 0.2, 0.4)
+        )
+        self.assertEqual(added[0]["text"], "we ship on Friday")
+
+    def test_nothing_heard_is_no_suggestion(self):
+        self.assertEqual(self.run_second([], []), ([], []))
+
+    def test_names_are_spelled_like_the_owner_does(self):
+        said = "we ask Arjoun tomorrow"
+        added, _ = self.run_second(self.words(said, 1.0), self.words(said, 2.1), "Arjun")
+        self.assertEqual(added[0]["text"], "we ask Arjun tomorrow")
+
+    def test_the_whole_pipeline_adds_what_was_skipped(self):
+        folder = Path(tempfile.mkdtemp(prefix="nottee-second-"))
+        tone = (tone_bursts(12, RATE, 91) * 32767).astype(np.int16)
+        sf.write(str(folder / "system.flac"), tone, RATE, format="FLAC", subtype="PCM_16")
+        hear = pipeline.Transcriber.hear
+        try:
+            whole = pipeline.process({"dir": str(folder)})
+            self.assertGreater(len(whole["segments"]), 1)
+            (folder / "skip.test").write_text("1", encoding="utf-8")
+            without = pipeline.process({"dir": str(folder)})
+            self.assertEqual(len(without["segments"]), len(whole["segments"]) - 1)
+            gone = whole["segments"][1]
+            mine = [w["word"] for w in self.words("said it again here", 0)]
+
+            def again(self, audio, language, task):
+                at = max(0.0, len(audio) / RATE / 2 - 0.4)
+                return [{"word": w, "start": at + i * 0.2, "end": at + i * 0.2 + 0.2} for i, w in enumerate(mine)]
+
+            pipeline.Transcriber.hear = again
+            second_ = pipeline.process({"dir": str(folder), "secondPass": True})
+            back = [s for s in second_["segments"] if s.get("second")]
+            self.assertEqual([s["text"] for s in back], ["said it again here"])
+            self.assertTrue(gone["start"] - 0.5 <= back[0]["start"] <= gone["end"])
+            self.assertIsNotNone(back[0]["cluster"])
+        finally:
+            pipeline.Transcriber.hear = hear
+            shutil.rmtree(folder, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -95,6 +95,9 @@ function defaults() {
       language: 'auto', // or a Whisper language code such as 'en' or 'ml'
       task: 'translate', // 'translate' = everything in English, 'transcribe' = as spoken
       keepOriginal: false, // with 'translate': also keep the text as spoken
+      // Hear the parts without words again (second.py): true, false, or null for
+      // "on when there is an NVIDIA graphics card" (without one it takes long).
+      secondPass: null,
       model: 'medium',
       computeType: 'int8',
       // Names and words Whisper should know how to spell, separated by commas.

@@ -993,7 +993,7 @@ v2test('a meeting counts as labelled only once the owner has named every speaker
   assert.ok(audioFiles(id).includes('system.flac'), 'the audio is still lossless');
   hub.store.mutate(id, (m) => { const other = m.clusters[String(groups[1].id)]; other.personId = null; other.labelSource = null; });
   assert.equal((await call('POST', `/api/v2/meetings/${id}/clusters/${groups[1].id}/name`, { name: 'Dan Example' })).status, 200);
-  assert.ok(stored(id).v2.labelledAt, 'every speaker confirmed by the owner: labelled');
+  assert.ok(stored(id).v2.labelledAt, `every speaker confirmed by the owner: labelled (${JSON.stringify(stored(id).clusters)})`);
 });
 
 v2test('when the engine dies during a recording, the recording goes on as a new part and both parts are kept', async () => {
@@ -1231,6 +1231,87 @@ v2test('a broken engine does not break caption capture', async () => {
 
 const post = (id, what, body = {}) => call('POST', `/api/v2/meetings/${id}/${what}`, body);
 const people = async () => (await call('GET', '/api/v2/people')).json.people;
+
+v2test('moved words go to another speaker, the voices follow, and it can be undone', async () => {
+  const id = '20260308-0900-give-aaaa';
+  const done = await runMeeting(id, { seconds: 30 });
+  const [one, two] = done.clusters;
+  assert.equal((await post(id, `clusters/${two.id}/name`, { name: 'Gita Give' })).status, 200);
+  const gita = async () => (await people()).find((p) => p.name === 'Gita Give');
+  const had = (await gita()).sampleCount;
+  const before = stored(id);
+  const line = done.lines.find((l) => l.track === 'system' && l.cluster === one.id && l.end - l.start > 1.2);
+  const { lines } = (await call('GET', `/api/v2/meetings/${id}/words`)).json;
+  const mine = lines.find((l) => l.seq === line.seq);
+  assert.ok(mine && mine.words.length >= 1 && mine.cluster === one.id, JSON.stringify(mine));
+  assert.ok(lines.some((l) => l.own), 'the owner\'s own words are shown too');
+  const given = await post(id, 'words', { lines: [{ seq: mine.seq, start: mine.start, who: mine.words.map(() => two.id) }] });
+  assert.equal(given.status, 200, JSON.stringify(given.json));
+  assert.ok(given.json.learned >= 1);
+  const after = stored(id);
+  assert.equal(after.segments.find((s) => s.track === 'system' && s.start === line.start).cluster, two.id);
+  assert.ok(after.turns.some((t) => t.cluster === two.id && t.start === line.start));
+  assert.ok((await gita()).sampleCount > had, 'the person learned the voice of that part');
+  const samples = JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'audio', id, 'clusters.json'), 'utf8'));
+  assert.ok(samples[two.id].some((s) => s.given));
+  assert.ok(!(samples[one.id] || []).some((s) => Math.min(s.end, line.end) - Math.max(s.start, line.start) > 0.1), 'and the other speaker no longer has it');
+
+  assert.equal((await post(id, 'undo')).status, 200);
+  assert.deepEqual(stored(id).segments, before.segments);
+  assert.deepEqual(stored(id).turns, before.turns);
+  assert.equal((await gita()).sampleCount, had);
+  assert.equal((await post(id, 'words', { lines: [] })).status, 400);
+  assert.equal((await post(id, 'words', { lines: [{ seq: mine.seq, start: 1234, who: [two.id] }] })).status, 409);
+  assert.equal((await post(id, 'words', { lines: [{ seq: mine.seq, start: mine.start, who: mine.words.map(() => '../x') }] })).status, 404);
+  assert.equal((await call('DELETE', `/api/v2/people/${(await gita()).id}`)).status, 200);
+});
+
+v2test('added lines stay through sorting and transcribing again, and a part can be heard again', async () => {
+  const id = '20260308-0930-added-aaaa';
+  const done = await runMeeting(id, { seconds: 30 });
+  assert.equal((await call('GET', '/api/v2/status')).json.secondPass.chosen, false);
+  // Whisper misses the longest line of the others from now on.
+  const others = done.lines.filter((l) => l.track === 'system');
+  const longest = others.reduce((best, l, i) => (l.end - l.start > others[best].end - others[best].start ? i : best), 0);
+  fs.writeFileSync(path.join(tmp, 'data', 'audio', id, 'skip.test'), String(longest));
+  const ended = () => waitFor(async () => (await view(id)).v2.state === 'done', 'the work to end');
+  assert.equal((await call('PUT', '/api/v2/settings', { secondPass: false })).status, 200);
+  assert.equal((await post(id, 'transcribe', {})).status, 200);
+  await ended();
+  const less = stored(id);
+  assert.equal(less.segments.length, done.lines.length - 1);
+  const { gaps } = (await call('GET', `/api/v2/meetings/${id}/words`)).json;
+  assert.equal(gaps.length, 1, JSON.stringify(gaps));
+  const [gap] = gaps;
+  const heard = await post(id, 'listen', { start: gap.start, end: gap.end });
+  assert.equal(heard.status, 200, JSON.stringify(heard.json));
+  assert.ok(heard.json.options.length >= 1 && heard.json.model);
+  assert.equal(stored(id).segments.length, less.segments.length, 'listening stores nothing');
+  assert.equal((await post(id, 'listen', { start: 5, end: 90 })).status, 400);
+
+  const added = { who: gap.cluster, words: [['Typed', gap.start, gap.start + 0.5], ['here.', gap.start + 0.5, gap.end]] };
+  assert.equal((await post(id, 'words', { lines: [], added: [{ ...added, words: [['x', 5, 2]] }] })).status, 400);
+  assert.equal((await post(id, 'words', { lines: [], added: [{ ...added, who: 77 }] })).status, 404);
+  assert.equal((await post(id, 'words', { lines: [], added: [added] })).status, 200);
+  const mine = () => stored(id).segments.filter((s) => s.added);
+  const here = () => { const [one, ...more] = mine(); assert.equal(more.length, 0); assert.equal(one.text, 'Typed here.'); assert.ok(one.cluster != null); };
+  here();
+  assert.equal((await post(id, 'speakers', { count: 2 })).status, 200);
+  await ended();
+  here();
+  assert.equal((await post(id, 'transcribe', {})).status, 200);
+  await ended();
+  here();
+  // Whisper finds the line now: the new text wins, and the owner's is archived.
+  fs.rmSync(path.join(tmp, 'data', 'audio', id, 'skip.test'));
+  assert.equal((await post(id, 'transcribe', {})).status, 200);
+  await ended();
+  assert.equal(mine().length, 0);
+  assert.ok(stored(id).reviewArchive.some((r) => r.choice === 'added' && r.text === 'Typed here.'));
+  assert.match(stored(id).v2.notes.join(' '), /A line you had added was left out/);
+  await call('PUT', '/api/v2/settings', { secondPass: true });
+  assert.deepEqual((await call('GET', '/api/v2/status')).json.secondPass.on, true);
+});
 
 v2test('names, joined speakers, moved lines and corrected lines can be undone in turn, with the voices', async () => {
   const id = '20260308-1000-undo-ffff';

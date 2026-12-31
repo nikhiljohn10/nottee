@@ -11,6 +11,7 @@ import * as meet from './meet.js';
 import * as find from './find.js';
 import * as colors from './colors.js';
 import * as split from './split.js';
+import * as editor from './words.js';
 import * as models from './models.js';
 
 const LANGUAGES = [['auto', 'Detect automatically (mixed languages)'], ['en', 'English'], ['ml', 'Malayalam'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['ar', 'Arabic'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish']];
@@ -543,7 +544,9 @@ function buildReader(view) {
     top.push(el('p', { class: 'banner warn', text: `${view.v2.error || 'This meeting was not recorded.'}` }));
   }
   if (reader.editing && reader.editing.kind === 'transcribe') top.push(transcribeForm(view));
-  if (hasAudio) top.push(...wavePanel(view, seconds));
+  const editing = hasAudio && editor.isOpen(id);
+  if (editing) top.push(editor.panel(view));
+  else if (hasAudio) top.push(...wavePanel(view, seconds));
 
   // Under it: anything that went wrong first, then who spoke, what was
   // found, the minutes and the details.
@@ -588,8 +591,8 @@ function buildReader(view) {
 
   reader.hasAudio = hasAudio;
   return meet.frame({
-    top, below, text: textPanel(view),
-    wave: hasAudio ? { get: () => tracksHigh, set: setTracks } : null,
+    top, below, text: textPanel(view), wide: editing,
+    wave: hasAudio && !editing ? { get: () => tracksHigh, set: setTracks } : null,
   });
 }
 
@@ -1017,6 +1020,7 @@ function lineRow(view, line, hasAudio) {
     el('span', { text: line.speaker }),
     line.labelSource === 'auto' && el('span', { class: 'tag', title: 'Recognised by voice. Confirm or correct it in the list of speakers.', text: `voice match ${percent(line.confidence)}` }),
     line.twoVoices > 0 && el('span', { class: 'tag two', title: `Two people talk at once for ${lengthOf(line.twoVoices)} of this line. The text may mix them or miss one of them, so this line is worth checking by ear.`, text: 'two voices' }),
+    line.origin && el('span', { class: 'tag', title: line.origin === 'second' ? 'Whisper missed this at first. In the second pass it heard nearly the same words twice.' : 'You added this line in “Edit transcript”.', text: line.origin === 'second' ? 'second pass' : 'added' }),
     line.unsure && el('span', { class: 'tag two unsure', title: 'This line is short, and two people here sound nearly the same in it. Listen, then press “right” or “not them”.', text: 'speaker not sure' }),
     line.unsure && el('button', { class: 'linkish small answer', type: 'button', title: `${line.speaker} did say this`, text: 'right', onclick: () => moveLine(line.seq, line.cluster, true) }),
     line.track === 'system' && el('button', { class: `linkish small${line.unsure ? ' answer' : ''}`, type: 'button', title: 'This line belongs to someone else', text: 'not them', onclick: () => { reader.editing = editing ? null : { kind: 'move', seq: line.seq }; renderReader(view.id, null, true); } }),
@@ -1569,6 +1573,26 @@ const timeAtX = (clientX) => {
 
 /* ----- building the panel ----- */
 
+// Play, the time, what to hear and how fast: under the waveform and in the word editor.
+function playControls(view) {
+  const play = el('button', { class: 'btn primary', id: 'play', type: 'button', text: reader.playing ? 'Pause' : 'Play', onclick: () => togglePlay() });
+  const hear = el('select', { class: 'btn', 'aria-label': 'Which track to hear' },
+    el('option', { value: 'both', text: 'Hear both', selected: reader.hear === 'both' }),
+    el('option', { value: 'mic', text: 'Hear only you', selected: reader.hear === 'mic', disabled: !view.audio.mic }),
+    el('option', { value: 'system', text: 'Hear only the others', selected: reader.hear === 'system', disabled: !view.audio.system }));
+  hear.addEventListener('change', () => { reader.hear = hear.value; applyHear(); });
+  const speed = el('select', { class: 'btn', id: 'speed', 'aria-label': 'Playback speed', title: 'Playback speed. J slower, L faster, K pause.' },
+    RATES.map((rate) => el('option', { value: String(rate), text: `${rate}×${rate === 1 ? ' speed' : ''}`, selected: rate === reader.rate })));
+  speed.addEventListener('change', () => setRate(Number(speed.value)));
+  return [play, el('span', { class: 'wave-time', id: 'wave-time', text: `${stamp(currentTime())} / ${stamp(totalSeconds())}` }), hear, speed];
+}
+
+// "Edit transcript": at the selection, else at the playhead.
+function editWords() {
+  const spans = picked();
+  editor.start(spans.length === 1 ? { a: spans[0].a, b: spans[0].b } : null);
+}
+
 function wavePanel(view, seconds) {
   const canvas = el('canvas', { class: 'wave', tabindex: '0', role: 'slider', 'aria-label': 'Recording. Click to move the playhead, drag to select, double-click to play from a point.', 'aria-valuemin': '0', 'aria-valuemax': String(Math.round(seconds)), 'aria-valuenow': '0' });
   const overview = el('canvas', { class: 'wave-over', 'aria-hidden': 'true', title: 'The whole meeting. Drag to move the part shown above.' });
@@ -1598,6 +1622,8 @@ function wavePanel(view, seconds) {
     el('span', { class: 'trim-group' },
       button('trim-undo', 'Undo', 'Undo (Ctrl+Z)', undoLast),
       button('trim-redo', 'Redo', 'Redo (Ctrl+Y)', redoLast)),
+    view.whisper && el('span', { class: 'trim-group' },
+      button('words-open', 'Edit transcript', 'Zooms in and shows every word under its sound, one track for each speaker: move words to whoever said them.', editWords)),
     el('span', { class: 'trim-group' }, exportMenu(),
       button('split-open', 'Split…', 'Make several meetings of this recording. With a selection: make the selected part a meeting of its own.', splitHere)),
     el('span', { class: 'trim-group trim-save' },
@@ -1605,15 +1631,6 @@ function wavePanel(view, seconds) {
       button('trim-discard', 'Discard changes', 'Go back to the trim that is saved', discardTrim)),
   );
 
-  const play = el('button', { class: 'btn primary', id: 'play', type: 'button', text: reader.playing ? 'Pause' : 'Play', onclick: () => togglePlay() });
-  const hear = el('select', { class: 'btn', 'aria-label': 'Which track to hear' },
-    el('option', { value: 'both', text: 'Hear both', selected: reader.hear === 'both' }),
-    el('option', { value: 'mic', text: 'Hear only you', selected: reader.hear === 'mic', disabled: !view.audio.mic }),
-    el('option', { value: 'system', text: 'Hear only the others', selected: reader.hear === 'system', disabled: !view.audio.system }));
-  hear.addEventListener('change', () => { reader.hear = hear.value; applyHear(); });
-  const speed = el('select', { class: 'btn', id: 'speed', 'aria-label': 'Playback speed', title: 'Playback speed. J slower, L faster, K pause.' },
-    RATES.map((rate) => el('option', { value: String(rate), text: `${rate}×${rate === 1 ? ' speed' : ''}`, selected: rate === reader.rate })));
-  speed.addEventListener('change', () => setRate(Number(speed.value)));
   // A button that stays pressed: `flip` changes the setting and answers its new state.
   const toggle = (id, text, title, on, flip) => {
     const node = el('button', { class: `btn small${on ? ' on' : ''}`, id, type: 'button', 'aria-pressed': String(on), title, text });
@@ -1633,7 +1650,7 @@ function wavePanel(view, seconds) {
         el('div', { id: 'lane-names' }, laneNames()),
         canvas),
       overview,
-      el('div', { class: 'wave-controls' }, play, el('span', { class: 'wave-time', id: 'wave-time', text: `${stamp(0)} / ${stamp(seconds)}` }), hear, speed,
+      el('div', { class: 'wave-controls' }, playControls(view),
         toggle('skip-silence', 'Skip silence', 'While playing, pass over every stretch where nobody speaks for 2 seconds or longer. Nothing is trimmed.', reader.skipSilence, () => { reader.skipSilence = !reader.skipSilence; return reader.skipSilence; }),
         toggle('snap', 'Snap', 'An edge you drag is drawn to where lines begin and end, to the edges of cuts and to the playhead (S). Hold Alt to drag freely.', reader.snap, () => { reader.snap = !reader.snap; return reader.snap; }),
         reader.speakers.length > 1 && toggle('lanes', 'Speaker lanes', 'Show when each person speaks, under the waveform', reader.lanes, () => { reader.lanes = !reader.lanes; redrawLanes(); return reader.lanes; }),
@@ -2446,6 +2463,7 @@ function rulerStep(span, width) {
 }
 
 function drawWave(playhead = currentTime()) {
+  if (editor.isOpen(reader.id)) { editor.playhead(playhead); return; }
   const canvas = reader.canvas;
   const view = reader.view;
   if (!canvas || !canvas.isConnected || !view) return;
@@ -2748,7 +2766,7 @@ document.addEventListener('keyup', (event) => {
 });
 // Trim changes that were not saved would be lost with the page.
 window.addEventListener('beforeunload', (event) => {
-  if ((reader.id && trimDirty()) || reader.drafts.size) { event.preventDefault(); event.returnValue = ''; }
+  if ((reader.id && trimDirty()) || reader.drafts.size || editor.unsaved()) { event.preventDefault(); event.returnValue = ''; }
 });
 
 // Shows a line of the final text, whichever tab is open.
@@ -2765,6 +2783,7 @@ function onKey(event) {
   if (!reader.view || event.altKey) return;
   const target = event.target;
   if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+  if (editor.key(event)) return;
   const lines = reader.view.lines;
   const hasAudio = Boolean(master());
   const letter = event.key.toLowerCase();
@@ -3410,6 +3429,8 @@ export function recordingFields() {
     el('option', { value: 'transcribe', text: 'As spoken, in the original languages', selected: s.task === 'transcribe' }));
   const keep = el('input', { id: 'v2-keep', type: 'checkbox', checked: Boolean(s.keepOriginal) });
   const hints = el('input', { id: 'v2-hints', type: 'text', maxlength: '1000', value: s.hints || '', placeholder: 'For example: Kozhikode, Thrissur, Harikumar' });
+  const { on, card } = status.secondPass || { on: false, card: false };
+  const second = el('input', { id: 'v2-second', type: 'checkbox', checked: on });
   const nameHints = el('input', { id: 'v2-name-hints', type: 'checkbox', checked: s.nameHints !== false });
   return {
     main: [
@@ -3417,11 +3438,14 @@ export function recordingFields() {
       el('div', { class: 'field' }, el('label', { for: 'v2-task', text: 'Write the transcript' }), task),
       el('div', { class: 'field' }, el('label', { for: 'v2-hints', text: 'Names to spell your way' }), hints, el('small', { text: 'Separated by commas. A name Whisper writes almost like one of these is corrected to it. Used from the next transcript on.' })),
     ],
+    second: el('div', { class: 'second-pass' },
+      el('label', { class: 'check' }, second, 'Listen again to parts without words (second pass)'),
+      el('small', { class: 'hint', text: `Whisper skips some speech. Each such part is heard twice more, and its words are added when both times say nearly the same. What stays unclear is offered in “Edit transcript”. ${card ? 'It adds a few minutes to a long meeting.' : 'It is off at first here, because no NVIDIA graphics card is in use: without one it can take very long.'}` })),
     more: [
       el('label', { class: 'check' }, nameHints, 'Also use the names in People and in the captions'),
       el('label', { class: 'check' }, keep, 'Also keep the text as spoken (takes twice as long; weak at written Malayalam)'),
     ],
-    values: () => ({ language: language.value, task: task.value, keepOriginal: keep.checked, hints: hints.value, nameHints: nameHints.checked }),
+    values: () => ({ language: language.value, task: task.value, keepOriginal: keep.checked, hints: hints.value, nameHints: nameHints.checked, secondPass: second.checked === on ? undefined : second.checked }),
   };
 }
 
@@ -3469,5 +3493,11 @@ export const readerTools = {
   currentTime, totalSeconds, master, windowSpan, setWindow, zoomBy, zoomToSelection, timeAtX, laneAt, lineInLane, cutAt,
   picked, clearSelection, selectionChanged, selectSpan, loopSelection, copyPicked, pickedLines, markPickedLines, cutSelection, keepOnlySelection, restoreCut, restoreSpan, changeCuts, lineIsCut, pickLine,
   seek, playLoop, togglePlay, stopPlayback, setRate, exportAudio, exportSpans, soloSpeaker, skipSpeaker, selectSpeaker,
+  whisperHere: () => {
+    const all = ((status && status.models && status.models.list) || []).filter((m) => m.there).map((m) => m.id);
+    const first = reader.view.whisper && all.includes(reader.view.whisper.model) ? reader.view.whisper.model : (status && status.models && status.models.used) || 'medium';
+    return [first, ...all.filter((m) => m !== first)].slice(0, 2);
+  },
+  clusterColor, undoDeed, playControls, sizeCanvas, rulerStep, fine, editWords, wordsSaved: () => { reader.editing = null; didDeed(); return renderReader(reader.id, null, true); },
   jumpToLine, pickText, editLine, reviewLine, markLine, noteLine, moveLine, nameSpeaker, speakerAct,
 };
