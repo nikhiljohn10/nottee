@@ -130,7 +130,7 @@ class Store extends EventEmitter {
   // record keeps both.
   effective(meeting) {
     const config = this.getConfig();
-    if (!v2view.hasTranscript(meeting)) return meeting;
+    if (!v2view.hasTranscript(meeting)) return v2view.spokenCaptions(meeting, config.myName || '');
     return v2view.asCaptionShape(meeting, { myName: config.myName || '', dataDir: this.dataDir });
   }
 

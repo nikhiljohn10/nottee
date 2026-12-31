@@ -82,6 +82,11 @@ Get-AppxPackage nottee.trial | Remove-AppxPackage
 - A PC that has none of the C++ libraries, no NVIDIA card or little memory.
 - Windows 10, Windows' own certification kit, a package from the Store.
 
+## New package for 2.1.0
+
+Built on 1 January 2027 from the released code; the owner uploads it. The texts for
+the submission, with "What's new", are in `app/store/listing/texts.md`.
+
 ## Still needed
 
 1. **Done on 28 December 2026:** the owner registered (personal account) and

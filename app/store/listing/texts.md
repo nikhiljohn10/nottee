@@ -13,6 +13,8 @@ nottee records your Google Meet calls on your own PC and writes them down, with 
 • Tells speakers apart. Name a person once, and nottee suggests the name by voice in later meetings
 • Writes mixed-language meetings in English, or as they were spoken
 • Click a line to hear it, correct it, or mark it as a decision, an action item or a question
+• Drag words to whoever really said them, and hear one speaker alone
+• Leave out words or mute a part of the sound, without changing the recording
 • Trim, split, search and export
 • Records other calls too, with "Record now", and imports sound and video files
 
@@ -21,6 +23,15 @@ Your meetings stay with you. Recordings, transcripts and voiceprints are files i
 Please tell the people you talk to that you record. In many places the law requires it, sometimes with their consent.
 
 nottee is open source: github.com/nikhiljohn10/nottee. It is not made by, or connected with, Google.
+
+## What's new in this version (2.1.0)
+
+• Edit transcript: see every word under its sound and drag it to whoever said it
+• Speakers are told apart better, and names stay when you transcribe again
+• Speech that was skipped is heard again, and added when two listens agree
+• Silence words, or mute a part of the sound
+• Remove echo makes a cleaner copy for listening
+• Choose a larger Whisper model, and keep one text for each
 
 ## Short description
 

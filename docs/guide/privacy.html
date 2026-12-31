@@ -62,6 +62,7 @@
       <li><strong>Transcripts</strong> are written on your PC, by a model that runs on your own graphics card.</li>
       <li><strong>Voiceprints</strong> are biometric data. They are stored in <code>data\people</code>, are in no upload, and <strong>People, Delete person and voice data</strong> removes a person's voiceprint, name and voice samples from nottee and from your meetings.</li>
       <li><strong>Voice samples of a meeting's speakers,</strong> also of those without a name, lie next to its recording in <code>data\audio</code>. They go when you delete the meeting and empty <code>data\trash</code>.</li>
+      <li><strong>Silenced words and muted sound are left out, not erased.</strong> They are in no transcript, export or upload, but the original stays in your data folder and in your backups. To remove it for good, delete the meeting and empty <code>data\trash</code>.</li>
     </ul>
 
     <h2 id="leaves">What can leave, and only when you say so</h2>
@@ -90,7 +91,7 @@
     <p>Recording or transcribing a conversation without the others knowing is illegal in some places and unwelcome in most. nottee joins no call and shows the others nothing, so nobody learns of it unless you tell them. Say that you are recording.</p>
 
     <h2 id="audit">Security audit</h2>
-    <p>The code was audited before it was first published. The <a href="https://github.com/nikhiljohn10/nottee/blob/main/docs/SECURITY-2026-12-24.md">audit</a> lists what was checked, what was fixed and what is still open. Two things are open and cannot be closed by code:</p>
+    <p>The code was audited before it was first published, and what is new was checked again for versions 1.7.0 and 2.1.0. The <a href="https://github.com/nikhiljohn10/nottee/blob/main/docs/SECURITY-2026-12-24.md">audit</a> lists what was checked, what was fixed and what is still open. Two things are open and cannot be closed by code:</p>
     <ul>
       <li>The installer is not code-signed. <a href="index.html#warning">How to check the file yourself.</a></li>
       <li>The log files in <code>%LOCALAPPDATA%\nottee</code> hold meeting titles.</li>

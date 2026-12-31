@@ -213,14 +213,22 @@ function assign(meeting, changes, added = []) {
   return { moved, added: more.length, created: [...groups.values()], quiet: quiet.filter((s) => s.track === 'system').map(({ start, end }) => ({ start, end })), spans: spans.filter((s) => s.cluster != null).map((s) => ({ start: round2(s.start), end: round2(s.end), cluster: s.cluster })) };
 }
 
-// The changes that make a text silent exactly where `spans` say, for assign().
+// The changes that make a text silent exactly where `spans` say, for assign(). Of a
+// line that is one piece nobody knows where its words are: once a part of it is
+// muted with its words, all of it goes. Better too much than a word that stays.
 function silenceChanges(meeting, spans, only = null) {
   const out = [];
   for (const seg of meeting.segments || []) {
     const mine = spans.filter((s) => onTrack(s, seg.track));
-    const pieces = piecesOf(seg) || [seg];
-    const who = pieces.map((w) => {
+    const pieces = piecesOf(seg);
+    const touches = (s) => onTrack(s, seg.track) && Math.min(s.end, seg.end) - Math.max(s.start, seg.start) > 0.05;
+    const muted = !pieces && (meeting.mutes || []).some((m) => m.words && touches(m));
+    const who = (pieces || [seg]).map((w) => {
       const middle = (w.start + w.end) / 2;
+      if (!pieces && (muted || (only && touches(only)))) {
+        const quiet = muted || mine.some((s) => middle >= s.start && middle < s.end);
+        return quiet === Boolean(seg.silent) ? null : quiet ? 'silent' : 'said';
+      }
       if (only && !(onTrack(only, seg.track) && middle >= only.start && middle < only.end)) return null;
       const silent = mine.some((s) => middle >= s.start && middle < s.end);
       return silent === Boolean(seg.silent) ? null : silent ? 'silent' : 'said';
@@ -271,4 +279,20 @@ function unmute(meeting, { start, end }) {
   }
 }
 
-module.exports = { words, gaps, assign, applySilences, mute, unmute, newGroup, nextGroup };
+// A recording that is put back together keeps what was made silent in its parts.
+// `parts`: [{ meeting, start }], where each part began in the whole.
+function keepSilent(meeting, parts) {
+  for (const { meeting: part, start } of parts) {
+    for (const key of ['silences', 'mutes']) {
+      for (const one of part[key] || []) {
+        const span = { ...one, start: round2(one.start + start), end: round2(one.end + start) };
+        // The words of a muted part stay out when either of the two says so.
+        if (key === 'mutes') span.words = Boolean(span.words) || (meeting.mutes || []).some((m) => m.words && m.end > span.start && m.start < span.end);
+        meeting[key] = [...without(meeting[key], span), span].sort((a, b) => a.start - b.start);
+      }
+    }
+  }
+  if (meeting.segments) applySilences(meeting);
+}
+
+module.exports = { words, gaps, assign, applySilences, keepSilent, mute, unmute, newGroup, nextGroup };

@@ -152,3 +152,52 @@ test('Meet\'s captions of a muted part go too', () => {
   assert.deepEqual([...v2view.silentCaptions(m)], [0]);
   assert.deepEqual(v2view.textVersion(m, 'captions').entries.map((e) => e.seq), [1]);
 });
+
+test('a line that is one piece goes as a whole when a part of it is muted', () => {
+  // The owner typed its text, so nobody knows where in the sound its words are.
+  const typed = () => { const m = { ...meeting(), audio: { durationMs: 20000 } }; m.segments[0].review = { choice: 'edited', text: 'my password is lemon', whisper: m.segments[0].text, captions: '' }; return m; };
+  const silent = (m) => m.segments.filter((s) => s.silent).map((s) => s.id);
+  const m = typed();
+  mute(m, { start: 3.1, end: 3.8, track: 'both', words: true });
+  assert.deepEqual(silent(m), [0]);
+  unmute(m, { start: 3.1, end: 3.8 });
+  assert.deepEqual(silent(m), []);
+  mute(m, { start: 3.1, end: 3.8, track: 'both', words: false });
+  assert.deepEqual(silent(m), [], 'the words stay when only the sound is muted');
+  // The same in a new text, where the typed line was carried over.
+  const next = typed();
+  next.mutes = [{ start: 3.1, end: 3.8, track: 'both', words: true }];
+  next.silences = [{ start: 3.1, end: 3.8, track: 'both' }];
+  applySilences(next);
+  assert.deepEqual(silent(next), [0]);
+});
+
+test('no part of the download holds what is silent', () => {
+  const at = (s) => new Date(Date.parse('2026-12-20T10:00:00.000Z') + s * 1000).toISOString();
+  const m = {
+    ...meeting(), whisper: { model: 'medium', task: 'translate' }, startedAt: at(0), audio: { startedAt: at(0), durationMs: 40000 },
+    entries: [{ seq: 0, speaker: 'Dana', text: 'my password is lemon', at: at(6), end: at(8) }, { seq: 1, speaker: 'Dana', text: 'that is right', at: at(10), end: at(11) }],
+    original: [{ start: 3, end: 20, track: 'system', text: 'a long line with lemon in it' }, { start: 21, end: 22, track: 'system', text: 'later' }],
+    highlights: [{ track: 'system', start: 3, end: 7.45, kind: 'star', note: 'mine', text: 'Did they win? lemon And you?' }],
+  };
+  m.segments[2].review = { choice: 'whisper', text: 'That is right.', whisper: 'That is right.', captions: 'my password is lemon' };
+  assert.equal(v2view.withoutSilent(m), m, 'nothing is left out while nothing is silent');
+  mute(m, { start: 5, end: 6.5, track: 'both', words: true });
+  const out = v2view.withoutSilent(m);
+  assert.ok(!JSON.stringify(out).includes('lemon'), JSON.stringify(out));
+  assert.deepEqual([out.highlights[0].note, out.original.length, out.entries.length], ['mine', 1, 1]);
+  assert.ok(JSON.stringify(m).includes('lemon'), 'the record keeps it');
+  assert.ok(!v2view.lines(m, { captions: true }).some((l) => l.caption.includes('lemon')), 'nor is it offered as the caption of the next line');
+});
+
+test('a part can be muted with its words before there is a transcript', () => {
+  const at = (s) => new Date(Date.parse('2026-12-20T10:00:00.000Z') + s * 1000).toISOString();
+  const m = { startedAt: at(0), audio: { startedAt: at(0), durationMs: 40000 }, entries: [{ seq: 0, speaker: 'Dana', text: 'my password is lemon', at: at(6), end: at(8) }, { seq: 1, speaker: 'Dana', text: 'bye', at: at(30), end: at(31) }] };
+  assert.equal(v2view.spokenCaptions(m), m);
+  mute(m, { start: 5, end: 7.5, track: 'both', words: true });
+  assert.deepEqual(v2view.spokenCaptions(m).entries.map((e) => e.text), ['bye']);
+  m.segments = meeting().segments;
+  Object.assign(m, { clusters: meeting().clusters, turns: meeting().turns });
+  applySilences(m);
+  assert.ok(m.segments.some((s) => s.silent), 'the text that comes later is silent there');
+});

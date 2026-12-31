@@ -765,6 +765,11 @@ v2test('silent words and muted sound are left out of everything that leaves nott
   assert.deepEqual([back.mutes, stored(id).silences], [[], undefined]);
   assert.equal((await post(id, 'undo')).status, 200);
   assert.equal((await view(id)).mutes.length, 1, 'and Undo mutes it again');
+  // The first silence of a meeting: undone, nothing of it is left.
+  assert.equal((await post(id, 'mute', { on: false, start: secret.start, end: secret.end })).status, 200);
+  assert.equal((await post(id, 'mute', { on: true, start: secret.start, end: secret.end, track: 'both', words: true })).status, 200);
+  assert.equal((await post(id, 'undo')).status, 200);
+  assert.deepEqual([stored(id).mutes, stored(id).silences, stored(id).segments.some((s) => s.silent)], [undefined, undefined, false]);
   assert.equal(before.segments.length, v.lines.length);
   assert.equal((await call('DELETE', `/api/meetings/${id}`)).status, 200);
 });

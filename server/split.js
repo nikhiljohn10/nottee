@@ -13,6 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const giving = require('./give.js');
 const v2view = require('./v2view.js');
 
 const SHORTEST_S = 1;
@@ -92,7 +93,7 @@ function takePart(meeting, parts, index, { id, withMinutes, samples = {}, tracks
   return out;
 }
 
-function createSplit({ store, call, ready, audioDir, refuse, undo, made }) {
+function createSplit({ store, call, ready, audioDir, refuse, undo, made, silenced }) {
   const staging = (id = '') => path.join(store.dataDir, 'splitting', id);
   const journalFile = (id) => path.join(staging(id), 'journal.json');
   const note = (id, journal) => { fs.writeFileSync(`${journalFile(id)}.tmp`, JSON.stringify(journal), { flush: true }); fs.renameSync(`${journalFile(id)}.tmp`, journalFile(id)); };
@@ -311,6 +312,10 @@ function createSplit({ store, call, ready, audioDir, refuse, undo, made }) {
       for (const p of parts) for (const e of store.get(p.id).entries) if (e.seq > from.seq && !has.has(e.seq)) { has.add(e.seq); meeting.entries.push(e); }
       meeting.entries.sort((a, b) => a.seq - b.seq);
 
+      // What was made silent in a part stays silent.
+      const began = new Map((from.parts || []).map((p) => [p.meeting, Number(p.start) || 0]));
+      giving.keepSilent(meeting, parts.map((p) => ({ meeting: store.get(p.id), start: began.get(p.id) || 0 })));
+
       const journal = { id: from.id, back: true, trash: from.trash, parts: from.parts };
       fs.mkdirSync(staging(from.id), { recursive: true });
       note(from.id, journal);
@@ -327,6 +332,8 @@ function createSplit({ store, call, ready, audioDir, refuse, undo, made }) {
       }
       undo.forgetPeople();
       finishBack(journal);
+      // Nor is it a sample of anybody's voice.
+      if (silenced && (meeting.silences || []).length) await silenced(from.id).catch(() => {});
       store.emit('change', { type: 'created', id: from.id, status: meeting.status });
       return { id: from.id };
     } finally {

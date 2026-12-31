@@ -148,11 +148,11 @@ const silentShare = (meeting, start, end, track) => {
 // Meet's captions that say what is silent, as a set of their numbers. A caption is
 // long and only roughly in its place. So it goes when most of it is silent; where
 // the owner muted something with its words, already when it covers most of that.
-function silentCaptions(meeting) {
+function silentCaptions(meeting, myName = '') {
   const out = new Set();
   if (!meeting || !(meeting.silences || []).length) return out;
   const muted = (meeting.mutes || []).filter((m) => m.words);
-  for (const c of alignCaptions(meeting)) {
+  for (const c of alignCaptions(meeting, myName)) {
     const track = c.self ? 'mic' : 'system';
     const covers = muted.some((m) => (m.track === 'both' || m.track === track) && Math.min(m.end, c.end) - Math.max(m.start, c.start) >= (m.end - m.start) / 2);
     if (covers || silentShare(meeting, c.start, c.end, track) > (c.end - c.start) / 2) out.add(c.seq);
@@ -160,8 +160,34 @@ function silentCaptions(meeting) {
   return out;
 }
 
-// The text as spoken, without what is silent.
-const spokenOriginal = (meeting) => (meeting.original || []).filter((l) => silentShare(meeting, l.start, l.end, l.track) <= (l.end - l.start) / 2);
+// The text as spoken, without what is silent. Its lines are never cut, so a line
+// goes when any part of it is.
+const spokenOriginal = (meeting) => (meeting.original || []).filter((l) => silentShare(meeting, l.start, l.end, l.track) <= 0.05);
+
+// The record for the JSON download: nowhere in it what the owner made silent.
+// A highlight holds a copy of its line from when it was marked, and a checked line
+// holds the caption that Meet showed for it.
+function withoutSilent(meeting, myName = '') {
+  if (!(meeting.silences || []).length) return meeting;
+  const hidden = silentCaptions(meeting, myName);
+  const out = { ...meeting };
+  if (out.segments) out.segments = spoken(meeting).map((s) => (s.review ? { ...s, review: { ...s.review, captions: '' } } : s));
+  out.entries = (out.entries || []).filter((e) => !hidden.has(e.seq));
+  if (out.original) out.original = spokenOriginal(meeting);
+  if (out.highlights) {
+    out.highlights = out.highlights.filter((h) => { const seg = highlightLine(meeting.segments, h); return !(seg && seg.silent); })
+      .map((h) => (silentShare(meeting, h.start, h.end, h.track) > 0.05 ? { ...h, text: '' } : h));
+  }
+  delete out.missed;
+  delete out.reviewArchive;
+  return out;
+}
+
+// The captions of a meeting that has no transcript, without what is silent.
+function spokenCaptions(meeting, myName = '') {
+  const hidden = silentCaptions(meeting, myName);
+  return hidden.size ? { ...meeting, entries: meeting.entries.filter((e) => !hidden.has(e.seq)) } : meeting;
+}
 
 /* ---------- trimming ---------- */
 
@@ -266,7 +292,7 @@ function highlightList(meeting, shown) {
   return highlightsOf(meeting).filter((h) => { const seg = highlightLine(meeting.segments, h); return !(seg && seg.silent); }).map((h) => {
     const seg = highlightLine(meeting.segments, h);
     const line = seg ? shown.find((l) => l.seq === seg.id) : null;
-    return { key: highlightKey(h), seq: line ? line.seq : null, track: h.track, start: line ? line.start : h.start, end: line ? line.end : h.end, kind: h.kind, note: h.note || '', done: h.done || '', text: line ? line.text : h.text || '', speaker: line ? line.speaker : '', cut: line ? line.cut : false };
+    return { key: highlightKey(h), seq: line ? line.seq : null, track: h.track, start: line ? line.start : h.start, end: line ? line.end : h.end, kind: h.kind, note: h.note || '', done: h.done || '', text: line ? line.text : silentShare(meeting, h.start, h.end, h.track) > 0.05 ? '' : h.text || '', speaker: line ? line.speaker : '', cut: line ? line.cut : false };
   });
 }
 
@@ -297,8 +323,9 @@ function lines(meeting, { myName = '', dataDir = '', captions = false, raw = fal
   const marked = raw ? new Map() : highlightMap(meeting);
   const shown = new Map();
   if (captions) {
+    const hidden = silentCaptions(meeting, myName);
     for (const c of alignCaptions(meeting, myName)) {
-      if (c.line != null) shown.set(c.line, shown.has(c.line) ? `${shown.get(c.line)} ${c.text}` : c.text);
+      if (c.line != null && !hidden.has(c.seq)) shown.set(c.line, shown.has(c.line) ? `${shown.get(c.line)} ${c.text}` : c.text);
     }
   }
   const { people } = dataDir && !raw ? loadPeople(dataDir) : { people: new Map() };
@@ -377,7 +404,7 @@ function textsOf(meeting) {
 function textVersion(meeting, version, options = {}) {
   if (!TEXTS.includes(version) || !textsOf(meeting).includes(version)) return null;
   if (version === 'final') return asCaptionShape(meeting, options);
-  const hidden = version === 'captions' ? silentCaptions(meeting) : new Set();
+  const hidden = version === 'captions' ? silentCaptions(meeting, options.myName) : new Set();
   const copy = version === 'captions' ? { ...meeting, entries: (meeting.entries || []).filter((e) => !hidden.has(e.seq)) } : { ...asCaptionShape(meeting, { ...options, raw: true }), selfName: '' };
   delete copy.minutes;
   delete copy.highlightLines;
@@ -433,4 +460,4 @@ function captionHints(meeting) {
   return out;
 }
 
-module.exports = { silentCaptions, spokenOriginal, TEXTS, TEXT_LABELS, textsOf, textVersion, whyNoText, textsView, loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, captionSpans, clusterNumbers, selfName, cleanCuts, cutsOf, cutSeconds, isCut, HIGHLIGHT_KINDS, HIGHLIGHT_LABELS, highlightsOf, highlightLine, highlightList, highlightKey, allHighlights, canBeDone };
+module.exports = { silentCaptions, spokenOriginal, withoutSilent, spokenCaptions, TEXTS, TEXT_LABELS, textsOf, textVersion, whyNoText, textsView, loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, captionSpans, clusterNumbers, selfName, cleanCuts, cutsOf, cutSeconds, isCut, HIGHLIGHT_KINDS, HIGHLIGHT_LABELS, highlightsOf, highlightLine, highlightList, highlightKey, allHighlights, canBeDone };

@@ -67,6 +67,17 @@ test('late lines are kept when the recording is put back together', async (t) =>
   assert.deepEqual([...store.index.keys()], [ID]);
 });
 
+test('what was made silent in a part stays silent when the recording is put back together', async (t) => {
+  const { store, splits } = setUp(t);
+  const { ids } = await splits.split(ID, both);
+  store.mutate(ids[1], (m) => { m.mutes = [{ start: 10, end: 25, track: 'both', words: true }]; m.silences = [{ start: 10, end: 25, track: 'both' }]; });
+  await splits.joinAgain(ids[0]);
+  const whole = store.get(ID);
+  assert.deepEqual(whole.mutes, [{ start: 60, end: 75, track: 'both', words: true }]);
+  assert.deepEqual(whole.silences, [{ start: 60, end: 75, track: 'both' }]);
+  assert.deepEqual(store.effective(whole).entries.map((e) => e.seq), [0], 'and the caption said there is left out');
+});
+
 test('a way back that fails, or is cut off, can be tried again', async (t) => {
   const { store, engine, make, at, splits } = setUp(t);
   const { ids } = await splits.split(ID, both);

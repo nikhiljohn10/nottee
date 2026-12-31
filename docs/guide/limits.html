@@ -63,6 +63,7 @@
       <li>One real meeting of 88 minutes with loudspeakers, measured afterwards on a copy of its recording. It led to a fix in the echo removal; with the fix the echo on that copy goes down by about 22 dB.</li>
       <li>The extension in Chromium, end to end, against a simulated Meet page.</li>
       <li>The installer: on a second PC (Windows 11, NVIDIA RTX 3070) installed for all users, updated from inside nottee, the recording engine set up and Chrome connected.</li>
+      <li>Recording and transcribing on that second PC: four podcasts, two of them in Malayalam, taken from the computer's sound. In two of them nottee found 3 of 3 and 5 of 6 speakers. In the other two, about 2 minutes each were corrected by hand: 90% and 92% of the words there were with the right person.</li>
     </ul>
 
     <h2 id="untested">What has not been tested</h2>
@@ -72,10 +73,11 @@
       <li>Firefox on a real call. The extension was run in Firefox 162 against a simulated Meet page only.</li>
       <li>A real upload to Google Drive.</li>
       <li>A headset really plugged in, or a microphone really unplugged, during a call.</li>
-      <li>Meetings in languages other than English. One real 30-second sample of Malayalam was translated to fluent English; that is encouraging, not a measurement.</li>
+      <li>Real meetings in languages other than English, and how good the English translation is.</li>
       <li>Recognising real people across real meetings, people talking over each other, and meetings of several hours.</li>
-      <li>The page of a meeting as it is now, the right-click menus, find, import, undo and splitting: they were tried in a browser on simulated meetings, not yet in nottee's own window or on a real meeting. The strip that shows while nottee records was not tried on a real call.</li>
-      <li>A recording on any PC other than the one nottee was built on.</li>
+      <li>What is new in version 2.1.0, on a real call: it was tried on recordings and on simulated meetings. Silence and Mute were tried on simulated meetings only.</li>
+      <li>The right-click menus, find, import and splitting on a real meeting, and the strip that shows while nottee records on a real call.</li>
+      <li>A recording on a PC without an NVIDIA graphics card.</li>
     </ul>
 
     <h2 id="limits">What nottee does not do</h2>
@@ -103,6 +105,7 @@
         <tr><td>"The transcription process crashed at …"</td><td>nottee tries once more by itself. If that fails, the message says where it stopped; <code>transcribe.log</code> in the meeting's audio folder has the details. Update the NVIDIA driver and press <strong>Repair engine</strong> in Settings.</td></tr>
         <tr><td>The engine setup stopped</td><td>The page says why. Check the connection and the free disk space and press <strong>Continue</strong>: it carries on where it was.</td></tr>
         <tr><td>A speaker shows as "You"</td><td>Set your name in Settings, under Recording.</td></tr>
+        <tr><td>One line holds words of several people</td><td>Press <strong>Edit transcript</strong> under the waveform and drag the words to whoever said them. <a href="meetings.html#speakers">How it works.</a></td></tr>
         <tr><td>Two people appear as one speaker, or there are too many speakers</td><td>Under <strong>Speakers</strong>, choose how many people spoke and press <strong>Sort the voices again</strong>. The words stay as they are.</td></tr>
         <tr><td>The same person appears as two speakers</td><td>Give both the same name, or join them under <strong>People</strong> with "Same person as".</td></tr>
         <tr><td>Nothing happens in Firefox</td><td>Open the popup and grant access, then reload the Meet tab.</td></tr>

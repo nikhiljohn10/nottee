@@ -26,7 +26,7 @@ export async function toggle() {
   const { audio } = r.view();
   const both = Boolean(audio.mic && audio.system);
   const hear = r.reader.hear;
-  now = { id: r.reader.id, a, b, track: !both ? (audio.mic ? 'mic' : 'system') : hear, words: Boolean(r.view().whisper), both, node: el('section', { class: 'panel mute-panel', id: 'mute-panel', 'aria-labelledby': 'mute-h' }) };
+  now = { id: r.reader.id, a, b, track: !both ? (audio.mic ? 'mic' : 'system') : hear, words: true, both, node: el('section', { class: 'panel mute-panel', id: 'mute-panel', 'aria-labelledby': 'mute-h' }) };
   await r.redraw();
   if (now) { now.node.scrollIntoView({ block: 'nearest' }); const go = document.getElementById('mute-go'); if (go) go.focus({ preventScroll: true }); }
 }
@@ -54,7 +54,8 @@ export function draw() {
     el('h2', { id: 'mute-h', text: `Mute ${r.fine(now.a)} to ${r.fine(now.b)}` }),
     now.both && el('div', { class: 'field' }, el('label', { for: 'mute-track', text: 'Whose sound' }), track,
       el('small', { text: 'The others are in one track: when two of them speak at once, both are muted.' })),
-    r.view().whisper && el('label', { class: 'check' }, words, 'Leave its words out of the transcript too'),
+    el('label', { class: 'check' }, words, 'Leave its words out of the transcript too'),
+    el('p', { class: 'hint', text: 'A line whose text you corrected goes as a whole when a part of it is muted.' }),
     el('p', { class: 'hint', text: 'The part is silent when you play or export it. It is not erased: the recording on this computer and in your backups still has it.' }),
     el('div', { class: 'formrow' },
       el('button', { class: 'btn primary', type: 'button', id: 'mute-go', text: 'Mute', onclick: mute }),
@@ -74,5 +75,5 @@ async function send(body, done) {
   } catch (err) { ctx.toast(err.message); }
 }
 
-const mute = () => send({ on: true, start: now.a, end: now.b, track: now.track, words: now.words }, now.words ? 'Muted, and its words left the transcript.' : 'Muted.');
+const mute = () => send({ on: true, start: now.a, end: now.b, track: now.track, words: now.words }, !now.words ? 'Muted.' : r.view().whisper ? 'Muted, and its words left the transcript.' : 'Muted. Its words stay out of the transcript too.');
 export const unmute = (a, b) => send({ on: false, start: a, end: b }, 'The sound is back.');

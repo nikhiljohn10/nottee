@@ -96,7 +96,8 @@ function createUndo({ store, mutate, call, libraryRev, changed }) {
     mutate(id, (m) => {
       const { before } = step;
       m.clusters = copy(before.clusters);
-      if (before.whole) Object.assign(m, copy(before.whole));
+      // What was not there before the change must not stay.
+      for (const [key, value] of Object.entries(before.whole || {})) { if (value === undefined) delete m[key]; else m[key] = copy(value); }
       const was = new Map(before.lines.map(([key, cluster, moved, unsure]) => [key, { cluster, moved, unsure }]));
       for (const seg of m.segments || []) {
         const old = was.get(seg.id);

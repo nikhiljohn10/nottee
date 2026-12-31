@@ -1285,6 +1285,7 @@ class ModelDownloadTests(unittest.TestCase):
             "size": len(self.model) + 2,
             "model_bin_size": len(self.model),
             "model_bin_sha256": hashlib.sha256(self.model).hexdigest(),
+            "small_sha256": {"config.json": hashlib.sha256(b"{}").hexdigest()},
             **more,
         }
 
@@ -1302,6 +1303,19 @@ class ModelDownloadTests(unittest.TestCase):
         self.assertEqual((spec["dir"] / "model.bin").read_bytes(), self.model)
         self.assertEqual(sorted(p.name for p in spec["dir"].iterdir()), ["config.json", "model.bin"])
         self.assertTrue(preflight.whisper_present(spec))
+
+    def test_the_small_files_are_checked_too(self):
+        spec = self.spec(small_sha256={"config.json": "0" * 64})
+        with self.assertRaisesRegex(RuntimeError, "config.json: the checksum"):
+            preflight.download_whisper(spec)
+        self.assertEqual([p.name for p in spec["dir"].iterdir()], [preflight.UNFINISHED])
+        # One that is there and was changed is fetched again.
+        spec = self.spec()
+        (spec["dir"] / "config.json").write_text("something else")
+        preflight.download_whisper(spec)
+        self.assertEqual((spec["dir"] / "config.json").read_bytes(), b"{}")
+        for real in (preflight.WHISPER, *preflight.MORE_WHISPER.values()):
+            self.assertEqual({"model.bin", *real["small_sha256"]}, set(real["files"]))
 
     def test_a_file_with_another_checksum_is_thrown_away(self):
         spec = self.spec(model_bin_sha256="0" * 64)

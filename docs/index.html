@@ -174,6 +174,8 @@
         <li class="reveal"><strong>Names, learned once</strong><span>Click a speaker and type a name. In later meetings nottee proposes that person by voice, and you confirm or reject with one click.</span></li>
         <li class="reveal"><strong>English, whatever was spoken</strong><span>By default the transcript is written in English even when the meeting mixes languages. "As spoken" and a fixed language are in Settings.</span></li>
         <li class="reveal"><strong>Loudspeakers are fine</strong><span>If your microphone also hears the others, nottee takes them out of your track, so nobody's words appear twice.</span></li>
+        <li class="reveal"><strong>Words under the wrong name?</strong><span>See every word under its sound, with one track for each speaker, and drag it to whoever said it. <a href="guide/meetings.html#speakers">How it works</a></span></li>
+        <li class="reveal"><strong>Skipped speech, heard again</strong><span>Where somebody speaks and Whisper wrote nothing, nottee listens twice more, and adds the words only when both times agree.</span></li>
         <li class="reveal"><strong>Hear any line again</strong><span>Every line has a play button that loops just that line. Trim silences and small talk without touching the recording.</span></li>
         <li class="reveal"><strong>Mark it while it happens</strong><span>While nottee records, a small strip shows the sound of both sides. One button marks the moment, and the line said there is highlighted in the transcript.</span></li>
         <li class="reveal"><strong>Two calls in one recording?</strong><span>Split it where the next meeting begins. Each part keeps its sound, text and names, and you can put it back together.</span></li>
@@ -347,11 +349,11 @@
       <p class="kicker"><span class="no">06</span> Straight talk</p>
       <h2>What has been <em class="hl scrub">tested.</em></h2>
     </header>
-    <p class="sub">nottee is young. It was built and measured on one PC and installed on a second. This is the state of version 2.1.0, without polish.</p>
+    <p class="sub">nottee is young. It was built and measured on two PCs. This is the state of version 2.1.0, without polish.</p>
     <ul class="stats">
       <li class="reveal"><b>9<small>min</small></b><span>to transcribe a simulated one-hour meeting, with Whisper medium on an NVIDIA GTX 1080 Ti.</span></li>
       <li class="reveal"><b>2<small>calls</small></b><span>Two real meetings with loudspeakers, 88 and 39 minutes, measured afterwards on copies.</span></li>
-      <li class="reveal"><b>1<small>PC</small></b><span>Everything was built and measured on one computer. Yours may differ.</span></li>
+      <li class="reveal"><b>2<small>PCs</small></b><span>Everything was built and measured on two computers with NVIDIA cards. Yours may differ.</span></li>
     </ul>
     <div class="ledger">
       <div class="page page-yes">
@@ -361,6 +363,7 @@
           <li>The whole chain on simulated meetings: recording, transcript on the right track, echo removed, two voices told apart and recognised in a second meeting.</li>
           <li>Two real meetings with loudspeakers, 88 and 39 minutes, measured afterwards on copies.</li>
           <li>The extension, end to end in Chromium, against a simulated Meet page.</li>
+          <li>Four podcasts, two of them in Malayalam, recorded and transcribed on a second PC with an NVIDIA RTX 3070.</li>
           <li>The installer, the update with one click and the setup of the engine, on a second PC.</li>
         </ul>
         <p class="page-note"><button class="term" type="button" popovertarget="note-simulated">What is a simulated meeting?</button></p>
@@ -386,7 +389,7 @@
       <li class="reveal"><i aria-hidden="true">10 · 11</i><b>Windows 10 or 11</b><span>64-bit. The installer needs no administrator rights when you install for yourself.</span></li>
       <li class="reveal"><i aria-hidden="true">GPU</i><b>An NVIDIA card</b><span>For fast transcription. Without one Whisper runs on the processor, much slower.</span></li>
       <li class="reveal"><i aria-hidden="true">6 GB</i><b>About 6 GB of disk</b><span>3 GB for the recording engine, 1.6 GB for the models, and room for your recordings.</span></li>
-      <li class="reveal"><i aria-hidden="true">1 of 4</i><b>Chrome, Edge, Brave or Firefox</b><span>The extension for Firefox is on Mozilla's site, once they have reviewed it. For the others it is in the Chrome Web Store.</span></li>
+      <li class="reveal"><i aria-hidden="true">1 of 4</i><b>Chrome, Edge, Brave or Firefox</b><span>The extension is in the store of each: Chrome Web Store, Edge Add-ons and Mozilla's site.</span></li>
     </ul>
   </div>
 </section>

@@ -47,7 +47,7 @@ and learns who is speaking by voice. No bot joins the call.
 </tr>
 <tr>
 <td width="33%" valign="top"><b>Works with loudspeakers</b><br>The others' voices are taken out of your microphone's track, so nobody's words should appear twice.</td>
-<td width="33%" valign="top"><b>Every line can be heard</b><br>Click a line to play it, correct it, or mark it as a decision, an action item or a question.</td>
+<td width="33%" valign="top"><b>Every word can be put right</b><br>Click a line to hear it. Correct it, or drag words to whoever really said them.</td>
 <td width="33%" valign="top"><b>Ready for Claude</b><br>A small MCP server lets Claude search your meetings and draft minutes. Only you can approve them.</td>
 </tr>
 </table>
@@ -72,6 +72,11 @@ and learns who is speaking by voice. No bot joins the call.
 <td><b>Two calls in one recording?</b> Split it without losing sound quality, and put it back together if you change your mind.</td>
 </tr>
 </table>
+
+**Put words under the right name.** Edit transcript shows every word under its
+sound, with one track for each speaker. Drag it to whoever said it.
+
+<img src="docs/assets/img/edit.png" alt="Edit transcript: the waveform zoomed in, and under it one track for each speaker with the words in it. Three words are being given to a new speaker." width="820">
 
 ## How it works
 
@@ -569,6 +574,28 @@ of capture, Whisper and the speaker models and writes
   name almost like one of them ("Arjoun" for "Arjun"), nottee corrects it and
   the details of the meeting say which names it changed. Whisper itself is not given the
   list: on a real meeting that made it leave out more than half of the talk.
+- **Edit transcript:** when a line holds words of several people, the button
+  under the waveform opens the recording zoomed in, with every word under its
+  sound and one track for each speaker. Drag across words, then up or down to
+  whoever said them, or press the speaker's number. A click on a name plays
+  that speaker alone. One **Save** stores it all, and Undo takes it back.
+- **Missing words:** where somebody speaks and Whisper wrote nothing, nottee
+  listens twice more and adds the words only when both times say nearly the
+  same (marked "second pass"). On by default with an NVIDIA card. In Edit
+  transcript, G goes to the next part without words, where you take a
+  suggestion, press **Listen again**, or type what is said.
+- **Silence and Mute:** in Edit transcript, **Silence** makes words belong to
+  nobody, for example those of a television: they leave the transcript, search,
+  exports, Drive and Claude, and can be given back. **Mute…** under the waveform
+  makes a selected part silent when you play or export it. Neither erases
+  anything: the recording and your backups still hold it.
+- **Remove echo:** makes a second copy of the sound for listening, without the
+  echo of your loudspeakers and with less of the others' rooms. It runs only
+  when you press it, and the recording stays as it is.
+- **Another model:** Settings, Engine and updates, **Choose models** offers
+  Whisper large-v2 and large-v3 (3.1 GB each) besides medium. Every model keeps
+  its own text of a meeting, and **Text by** changes between them. Names you
+  confirmed go along.
 - **Trim the meeting:** the waveform works like the one in an audio editor.
   Drag over a part to select it, then **Cut selection** (or Delete) takes it
   out, and **Keep only selection** takes out everything before and after it.
@@ -666,7 +693,8 @@ under "Keyboard and mouse".
 
 ### What has been tested, and what has not
 
-Tested on this project's target PC (Windows 10, GTX 1080 Ti):
+Tested on this project's target PC (Windows 10, GTX 1080 Ti), and where it says so on a
+second one (Windows 11, RTX 3070):
 
 - Whisper medium runs on the graphics card with CUDA 12 and cuDNN 9.10.2.
 - Recording through the real Windows loopback device, and the whole chain
@@ -682,6 +710,10 @@ Tested on this project's target PC (Windows 10, GTX 1080 Ti):
 - On copies of that meeting and of a second real one (39 minutes): how often
   words of the others stand in your lines. 15 of 1,776 words and none of 447,
   counted by a program and not by ear.
+- On the second PC: four podcasts, two of them in Malayalam, recorded from the
+  computer's sound and transcribed. In two of them nottee found 3 of 3 and 5 of
+  6 speakers. In the other two, about 2 minutes each were corrected by hand: 90%
+  and 92% of the words there were with the right person.
 - Following a changed output device and finding a microphone again: with
   simulated devices, and on the real loopback device with a pretended change.
 
@@ -693,11 +725,11 @@ Not tested yet, so treat as unknown until you have tried it:
   simulated devices only.
 - A headset really plugged in, or a microphone really unplugged, during a
   call.
-- The page of a meeting, the right-click menus, find, import, undo and
-  splitting in nottee's own window or on a real meeting: they were tried in a
-  browser on simulated meetings. The strip on a real call.
-- Malayalam in real meetings. One real 30-second sample was translated to
-  fluent English; that is encouraging, not a measurement.
+- What is new in 2.1.0, on a real call: it was tried on recordings and on
+  simulated meetings. Silence and Mute on simulated meetings only.
+- The right-click menus, find, import and splitting on a real meeting, and the
+  strip on a real call.
+- Malayalam in real meetings, and how good its English translation is.
 - Recognition of real people across real meetings, and long meetings (clock
   drift between the two tracks over hours).
 - Several people sharing one remote microphone, and people talking over each
@@ -796,7 +828,7 @@ docs/        index.html, guide/, assets/: the website (GitHub Pages serves this 
              REVIEW-2026-12-24.md: the code review, its fixes and the measurements
              PUBLISHING.md: how to put the extension in the browser stores
              TEST-AUDIO.md: free recordings on the web for testing
-             SECURITY-2026-12-24.md: the security audit, what was fixed, what is open
+             SECURITY-2026-12-24.md: the security audit and the checks since, what was fixed, what is open
 ```
 
 Edit files in `extension/src`, run `npm run build:ext`, then reload the

@@ -147,7 +147,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (120 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (121 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -962,7 +962,11 @@ could read it before.
   `give.js`) is the only place that shows them. The JSON download leaves them out too, a
   backup does not. `meeting.silences` keeps the places on the recording's clock, so that a
   new text is silent there (`applySilences()`). There is no track for silence: the owner
-  did not want one. A silent stretch is in no voice sample (`unlearn()`).
+  did not want one. A silent stretch is in no voice sample (`unlearn()`). A line that is
+  one piece (corrected, or without word times) goes as a whole once a part of it is muted
+  with its words. A new place that keeps a copy of words (a highlight does, a checked line
+  does) must be added to `withoutSilent()`, which makes the JSON download. A recording that
+  is put back together keeps the silences of its parts (`keepSilent()`).
 - **Mute** is `meeting.mutes` (`start`, `end`, `track`, `words`), written only by `mute()` and
   `unmute()` in `give.js`. The player and `clip.py` leave the sound out; no audio file is
   changed, and Whisper still hears it. So never call it erased: the window says that the

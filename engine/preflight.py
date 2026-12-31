@@ -97,6 +97,11 @@ WHISPER = {
     "size": 1_530_571_735,
     "model_bin_size": 1_527_906_378,
     "model_bin_sha256": "9b45e1009dcc4ab601eff815b61d80e60ce3fd8c74c1a14f4a282258286b51ae",
+    "small_sha256": {
+        "config.json": "3622a2ddc41ec0e0fd4e68c13c6830f03b90c38d89aaad184de02c8c642cf807",
+        "tokenizer.json": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
+        "vocabulary.txt": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
+    },
 }
 # Larger ones, only when the owner chooses them in the Models window. Sizes and
 # checksums were read from Hugging Face on 30 December 2026.
@@ -110,6 +115,11 @@ MORE_WHISPER = {
         "size": 3_089_578_858,
         "model_bin_size": 3_086_912_962,
         "model_bin_sha256": "bf2a9746382e1aa7ffff6b3a0d137ed9edbd9670c3b87e5d35f5e85e70d0333a",
+        "small_sha256": {
+            "config.json": "d86b7a7664a12559d644aa210a32ce9a7e03913e794b7ea4fb7182de69e273a7",
+            "tokenizer.json": "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
+            "vocabulary.txt": "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
+        },
     },
     "large-v3": {
         "name": "Whisper large-v3, multilingual (Systran/faster-whisper-large-v3)",
@@ -120,6 +130,12 @@ MORE_WHISPER = {
         "size": 3_090_835_702,
         "model_bin_size": 3_087_284_237,
         "model_bin_sha256": "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1",
+        "small_sha256": {
+            "config.json": "a9306624f5ec14270a014b647e5c316b6e03a662c369758d1b90697a7b0655b9",
+            "preprocessor_config.json": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+            "tokenizer.json": "6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca",
+            "vocabulary.json": "c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1",
+        },
     },
 }
 # Lies in a model's folder from the start of its download until its checksum was
@@ -1110,11 +1126,17 @@ def download_whisper(spec: dict = WHISPER) -> None:
     shutil.rmtree(folder / ".cache", ignore_errors=True)
     tail = f"{spec['repo']}/resolve/{spec['revision']}/"
     for name in spec["files"]:
-        if name == "model.bin" or (folder / name).is_file():
+        if name == "model.bin":
+            continue
+        wanted = spec["small_sha256"][name]
+        if (folder / name).is_file() and sha256_of(folder / name) == wanted:
             continue
         part = folder / (name + ".part")
         with fetch.open_url(HUGGING_FACE + tail + name) as answer:
             part.write_bytes(answer.read())
+        if sha256_of(part) != wanted:
+            part.unlink()
+            raise RuntimeError(f"{name}: the checksum does not match; the file was deleted")
         part.replace(folder / name)
     model_bin = folder / "model.bin"
     if model_bin.is_file() and sha256_of(model_bin) != spec["model_bin_sha256"]:

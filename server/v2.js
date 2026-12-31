@@ -186,6 +186,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   const splits = createSplit({
     store, undo, call: (...args) => call(...args), ready: () => ready(), audioDir: (id) => audioDir(id), refuse: (m) => noSplit(m),
     made: (id) => { if (v2view.hasTranscript(store.get(id))) onTranscribed(id); },
+    silenced: (id) => unlearn(id, (store.get(id).silences || []).filter((s) => s.track !== 'mic')),
   });
   splits.recover();
 
@@ -1367,7 +1368,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (!meeting || !v2view.hasTranscript(meeting)) throw fail(404, 'This meeting has no transcript yet.');
     const seg = meeting.segments.find((s) => s.id === segmentId);
     if (!seg) throw fail(404, 'No such line');
-    const caption = v2view.alignCaptions(meeting, getConfig().myName || '').filter((c) => c.line === segmentId).map((c) => c.text).join(' ');
+    const hidden = v2view.silentCaptions(meeting, getConfig().myName || '');
+    const caption = v2view.alignCaptions(meeting, getConfig().myName || '').filter((c) => c.line === segmentId && !hidden.has(c.seq)).map((c) => c.text).join(' ');
     let truth = '';
     if (choice === 'none') truth = null;
     else if (choice === 'whisper') truth = seg.text;
@@ -1754,8 +1756,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       else giving.mute(m, { start, end, track, words: Boolean(words) });
     });
     const now = store.get(id);
-    if (text && JSON.stringify(now.silences || []) !== before) {
-      await unlearn(id, (now.silences || []).filter((s) => s.track !== 'mic'));
+    if (JSON.stringify(now.silences || []) !== before) {
+      if (text) await unlearn(id, (now.silences || []).filter((s) => s.track !== 'mic'));
       onTranscribed(id);
     }
     return { mutes: now.mutes || [] };
@@ -1973,7 +1975,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   }
 
   function meetingView(meeting) {
-    const hiddenCaptions = v2view.silentCaptions(meeting);
+    const hiddenCaptions = v2view.silentCaptions(meeting, getConfig().myName || '');
     const config = getConfig();
     const library = v2view.loadPeople(store.dataDir);
     const numbers = v2view.clusterNumbers(meeting);
