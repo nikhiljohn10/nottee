@@ -584,7 +584,7 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   `scripts/release-notes.js` stops it unless the tag, `package.json`,
   `app/nottee.csproj` and `CHANGELOG.md` name the same version. Pushing a
   tag is publishing: never push one without the owner saying so.
-  Published up to 2.0.1 (28 December 2026). 2.0.0 holds everything from 1.9.3 on;
+  Published up to 2.1.0 (1 January 2027). 2.0.0 holds everything from 1.9.3 on;
   those versions have no release of their own.
 - The owner prefers that you decide and move on. State the choice and the
   reason in one line instead of asking, unless the choice risks their data or
@@ -665,6 +665,7 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
   in a theme other than Windows' own, a right click (no browser menu), and
   Paste from a menu. In a browser all of it was tried on simulated meetings;
   the app was only seen to start in the chosen theme and to keep it.
+- The one-click update from 2.0.1 to 2.1.0, from GitHub.
 - Refusing the administrator prompt of an update: nottee must open again
   unchanged, with the reason. (The update itself was done, see below.)
 - The engine really updated after an update of nottee (stand-in setup only).
@@ -674,7 +675,8 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
   install it from there in Firefox and connect it to an installed nottee.
 - The Edge extension from Microsoft Edge Add-ons (1.4.2, live on 31 December 2026):
   install it in Edge and connect it to an installed nottee.
-- The Microsoft Store edition (package 2.0.0, live on 31 December 2026): installed
+- The Microsoft Store edition (package 2.0.0, live on 31 December 2026; 2.1.0 submitted
+  by the owner on 1 January 2027, not yet known to be live): installed
   from the Store itself; a real call, real sound and the microphone in it; a PC
   without NVIDIA. See `docs/STORE.md`.
 - A larger Whisper model on the GTX 1080 Ti and on a PC without NVIDIA.

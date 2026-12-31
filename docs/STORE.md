@@ -2,7 +2,8 @@
 
 State on 31 December 2026: **live** (package 2.0.0, Store ID 9MX8C4Q7RPVR), at
 <https://apps.microsoft.com/detail/9MX8C4Q7RPVR>. A new version needs a new
-package and a new submission by the owner. A trial package runs on the second PC. The installer on GitHub stays as it is;
+package and a new submission by the owner. **2.1.0 was submitted on 1 January 2027**
+and waits for Microsoft. A trial package runs on the second PC. The installer on GitHub stays as it is;
 this is a second edition.
 
 ## Why a package (MSIX)
@@ -84,7 +85,9 @@ Get-AppxPackage nottee.trial | Remove-AppxPackage
 
 ## New package for 2.1.0
 
-Built on 1 January 2027 from the released code; the owner uploads it. The texts for
+Built on 1 January 2027 from the released code and submitted by the owner that day.
+Before that the trial was updated from 2.0.0 to 2.1.0 on the second PC: it started, its
+7 meetings were there and the engine was ready. Nothing was recorded with it. The texts for
 the submission, with "What's new", are in `app/store/listing/texts.md`.
 
 ## Still needed
