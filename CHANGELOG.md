@@ -9,7 +9,7 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
-## 2.1.0 - 2026-12-30
+## 2.1.0 - 2027-01-01
 
 ### Added
 - **"How many people spoke?"** under the speakers of a recording. Choose the
