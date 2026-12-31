@@ -490,6 +490,19 @@ v2test('each model keeps its text: changing between them brings back the lines, 
   const mended = await view(id);
   assert.ok(mended.clusters.some((c) => c.name === 'Version Person'), 'a meeting from before gets its names when it is opened');
   assert.ok((await refs()).length && (await refs()).every((r) => /^\d+$/.test(r)), 'and only the samples of this text');
+  // The name is here and the file with the voices is not: another text has the voice.
+  const named = stored(id);
+  const at = named.clusters[Object.keys(named.clusters).find((k) => named.clusters[k].labelSource === 'manual')];
+  const group = Object.keys(named.clusters).find((k) => named.clusters[k].labelSource === 'manual');
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/clusters/${group}/unname`, {})).status, 200);
+  assert.equal(await heard('Version Person'), 0);
+  const voices = path.join(folder, 'clusters.npz');
+  fs.renameSync(voices, `${voices}.away`);
+  hub.store.mutate(id, (m) => { Object.assign(m.clusters[group], at); });
+  await view(id);
+  assert.ok((await refs()).length && (await refs()).every((r) => r.startsWith(`${other.key}:`)), 'the voice comes from the other text');
+  fs.renameSync(`${voices}.away`, voices);
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/clusters/${group}/name`, { name: 'Version Person' })).status, 200);
   // A name the owner takes away does not come back by itself.
   const mine = mended.clusters.find((c) => c.name === 'Version Person');
   assert.equal((await call('POST', `/api/v2/meetings/${id}/clusters/${mine.id}/reject`, { personId: mine.personId })).status, 200);

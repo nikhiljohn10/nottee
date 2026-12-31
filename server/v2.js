@@ -928,6 +928,21 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   }
   const namesFailed = (id) => (err) => console.error(`[nottee] ${id}: the voice samples did not follow the names: ${err.message}`);
 
+  // The names are here and the file with the voices is not (seen on a meeting
+  // that came from another computer without it): another text of the same sound
+  // has the voices of the same people.
+  async function voicesFromOtherText(id, meeting) {
+    if (fs.existsSync(path.join(audioDir(id), 'clusters.npz'))) return;
+    const { people } = v2view.loadPeople(store.dataDir);
+    const bare = new Set(confirmedIn(meeting).map((c) => c.personId).filter((p) => people.has(p) && !people.get(p).sampleCount));
+    if (!bare.size) return;
+    for (const { key } of Array.isArray(meeting.versions) ? meeting.versions : []) {
+      const text = versions.load(meeting, key);
+      if (!text) continue;
+      for (const { cluster, personId } of [...confirmedIn(text), ...carriedNames(meeting, text)]) if (bare.has(personId)) await call('POST', '/voices/hold', { dir: audioDir(id), meetingId: id, personId, cluster, text: key });
+    }
+  }
+
   // Until 31 December 2026 the names stayed behind when another model wrote a text,
   // and the voices of those people were forgotten. A meeting with such a text
   // gets both back the first time it is opened. Once for each text: a name the
@@ -935,6 +950,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   async function bringNames(id) {
     const meeting = store.get(id);
     if (!meeting || engine.state !== 'ready' || jobs.has(id) || recording.id === id || switching || !v2view.hasTranscript(meeting) || (meeting.v2 && meeting.v2.state !== 'done')) return;
+    await voicesFromOtherText(id, meeting);
     const done = new Set((meeting.v2 && meeting.v2.namesFrom) || []);
     const open = (Array.isArray(meeting.versions) ? meeting.versions : []).filter((v) => !done.has(v.key));
     if (!open.length) return;

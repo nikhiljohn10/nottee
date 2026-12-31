@@ -628,10 +628,9 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
 - The new speaker grouping (`voices.py`) on a real call, and on the two real
   meetings that lie on the first PC: it must not find worse groups there. It was
   measured on two podcasts only, and one person alone only on pieces of them.
-- Names and voices that were lost with another text come back when a meeting is opened:
-  tried on a copy of the owner's meetings on 31 December 2026 (6 of 17 people had a
-  voice before, 16 after), not in the installed copy. Recognising those people in a
-  next meeting was not tried: nobody is in two recordings yet.
+- Recognising people by voice in a next meeting: nobody is in two recordings yet. (That
+  names and voices lost with another text come back was checked in the installed copy on
+  31 December 2026: 6 of 17 people had a voice before, 16 after.)
 - The second pass on a real call, and how long it takes on the GTX 1080 Ti and without an
   NVIDIA card. It ran on copies of two podcasts; nobody has checked the added words by ear.
 - Edit transcript, and the lists of choices, in the app's window at another text size, and
