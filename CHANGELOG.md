@@ -35,6 +35,11 @@ with what was measured and verified, are under "As built" in
   speaker's number. Move as much as you like and press **Save** once: the lines
   are cut accordingly. It is under the waveform and in the right-click menus, and
   Undo takes all of it back.
+- **Remove echo.** A button on a recorded meeting makes a second copy of its sound for
+  listening: without the echo of your loudspeakers in your own track, and with less of
+  the rooms the others sit in. The recording is never changed. "Without echo" and
+  "Original sound" are next to Play, an export has what you hear, and the copy can be
+  deleted under Details. The transcript is always made from the original.
 - **A second pass for what Whisper skipped.** Where somebody speaks and no words
   were written, nottee listens twice more. When both times say nearly the same, the
   words are added and marked "second pass"; otherwise they are only offered to you.

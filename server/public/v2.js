@@ -73,6 +73,8 @@ export async function refresh() {
   } catch {
     status = null;
   }
+  if (status && status.cleaning) showWork('clean', cleanState());
+  else endWork('clean');
   jobs.clear();
   for (const job of (status && status.jobs) || []) jobs.set(job.id, job);
   if (status && status.recording && status.recording.status) levels = status.recording.status;
@@ -242,6 +244,13 @@ export function onEvent(event) {
     jobs.set(event.id, event);
     renderRecbar();
     if (reader.id === event.id) updateReaderJob(event);
+  } else if (event.type === 'v2:clean') {
+    const was = status && status.cleaning ? status.cleaning.id : '';
+    if (status) status.cleaning = event.cleaning;
+    if (event.cleaning) { showWork('clean', cleanState()); moveBars('clean', cleanState()); } else endWork('clean');
+    if (event.done) ctx.toast('The echo was removed. You hear the cleaned copy now; “Original sound” is next to Play.');
+    else if (event.error) ctx.toast(`The echo was not removed: ${event.error}`);
+    if (reader.id && (event.id || was !== (event.cleaning || {}).id) && [event.id, was, (event.cleaning || {}).id].includes(reader.id)) renderReader(reader.id, null, true);
   } else if (event.type === 'v2:marked') {
     ctx.toast(`Marked ${stamp(event.t)}. It becomes a highlight in the transcript.`);
   } else if (event.type === 'v2:setup-progress') {
@@ -403,7 +412,7 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
   const wasPlaying = sameMeeting && reader.playing;
   const places = sameMeeting ? meet.keepScroll() : null;
   const atBottom = sameMeeting && meet.atEnd();
-  if (!sameMeeting) { leaveReader(); reader.span = 0; reader.left = 0; reader.showOriginal = false; reader.tab = ''; reader.current = -1; reader.line = -1; }
+  if (!sameMeeting) { leaveReader(); reader.original = false; reader.span = 0; reader.left = 0; reader.showOriginal = false; reader.tab = ''; reader.current = -1; reader.line = -1; }
   // The trim being edited: an unsaved one stays, otherwise what is stored.
   const storedCuts = JSON.stringify(view.cuts || []);
   if (!sameMeeting && reader.drafts.has(id)) {
@@ -422,7 +431,9 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
   ctx.state.currentId = id;
 
   const hasAudio = Boolean(view.audio && (view.audio.mic || view.audio.system));
-  const audioKey = hasAudio ? `${view.audio.format || 'flac'}:${view.audio.durationMs}` : '';
+  // The copy without the echo is what is played, unless the owner chose the original.
+  const clean = (hasAudio && !reader.original && view.audio.clean) || {};
+  const audioKey = hasAudio ? `${view.audio.format || 'flac'}:${view.audio.durationMs}${clean.at ? `:${clean.at}` : ''}` : '';
   if (hasAudio && reader.audioKey !== `${id}:${audioKey}`) {
     for (const audio of Object.values(reader.audio)) { audio.pause(); audio.removeAttribute('src'); audio.load(); }
     reader.audio = {};
@@ -431,7 +442,7 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
       if (!view.audio[track]) continue;
       const audio = new Audio();
       audio.preload = 'metadata';
-      audio.src = `/api/v2/meetings/${id}/audio/${track}?v=${encodeURIComponent(audioKey)}`;
+      audio.src = `/api/v2/meetings/${id}/audio/${track}?v=${encodeURIComponent(audioKey)}${clean[track] ? '&sound=clean' : ''}`;
       audio.addEventListener('ended', () => {
         if (track !== masterTrack()) return;
         if (reader.loop && reader.playing) { const at = reader.loop.a; stopPlayback(); seek(at, true, true); } else stopPlayback();
@@ -505,6 +516,19 @@ function clusterColor(view, cluster) {
   return cluster.color ? colors.person(cluster.color) : colors.speaker(cluster.number - 1);
 }
 
+// "Remove echo", while it runs: one recording at a time.
+const cleaningOf = (id) => (status && status.cleaning && status.cleaning.id === id ? status.cleaning : null);
+const cleanState = () => ({ text: (status.cleaning && status.cleaning.step) || 'Removing the echo', fraction: (status.cleaning && status.cleaning.progress) || 0 });
+async function cleanAct(id, path) {
+  try {
+    await ctx.api(`/api/v2/meetings/${id}/clean${path}`, { method: 'POST', body: {} });
+    if (path === '/remove') ctx.toast('The cleaned copy was deleted. The original plays again.');
+    if (path === '/stop') ctx.toast('Stopped. The recording is as it was.');
+    await refresh();
+    if (reader.id === id) await renderReader(id, null, true);
+  } catch (err) { ctx.toast(err.message); }
+}
+
 function buildReader(view) {
   const id = view.id;
   const state = (view.v2 && view.v2.state) || '';
@@ -529,6 +553,12 @@ function buildReader(view) {
     hasAudio && state !== 'recording' && state !== 'transcribing' && el('button', { class: 'btn', type: 'button', text: 'Transcribe again', onclick: () => { reader.editing = { kind: 'transcribe' }; renderReader(id, null, true); } }),
   );
 
+  // "Remove echo" makes a second copy for listening; see server/clean.js.
+  if (hasAudio && !view.audio.clean && !cleaningOf(id)) {
+    actions.append(el('button', { class: 'btn', type: 'button', id: 'clean-start', text: 'Remove echo', disabled: Boolean(view.noClean),
+      title: view.noClean || 'Makes a copy of the sound without the echo of your loudspeakers and with less of the rooms the others sit in. The original stays, and you can change between them next to Play.', onclick: () => cleanAct(id, '') }));
+  }
+
   // The top of the centre: what the meeting is, what is going on with it, and its recording.
   const top = [el('div', { class: 'title-row' }, ctx.editableTitle(id, view.title)), facts, actions];
   if (state === 'recording') {
@@ -542,6 +572,10 @@ function buildReader(view) {
     top.push(el('p', { class: 'banner warn', role: 'alert', text: view.v2.stopped ? view.v2.error : `The transcription failed: ${view.v2.error}` }));
   } else if (state === 'not-recorded') {
     top.push(el('p', { class: 'banner warn', text: `${view.v2.error || 'This meeting was not recorded.'}` }));
+  }
+  if (cleaningOf(id)) {
+    top.push(el('div', { class: 'banner', id: 'reader-clean' }, makeBar('clean', cleanState()),
+      el('span', { class: 'inline-form' }, el('button', { class: 'btn small', type: 'button', text: 'Stop', title: 'The recording stays as it is.', onclick: () => cleanAct(id, '/stop') }))));
   }
   if (reader.editing && reader.editing.kind === 'transcribe') top.push(transcribeForm(view));
   const editing = hasAudio && editor.isOpen(id);
@@ -763,6 +797,10 @@ function detailsPanel(view, seconds) {
   const day = new Date(view.startedAt);
   row('Date', `${day.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${ctx.clock(view.startedAt, false)}${view.endedAt ? ` to ${ctx.clock(view.endedAt, false)}` : ''}`);
   if (seconds) row('Recording', `${duration(seconds)}${audio.format ? `, ${audio.format === 'opus' ? 'compressed (Opus)' : 'lossless (FLAC)'}` : ''}`);
+  if (audio.clean) {
+    row('Without echo', [`a copy of ${[audio.clean.mic && 'your track', audio.clean.system && 'the others'].filter(Boolean).join(' and ')}, made on ${new Date(audio.clean.at).toLocaleDateString()} `,
+      el('button', { class: 'linkish small', type: 'button', id: 'clean-remove', text: 'Delete the copy', title: 'Only the cleaned copy goes. The recording stays.', onclick: () => cleanAct(view.id, '/remove') })]);
+  }
   if (audio.importedFrom) row('Imported from', audio.importedFrom);
   else if (audio.startedAt) row('Your track', audio.mic ? devices.mic || 'recorded' : 'not recorded');
   if (audio.startedAt && !audio.importedFrom) row('The others', audio.system ? devices.system || 'recorded' : 'not recorded');
@@ -1581,10 +1619,14 @@ function playControls(view) {
     el('option', { value: 'mic', text: 'Hear only you', selected: reader.hear === 'mic', disabled: !view.audio.mic }),
     el('option', { value: 'system', text: 'Hear only the others', selected: reader.hear === 'system', disabled: !view.audio.system }));
   hear.addEventListener('change', () => { reader.hear = hear.value; applyHear(); });
+  const which = view.audio.clean && el('select', { class: 'btn', id: 'which-sound', 'aria-label': 'Cleaned or original sound', title: 'The cleaned copy is for listening. The transcript is always made from the original, which is never changed.' },
+    el('option', { value: 'clean', text: 'Without echo', selected: !reader.original }),
+    el('option', { value: 'original', text: 'Original sound', selected: reader.original }));
+  if (which) which.addEventListener('change', () => { reader.original = which.value === 'original'; renderReader(view.id, null, true); });
   const speed = el('select', { class: 'btn', id: 'speed', 'aria-label': 'Playback speed', title: 'Playback speed. J slower, L faster, K pause.' },
     RATES.map((rate) => el('option', { value: String(rate), text: `${rate}×${rate === 1 ? ' speed' : ''}`, selected: rate === reader.rate })));
   speed.addEventListener('change', () => setRate(Number(speed.value)));
-  return [play, el('span', { class: 'wave-time', id: 'wave-time', text: `${stamp(currentTime())} / ${stamp(totalSeconds())}` }), hear, speed];
+  return [play, el('span', { class: 'wave-time', id: 'wave-time', text: `${stamp(currentTime())} / ${stamp(totalSeconds())}` }), hear, which, speed].filter(Boolean);
 }
 
 // "Edit transcript": at the selection, else at the playhead.
@@ -1697,7 +1739,7 @@ async function exportAudio({ id = reader.id, what, kind, spans = exportSpans(wha
   if (!spans.length) { ctx.toast(what === 'selection' ? 'Select a part of the waveform first.' : 'Everything is cut: there is nothing to export.'); return; }
   showWork('export', { text: 'Making the audio file', moving: true });
   try {
-    const made = await ctx.api(`/api/v2/meetings/${id}/clip`, { method: 'POST', body: { what, spans, track, format: kind } });
+    const made = await ctx.api(`/api/v2/meetings/${id}/clip`, { method: 'POST', body: { what, spans, track, format: kind, clean: !(id === reader.id && reader.original) } });
     const link = el('a', { href: made.url, download: made.name });
     document.body.append(link);
     link.click();

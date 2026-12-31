@@ -105,6 +105,36 @@ const meeting = {
       await shot(`versions-${state}-${width}`);
     }
     step('the box about a transcription keeps its distance from the buttons and the recording');
+
+    // The sound without the echo: the button, its progress, and the change back to the original.
+    await page.unroute(`**/api/v2/meetings/${ID}`);
+    const played = [];
+    page.on('request', (r) => { if (/audio\/system/.test(r.url())) played.push(/sound=clean/.test(r.url())); });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.route('**/api/v2/status', async (route) => { const answer = await route.fetch(); await route.fulfill({ response: answer, json: { ...await answer.json(), cleaning: working } }); });
+    let working = null;
+    await page.route(`**/api/v2/meetings/${ID}`, async (route) => { const answer = await route.fetch(); await route.fulfill({ response: answer, json: { ...await answer.json(), noClean: '' } }); });
+    await page.route('**/clean', (route) => { working = { id: ID, progress: 0.4, step: 'Removing the room sound from the other voices' }; return route.fulfill({ json: { ok: true } }); });
+    await page.reload();
+    await page.waitForSelector('#clean-start');
+    await page.click('#clean-start');
+    await page.waitForSelector('#reader-clean');
+    assert.match(await page.locator('#reader-clean').textContent(), /other voices \(40%\)/);
+    assert.equal(await page.locator('#clean-start').count(), 0);
+    await shot('clean-works');
+    working = null;
+    hub.store.mutate(ID, (m) => { m.audio.clean = { mic: null, system: 'system.clean.opus', at: '2026-12-21T10:00:00.000Z' }; });
+    await page.reload();
+    await page.waitForSelector('#which-sound');
+    assert.equal(await page.locator('#which-sound').inputValue(), 'clean');
+    assert.equal(played.at(-1), true, 'the copy is what plays');
+    await shot('clean-done');
+    await page.locator('#which-sound').selectOption('original');
+    await page.waitForFunction(() => document.querySelector('#which-sound').value === 'original');
+    await page.waitForTimeout(300);
+    assert.equal(played.at(-1), false, 'and the original, when it is chosen');
+    assert.ok(await page.locator('#clean-remove').count());
+    step('the sound without the echo and the original can be changed for each other');
     assert.deepEqual(errors, []);
     step('nothing broke on the page');
 

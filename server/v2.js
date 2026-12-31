@@ -23,6 +23,7 @@ const { createUndo } = require('./undo.js');
 const { createVersions, keyOf, about: aboutText } = require('./versions.js');
 const { createSplit } = require('./split.js');
 const giving = require('./give.js');
+const { createClean, FILES: CLEAN_FILES } = require('./clean.js');
 const v2view = require('./v2view');
 const format = require('./format');
 const minutes = require('./minutes');
@@ -168,8 +169,20 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (m.status !== 'ended' || recording.id === m.id || state === 'recording') return 'The meeting is still being recorded.';
     if (!m.audio || !(m.audio.mic || m.audio.system) || m.audio.deletedAt) return 'This meeting has no recording.';
     if (jobs.has(m.id) || settleTimers.has(m.id) || state === 'transcribing') return 'Wait until the transcript is there.';
+    if (cleaning.running(m.id)) return 'Wait until the echo is removed.';
     return '';
   }
+
+  // Why the echo of a recording cannot be removed right now, or ''.
+  function noClean(m) {
+    if (!m.audio || !(m.audio.mic || m.audio.system) || m.audio.deletedAt) return 'This meeting has no recording.';
+    if (m.status !== 'ended' || recording.id === m.id) return 'The meeting is still being recorded.';
+    if (recording.id) return 'Another meeting is being recorded. Remove the echo when it has ended.';
+    if (!installed() || setupRun.running) return 'The recording engine is needed for this. See Settings.';
+    if (splits.running()) return 'Wait until the recording is split.';
+    return '';
+  }
+  const cleaning = createClean({ store, mutate, audioDir: (id) => audioDir(id), python, engineDir: path.join(root, 'engine'), refuse: (m) => noClean(m), broadcast: (event) => broadcast(event) });
   const splits = createSplit({
     store, undo, call: (...args) => call(...args), ready: () => ready(), audioDir: (id) => audioDir(id), refuse: (m) => noSplit(m),
     made: (id) => { if (v2view.hasTranscript(store.get(id))) onTranscribed(id); },
@@ -474,6 +487,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         format: 'flac',
         durationMs: result.durationMs || 0,
         sampleRate: 16000,
+        clean: undefined, // a copy without the echo fits only the recording it was made from
         devices: { mic: (tracks.mic && tracks.mic.device) || '', system: (tracks.system && tracks.system.device) || '' },
         warnings: [...new Set([...warnings, ...missing.map((t) => `${t}-absent`)])],
       };
@@ -1313,7 +1327,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     mutate(id, (m) => {
       const warnings = new Set((m.audio && m.audio.warnings) || []);
       for (const track of unjoined) warnings.add(`${track}-unjoined`);
-      m.audio = { ...(m.audio || {}), mic: present.has('mic') ? 'mic.flac' : null, system: present.has('system') ? 'system.flac' : null, format: 'flac', durationMs: result.durationMs || 0, sampleRate: 16000, warnings: [...warnings] };
+      m.audio = { ...(m.audio || {}), mic: present.has('mic') ? 'mic.flac' : null, system: present.has('system') ? 'system.flac' : null, format: 'flac', durationMs: result.durationMs || 0, sampleRate: 16000, clean: undefined, warnings: [...warnings] };
       m.v2 = present.size ? { state: 'recorded', error: note || '' } : { state: 'not-recorded', error: `${note ? `${note} ` : ''}No audio was found for this meeting.` };
     });
     broadcast({ type: 'v2:status' });
@@ -1492,7 +1506,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   sweepClips();
 
-  async function makeClip(id, { spans, track, format: kind, what }) {
+  async function makeClip(id, { spans, track, format: kind, what, clean }) {
     const meeting = store.get(id);
     const audio = meeting && meeting.audio;
     const total = audio && audio.durationMs ? audio.durationMs / 1000 : 0;
@@ -1508,10 +1522,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     // Each export holds whole tracks in memory: one at a time.
     if (exporting) throw fail(409, 'Another export is still being made. Try again when it has finished.');
     exporting = true;
-    try { return await writeClip(id, meeting, { parts, total, track, kind, what }); } finally { exporting = false; }
+    try { return await writeClip(id, meeting, { parts, total, track, kind, what, clean }); } finally { exporting = false; }
   }
 
-  async function writeClip(id, meeting, { parts, total, track, kind, what }) {
+  async function writeClip(id, meeting, { parts, total, track, kind, what, clean }) {
     await ready();
     fs.mkdirSync(exportsDir(), { recursive: true });
     sweepClips();
@@ -1520,7 +1534,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const clip = { id, file, name: `${format.fileBaseName(meeting, what === 'selection' ? ' (selection)' : parts.length === 1 && parts[0].end - parts[0].start > total - 0.1 ? '' : ' (trimmed)')}.${kind}`, timer: null };
     clips.set(token, clip); // before the engine runs, so a sweep leaves the file alone
     try {
-      const made = await call('POST', '/clip', { dir: audioDir(id), out: file, spans: parts, track, format: kind }, CLIP_TIMEOUT_MS);
+      const made = await call('POST', '/clip', { dir: audioDir(id), out: file, spans: parts, track, format: kind, clean: Boolean(clean && meeting.audio.clean) }, CLIP_TIMEOUT_MS);
       // Deleted meanwhile: its sound goes with it.
       if (!store.get(id)) throw fail(404, 'Meeting not found');
       clip.timer = setTimeout(() => dropClip(token), 15 * 60000);
@@ -1854,7 +1868,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const policy = RETENTION.has(engineConfig().retention) ? engineConfig().retention : 'compress';
     for (const summary of store.list()) {
       if (onlyId && summary.id !== onlyId) continue;
-      if (!summary.hasAudio || summary.status === 'live' || splits.running()) continue;
+      if (!summary.hasAudio || summary.status === 'live' || splits.running() || cleaning.running(summary.id)) continue;
       const meeting = store.get(summary.id);
       if (!meeting || !meeting.v2 || !meeting.v2.labelledAt || meeting.v2.state !== 'done') continue;
       if (policy === 'compress' && meeting.audio.format !== 'opus') {
@@ -1870,9 +1884,9 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         if (Date.now() - Date.parse(meeting.v2.labelledAt) < days * 86400000) continue;
         const dir = audioDir(summary.id);
         for (const name of safeList(dir)) {
-          if (/^(mic|system)\.(flac|opus)$/.test(name) || name === 'peaks.json') fs.rmSync(path.join(dir, name), { force: true });
+          if (/^(mic|system)\.(flac|opus)$/.test(name) || CLEAN_FILES.test(name) || name === 'peaks.json') fs.rmSync(path.join(dir, name), { force: true });
         }
-        mutate(summary.id, (m) => { m.audio = { ...m.audio, mic: null, system: null, deletedAt: new Date().toISOString(), deletedBy: `retention ${policy}` }; });
+        mutate(summary.id, (m) => { m.audio = { ...m.audio, mic: null, system: null, clean: undefined, deletedAt: new Date().toISOString(), deletedBy: `retention ${policy}` }; });
       }
     }
   }
@@ -1921,6 +1935,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       monitor: monitor.on ? recording.status : null,
       models: modelStore.view(),
       secondPass: secondPass(),
+      cleaning: cleaning.view(),
       jobs: [...jobs].map(([id, job]) => ({ id, state: job.state, progress: job.progress, step: job.step, stalledS: job.stalledS || 0 })),
       settings: engineConfig(),
     };
@@ -1960,6 +1975,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       endedAt: meeting.endedAt || null,
       url: meeting.url || '',
       audio: meeting.audio || null,
+      noClean: noClean(meeting),
       whisper: meeting.whisper || null,
       whisperOptions: meeting.whisperOptions || null,
       // One for each model that wrote a text; empty when there is only one.
@@ -2206,6 +2222,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (modelStore.busy()) throw fail(409, 'A model is being downloaded. Start the setup when that has finished.');
     if (recording.id || recording.starting) throw fail(409, 'A meeting is being recorded. Start the setup when it has ended.');
     if ([...jobs.values()].some((j) => j.state === 'running' || j.state === 'queued')) throw fail(409, 'A meeting is being transcribed. Start the setup when that has finished.');
+    if (cleaning.running()) throw fail(409, 'The echo is being removed from a recording. Start the setup when that has finished.');
     if (!fs.existsSync(setupScript)) throw fail(500, `The setup file is missing: ${setupScript}`);
     Object.assign(setupRun, { running: true, lines: [], exitCode: null, error: '', stopped: false, startedAt: new Date().toISOString(), endedAt: '' });
     resetProgress();
@@ -2446,7 +2463,17 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         findOverlaps(id).catch(() => {});
         return send(res, 200, meetingView(store.get(id)));
       }
-      if (parts[2] === 'audio' && method === 'GET' && (parts[3] === 'mic' || parts[3] === 'system')) return serveAudio(req, res, audioDir(id), parts[3]);
+      if (parts[2] === 'audio' && method === 'GET' && (parts[3] === 'mic' || parts[3] === 'system')) {
+        // ?sound=clean: the copy without the echo, for a track that has one.
+        const { clean } = meeting.audio || {};
+        return serveAudio(req, res, audioDir(id), url.searchParams.get('sound') === 'clean' && clean && clean[parts[3]] ? `${parts[3]}.clean` : parts[3]);
+      }
+      if (parts[2] === 'clean' && method === 'POST') {
+        await body();
+        if (parts[3] === 'stop') { await cleaning.stop(id); return send(res, 200, { ok: true }); }
+        if (parts[3] === 'remove') { cleaning.remove(id); return send(res, 200, { ok: true }); }
+        if (parts.length === 3) return send(res, 200, { ok: true, cleaning: cleaning.start(id) });
+      }
       if (parts[2] === 'peaks' && method === 'GET') {
         try {
           return send(res, 200, JSON.parse(fs.readFileSync(path.join(audioDir(id), 'peaks.json'), 'utf8')));
@@ -2594,7 +2621,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       };
       clearTimeout(settleTimers.get(event.id));
       settleTimers.delete(event.id);
-      if (recording.id === event.id) stopRecording(event.id, { transcribe: false }).catch(() => {}).then(() => moveAudio());
+      if (cleaning.running(event.id)) cleaning.stop(event.id).then(() => moveAudio());
+      else if (recording.id === event.id) stopRecording(event.id, { transcribe: false }).catch(() => {}).then(() => moveAudio());
       // A running transcription is ended first; it reads the audio files.
       else if (jobs.has(event.id)) stopTranscription(event.id, { quiet: true }).catch(() => {}).then(() => moveAudio());
       else moveAudio();
@@ -2619,6 +2647,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     closed = true;
     stopSetup();
     modelStore.stop();
+    await cleaning.stop();
     clearInterval(retentionTimer);
     clearInterval(pollTimer);
     for (const timer of settleTimers.values()) clearTimeout(timer);
@@ -2635,6 +2664,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (testing) return 'A test recording is running.';
     if (splits.running()) return 'A recording is being split.';
     if (imports.busy()) return 'A sound file is being imported.';
+    if (cleaning.running()) return 'The echo is being removed from a recording.';
     if ([...jobs.values()].some((j) => j.state === 'running' || j.state === 'queued')) return 'A meeting is being transcribed.';
     if (setupRun.running) return 'The recording engine is being set up.';
     return '';

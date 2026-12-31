@@ -31,7 +31,7 @@ os.environ["NOTTEE_FAKE_SPEED"] = "20"
 
 import preflight  # noqa: E402
 
-from nottee_engine import api, echo, importer, overlap, pipeline, splitter  # noqa: E402
+from nottee_engine import api, clean, echo, importer, overlap, pipeline, splitter  # noqa: E402
 from nottee_engine import recorder as recorder_module  # noqa: E402
 from nottee_engine import second as second_pass  # noqa: E402
 from nottee_engine.audio_io import Source, compress_track, read_mono16k  # noqa: E402
@@ -1993,6 +1993,69 @@ class HeldVoiceTests(unittest.TestCase):
             self.assertEqual(people.samples(who), [])
         finally:
             shutil.rmtree(folder, ignore_errors=True)
+
+
+class CleanTests(unittest.TestCase):
+    """The copy without the echo (clean.py)."""
+
+    def voice(self, seconds, seed=5):
+        """Bursts of noise with the pauses of speech."""
+        rng = np.random.default_rng(seed)
+        out = np.zeros(int(seconds * TARGET_RATE), dtype=np.float32)
+        at = 0
+        while at < len(out) - TARGET_RATE // 2:
+            length = int(rng.uniform(0.08, 0.22) * TARGET_RATE)
+            burst = rng.normal(0, 0.2, length) * np.hanning(length)
+            out[at : at + length] += burst.astype(np.float32)
+            at += length + int(rng.uniform(0.1, 0.4) * TARGET_RATE)
+        return out
+
+    def room(self, audio, dies=0.5):
+        rng = np.random.default_rng(9)
+        length = int(dies * TARGET_RATE)
+        answer = rng.normal(0, 0.03, length) * np.exp(-6.9 * np.arange(length) / length)
+        answer[0] = 1.0
+        size = len(audio) + length
+        return np.fft.irfft(np.fft.rfft(audio, size) * np.fft.rfft(answer, size), size)[: len(audio)].astype(np.float32)
+
+    def test_a_room_is_taken_out_and_the_length_and_loudness_stay(self):
+        dry = self.voice(45)
+        wet = self.room(dry)
+        result = clean.dry(wet)
+        self.assertEqual(len(result), len(wet))
+        level = lambda x: np.sqrt(np.mean(x.astype(np.float64) ** 2))  # noqa: E731
+        self.assertAlmostEqual(level(result) / level(wet), 1.0, delta=0.2)
+        # The pauses, where only the room is heard.
+        still = np.convolve(np.abs(dry), np.ones(800), "same") < 1e-6
+        self.assertGreater(still.sum(), TARGET_RATE)
+        self.assertLess(level(result[still]), 0.35 * level(wet[still]))
+
+    def test_silence_and_very_short_tracks_go_through(self):
+        for audio in (np.zeros(TARGET_RATE * 25, np.float32), np.zeros(100, np.float32), np.zeros(0, np.float32)):
+            self.assertEqual(len(clean.dry(audio)), len(audio))
+
+    def test_both_copies_are_made_beside_the_recording_which_is_not_touched(self):
+        folder = Path(tempfile.mkdtemp(prefix="nottee-clean-"))
+        try:
+            others = self.voice(30)
+            late = int(0.12 * TARGET_RATE)
+            mine = np.concatenate([np.zeros(late, np.float32), others[:-late]]) * 0.4
+            for name, audio in (("mic", mine), ("system", others)):
+                sf.write(str(folder / f"{name}.flac"), audio, TARGET_RATE, format="FLAC", subtype="PCM_16")
+            before = {p.name: p.read_bytes() for p in folder.iterdir()}
+            result = clean.make({"dir": str(folder)})
+            self.assertEqual(result["tracks"], {"mic": "mic.clean.opus", "system": "system.clean.opus"})
+            for name, data in before.items():
+                self.assertEqual((folder / name).read_bytes(), data, name)
+            self.assertEqual(len(list(folder.iterdir())), 4, "nothing half-made is left")
+            level = lambda name: np.abs(read_mono16k(folder / name)).mean()  # noqa: E731
+            self.assertLess(level("mic.clean.opus"), 0.5 * level("mic.flac"))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def test_a_folder_without_a_recording_is_refused(self):
+        with self.assertRaises(ValueError):
+            clean.make({"dir": tempfile.gettempdir()})
 
 
 if __name__ == "__main__":

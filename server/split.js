@@ -82,6 +82,7 @@ function takePart(meeting, parts, index, { id, withMinutes, samples = {}, tracks
   const kinds = Object.values(tracks);
   out.audio = {
     ...meeting.audio,
+    clean: undefined, // the copy without the echo stays with the whole recording
     startedAt: time(part.start), durationMs: Math.round(length * 1000),
     mic: tracks.mic || null, system: tracks.system || null,
     format: kinds.length && kinds.every((name) => name.endsWith('.opus')) ? 'opus' : 'flac',

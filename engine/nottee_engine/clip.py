@@ -81,8 +81,14 @@ def make(spec: dict) -> dict:
         raise ValueError("Not a format nottee can write.")
     folder = Path(spec["dir"])
     wanted = ("mic", "system") if spec["track"] == "both" else (str(spec["track"]),)
+
     # Cut each track before the next one is read: a long meeting is large.
-    found = [path for path in (track_path(folder, name) for name in wanted) if path]
+    def file_of(name: str) -> Path | None:
+        # The copy without the echo (clean.py), when that is what is being played.
+        copy = folder / f"{name}.clean.opus"
+        return copy if spec.get("clean") and copy.is_file() and track_path(folder, name) else track_path(folder, name)
+
+    found = [path for path in (file_of(name) for name in wanted) if path]
     if not found:
         raise ValueError("This meeting has no recording of that track.")
     audio = mix([join(read_mono16k(path), spec["spans"]) for path in found])

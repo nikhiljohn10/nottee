@@ -114,6 +114,7 @@ server/import.js    a sound file becomes a meeting; importer.py in the engine de
 server/split.js     one recording becomes several meetings, and back; what a push does afterwards
 server/give.js      who says which words: cuts the lines, moves the turns; its editor is
                     server/public/words.js, its voice samples teach.py in the engine
+server/clean.js     "Remove echo": the copies for listening; clean.py in the engine makes them
 server/versions.js  one transcript for each model: the files of those not shown, the change
 server/models.js    the models: which are here, the download of a larger one, the choice;
                     its window is server/public/models.js
@@ -146,7 +147,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (110 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (114 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -631,6 +632,8 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
 - Recognising people by voice in a next meeting: nobody is in two recordings yet. (That
   names and voices lost with another text come back was checked in the installed copy on
   31 December 2026: 6 of 17 people had a voice before, 16 after.)
+- Remove echo in the app's window; on another meeting than the one it was tuned on (by
+  ear on 11 seconds of it); whether it helps where nobody has an echo.
 - The second pass on a real call, and how long it takes on the GTX 1080 Ti and without an
   NVIDIA card. It ran on copies of two podcasts; nobody has checked the added words by ear.
 - Edit transcript, and the lists of choices, in the app's window at another text size, and
@@ -949,6 +952,16 @@ could read it before.
   carries it over when the voices are sorted or the meeting is transcribed again.
   Never cut a line at a word without a length: Whisper gives many such words
   when it translates.
+- **Remove echo** (`server/clean.js`, `clean.py`; the owner asked for it on 1 January 2027)
+  runs only when the owner presses the button. It never changes, moves or replaces the
+  recording: `mic.clean.opus` and `system.clean.opus` lie beside it and
+  `meeting.audio.clean` names them. They are for playing and exporting only: never give
+  them to Whisper or to the speaker models, because the cleaning changes voices (likeness
+  0.81 at the chosen strength). Your track loses the loudspeakers (`echo.py`); the others
+  lose room sound, for which there is no clean reference. `STRENGTH`, `FLOOR` and `DIES_S`
+  were chosen by the owner's ear from three: change them only the same way. A recording
+  that grows, is split or whose sound is deleted loses the copies. The process is not in
+  the queue of transcriptions and uses half of the processor at a low priority.
 - **Edit transcript** (`server/public/words.js`, `server/give.js`; the owner designed it on
   31 December 2026). Every word lies under its sound, one track for each speaker; words
   move only up and down, and nothing is stored before one Save. `assign()` checks

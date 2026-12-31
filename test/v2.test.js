@@ -722,6 +722,44 @@ v2test('an action item is listed across meetings, ticked off, and stays done whe
   assert.deepEqual(await listed(), []);
 });
 
+v2test('the echo is removed into a copy that is played and exported, and can be deleted again', async () => {
+  const id = '20261220-0900-aaa-aaaa-aaa-cln1';
+  const v = await runMeeting(id, { captions: false });
+  assert.equal(v.noClean, '');
+  const dir = path.join(tmp, 'data', 'audio', id);
+  const sum = (f) => require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(dir, f))).digest('hex');
+  const before = [sum('system.flac'), sum('mic.flac'), JSON.stringify(stored(id).segments)];
+  const heard = async (sound) => (await call('GET', `/api/v2/meetings/${id}/audio/system${sound}`)).headers.get('content-type');
+  assert.match(await heard('?sound=clean'), /flac/, 'without a copy the recording is played');
+  const send = (what = '') => call('POST', `/api/v2/meetings/${id}/clean${what}`, {});
+
+  // Stopped at once: nothing changes.
+  assert.equal((await send()).status, 200);
+  assert.equal((await send()).status, 409, 'one at a time');
+  assert.match((await view(id)).noSplit, /echo/);
+  assert.equal((await send('/stop')).status, 200);
+  assert.equal(stored(id).audio.clean, undefined);
+  assert.ok(!fs.readdirSync(dir).some((f) => /clean/.test(f)));
+
+  assert.equal((await send()).status, 200);
+  assert.equal((await recStatus()).cleaning.id, id);
+  const done = await waitFor(async () => { const one = await view(id); return one.audio.clean ? one : null; }, 'the echo to be removed', 60000);
+  assert.equal(done.audio.clean.system, 'system.clean.opus');
+  assert.equal((await recStatus()).cleaning, null);
+  assert.match(await heard('?sound=clean'), /ogg|opus/);
+  assert.match(await heard(''), /flac/, 'the original is there all the time');
+  assert.deepEqual([sum('system.flac'), sum('mic.flac'), JSON.stringify(stored(id).segments)], before);
+  const clip = (clean) => call('POST', `/api/v2/meetings/${id}/clip`, { what: 'selection', track: 'system', format: 'flac', spans: [{ start: 1, end: 9 }], clean });
+  const sound = async (clean) => (await call('GET', (await clip(clean)).json.url)).buffer;
+  assert.notDeepEqual(await sound(true), await sound(false), 'what is played is exported');
+
+  assert.equal((await send('/remove')).status, 200);
+  assert.equal(stored(id).audio.clean, undefined);
+  assert.deepEqual(fs.readdirSync(dir).filter((f) => /clean/.test(f)), []);
+  assert.deepEqual([sum('system.flac'), sum('mic.flac'), JSON.stringify(stored(id).segments)], before);
+  assert.equal((await call('DELETE', `/api/meetings/${id}`)).status, 200);   // its exports go with it
+});
+
 v2test('a recording is exported without its cuts, or only a selection, and the recording is not touched', async () => {
   const id = '20261220-0905-aaa-aaaa-aaa-exp1';
   const v = await runMeeting(id, { captions: false });

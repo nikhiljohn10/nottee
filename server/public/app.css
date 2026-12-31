@@ -319,6 +319,7 @@ pre { background: var(--surface); border: 1px solid var(--line); border-radius: 
 .page.wide { max-width: 54rem; }
 .notes { display: grid; gap: 0.5rem; margin-top: 1.25rem; }
 .banner { margin: 0; padding: 0.6rem 0.8rem; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--action); border-radius: 4px; font-size: var(--s2); display: grid; gap: 0.4rem; }
+.banner .work { max-width: none; margin: 0; }
 .banner.warn { border-left-color: var(--live); color: var(--ink); }
 .banner.live { border-left-color: var(--live); }
 .banner.live .livedot { display: inline-block; }

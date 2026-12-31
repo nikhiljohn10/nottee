@@ -448,6 +448,7 @@ class Engine:
                 "track": str(body["track"]),
                 "format": str(body["format"]),
                 "spans": body["spans"],
+                "clean": bool(body.get("clean")),
             }
             answer = _own_process("nottee_engine.clip", [], "The export", json.dumps(spec))
             return {"seconds": answer["seconds"], "bytes": answer["bytes"]}
