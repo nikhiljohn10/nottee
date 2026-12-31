@@ -56,8 +56,8 @@ with what was measured and verified, are under "As built" in
   On by default with an NVIDIA graphics card, off without one; Settings, Recording
   has the choice. On one podcast of 9 minutes in Malayalam it added 12 passages.
 - **Add missing words in "Edit transcript".** Parts without words are framed; the
-  button at the top goes from one to the next. Take a suggestion, press **Listen
-  again**, or type what is said. Lines you added are marked and stay when the
+  button at the top, or G, goes from one to the next. Take a suggestion, press **Listen
+  again**, or press A and type what is said. Lines you added are marked and stay when the
   meeting is transcribed again, unless the new text has words there itself.
 - **Names and voices stay when a meeting is transcribed again.** The names you
   confirmed go to the speakers who talk at the same times in the new text, also when

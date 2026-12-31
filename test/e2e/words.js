@@ -153,7 +153,12 @@ const meeting = {
     await page.click('#words-open');
     await page.waitForSelector('.we-word');
     assert.equal(await page.locator('#we-gap').textContent(), '2 parts without words');
+    await page.keyboard.press('g');
+    const first = await page.locator('.we-add-head strong').textContent();
+    await page.keyboard.press('g');
+    assert.notEqual(await page.locator('.we-add-head strong').textContent(), first, 'G again goes to the next part');
     await page.click('#we-gap');
+    assert.equal(await page.locator('.we-add-head strong').textContent(), first, 'and after the last one to the first');
     await page.waitForSelector('.we-option');
     await page.waitForTimeout(700);
     await shot('words-gap');
@@ -174,6 +179,20 @@ const meeting = {
     await page.keyboard.press('1');
     await page.keyboard.press('g');
     await page.waitForFunction(() => /0:36/.test(document.querySelector('.we-add-head').textContent));
+    // The keyboard stays with the tracks: G goes on, a number says who it is, A types.
+    const focused = () => page.evaluate(() => document.activeElement.id === 'we-text');
+    const head = () => page.locator('.we-add-head strong').textContent();
+    assert.equal(await focused(), false, 'G does not put the cursor into the field');
+    await page.keyboard.press('g');
+    assert.match(await head(), /0:36/, 'the only part left');
+    assert.equal(await page.locator('#we-text').inputValue(), '', 'and no letter is typed');
+    await page.keyboard.press('2');
+    assert.equal(await page.locator('.we-pick[aria-pressed="true"]').textContent(), 'Speaker 2');
+    await page.keyboard.press('1');
+    assert.equal(await page.locator('.we-pick[aria-pressed="true"]').textContent(), 'Speaker 1');
+    await page.keyboard.press('a');
+    assert.equal(await focused(), true);
+    assert.equal(await page.locator('#we-text').inputValue(), '');
     await page.click('#we-listen');
     await page.waitForSelector('.we-option');
     assert.match(await page.locator('.we-add .hint').textContent(), /nearly the same/);

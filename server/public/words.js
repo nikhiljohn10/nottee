@@ -942,9 +942,12 @@ function nextGap() {
 }
 
 // The panel for the selected part: what was heard there, or a text of one's own.
+// Going to a part without words (`gap`) leaves the keyboard with the tracks, so that
+// G goes on and Space plays; only "Add words" (A) puts the cursor into the field.
 function compose(gap = null) {
   const sel = selected();
   if (!sel || S.busy) { if (!sel) ctx.toast('Drag over the part of the waveform where something is missing.'); return; }
+  if (!gap && S.add && S.add.a === sel.a && S.add.b === sel.b) { S.compose.querySelector('input').focus({ preventScroll: true }); return; }
   const known = gap || openGaps().find((g) => Math.min(g.end, sel.b) - Math.max(g.start, sel.a) > (g.end - g.start) / 2) || null;
   // Who speaks: by the voice where that is known, else whoever spoke last.
   const before = S.words.filter((w) => !w.own && w.lane !== 'none' && w.a <= sel.a).at(-1);
@@ -954,7 +957,7 @@ function compose(gap = null) {
   drawCompose();
   paint();
   place();
-  S.compose.querySelector('input').focus({ preventScroll: true });
+  (gap ? S.stage : S.compose.querySelector('input')).focus({ preventScroll: true });
   S.compose.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
 }
 
@@ -970,7 +973,7 @@ function drawCompose() {
   S.compose.hidden = !add;
   if (!add) { S.compose.replaceChildren(); return; }
   const focused = document.activeElement && document.activeElement.id === 'we-text';
-  const input = el('input', { type: 'text', id: 'we-text', maxlength: '2000', autocomplete: 'off', 'aria-label': 'What is said here', placeholder: 'Type what is said here' });
+  const input = el('input', { type: 'text', id: 'we-text', maxlength: '2000', autocomplete: 'off', 'aria-label': 'What is said here', placeholder: 'Type what is said here (A)' });
   input.value = add.text;
   const plus = el('button', { class: 'btn small primary', type: 'button', id: 'we-add', text: 'Add', title: 'Puts the words on the track (Enter)', disabled: !add.text.trim(), onclick: addWords });
   const mark = () => { for (const node of S.compose.querySelectorAll('.we-option')) node.setAttribute('aria-pressed', String(node.dataset.text === add.text)); };
@@ -1110,7 +1113,7 @@ export function key(event) {
   if (k === 'g') return done(nextGap);
   if (k === '+' || k === '=') return done(() => zoom(1.6));
   if (k === '-') return done(() => zoom(1 / 1.6));
-  if (/^[1-9]$/.test(k)) { const lane = S.lanes.find((l) => l.digit === Number(k)); return done(lane && (() => moveTo(lane.key))); }
+  if (/^[1-9]$/.test(k)) { const lane = S.lanes.find((l) => l.digit === Number(k)); return done(lane && (() => { if (S.add && !S.sel.size) { S.add.lane = lane.key; drawCompose(); } else moveTo(lane.key); })); }
   if (k === 'ArrowLeft' || k === 'ArrowRight') return done(() => choose(k === 'ArrowRight' ? 1 : -1, event.shiftKey));
   if (k === 'ArrowUp' || k === 'ArrowDown') return done(() => up1(k === 'ArrowDown' ? 1 : -1));
   // Keys that belong to the trim, which is not on the screen now.
