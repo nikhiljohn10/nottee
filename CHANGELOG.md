@@ -35,6 +35,9 @@ with what was measured and verified, are under "As built" in
   speaker's number. Move as much as you like and press **Save** once: the lines
   are cut accordingly. It is under the waveform and in the right-click menus, and
   Undo takes all of it back.
+- **Hear one speaker alone in "Edit transcript".** Click a name at the left: playing
+  skips everything that is not on that track, also before you save. A click on the number
+  next to it gives the selected words to that speaker.
 - **Silence words.** In "Edit transcript", select words and press **Silence** (or
   Delete): they belong to nobody and leave the transcript, the search, every export,
   Google Drive and Claude. They stay in their place, faint and crossed out, and can be

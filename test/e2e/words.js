@@ -89,6 +89,21 @@ const meeting = {
     assert.equal(await page.locator('.we-count').textContent(), '4 words moved, not saved');
     step('words are selected and dragged to another track, straight down');
 
+    // A click on a name: only that speaker is heard, by the tracks as they are now.
+    const hears = (t) => page.evaluate(async (now) => { const m = await import('/words.js'); return [m.soloTrack('20261220-1800-abc-defg-hij-give'), m.skipTo('20261220-1800-abc-defg-hij-give', now)]; }, t);
+    assert.deepEqual(await hears(5), ['', null]);
+    await page.locator('.we-name[data-lane="c:1"] .we-hear').click();
+    await shot('words-alone');
+    assert.deepEqual(await hears(14), ['system', null], 'the moved words are theirs already');
+    assert.ok(Math.abs((await hears(5))[1] - 12.9) < 0.01);
+    assert.ok(Math.abs((await hears(18))[1] - 24.9) < 0.01, 'what others say is passed over');
+    assert.equal((await hears(30))[1], 40, 'and it ends after their last word');
+    assert.match(await page.locator('.we-count').textContent(), /^4 words moved/, 'no word is moved by it');
+    await page.locator('.we-name[data-lane="own"] .we-hear').click();
+    assert.deepEqual((await hears(22)), ['mic', null]);
+    await page.locator('.we-name[data-lane="own"] .we-hear').click();
+    assert.deepEqual(await hears(5), ['', null], 'a second click brings everybody back');
+
     // More of it before anything is saved: by number, by arrow keys, over the waveform.
     await see('18 s');
     const box = await page.locator('.we-sound').boundingBox();
@@ -96,7 +111,7 @@ const meeting = {
     const [b] = await middle(word('it?'));
     await drag([a - 10, box.y + 60], [b + 10, box.y + 60]);
     assert.deepEqual(await marked(), ['Where', 'was', 'it?']);
-    await page.keyboard.press('3');
+    await page.locator('.we-name[data-lane="new:1"] .we-give').click();
     await page.waitForTimeout(400);
     assert.equal(await page.locator('.we-row').count(), 5, 'there is room for one more new speaker');
     assert.deepEqual(stored(), [[0, meeting.segments[0].text], [1, meeting.segments[1].text]], 'nothing is stored before Save');

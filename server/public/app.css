@@ -807,14 +807,18 @@ dialog.models h3 { margin: 1.6rem 0 0.4rem; }
 .we-box { display: flex; background: var(--surface); border: 1px solid var(--line); border-radius: 10px 10px 0 0; overflow: hidden; }
 .meet.wide:not(.stacked) .meet-unfold, .meet.wide .wave-now { display: none; }
 .we-names { position: relative; flex: none; width: 9.5rem; border-right: 1px solid var(--line); }
-.we-name { position: absolute; inset-inline: 0; display: flex; align-items: center; gap: 0.5rem; padding: 0 0.6rem 0 0.75rem; background: none; border: 0; color: var(--ink); font-size: var(--s1); font-weight: 600; text-align: left; cursor: pointer; }
-.we-name:not([disabled]):hover { background: color-mix(in srgb, var(--c) 14%, transparent); }
-.we-name[disabled] { cursor: default; color: var(--muted); }
-.we-name.empty { color: var(--muted); font-weight: 400; }
+.we-name { position: absolute; inset-inline: 0; display: flex; align-items: center; padding-right: 0.5rem; color: var(--ink); font-size: var(--s1); transition: background-color 0.16s, opacity 0.16s; }
+.we-hear { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 0.5rem; padding: 0 0.3rem 0 0.75rem; background: none; border: 0; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.we-hear:not([disabled]):hover { background: color-mix(in srgb, var(--c) 14%, transparent); }
+.we-hear[disabled] { cursor: default; color: var(--muted); }
+.we-name.empty .we-hear { font-weight: 400; }
+.we-name.on { background: color-mix(in srgb, var(--c) 24%, transparent); box-shadow: inset 3px 0 0 var(--c); }
+.we-names.alone .we-name:not(.on) .we-hear { opacity: 0.5; }
+.we-give { flex: none; min-width: 1.5rem; padding: 0.15rem 0.3rem; background: none; border: 1px solid var(--line); border-radius: 5px; color: var(--muted); font: 500 0.75rem/1.3 var(--ui); cursor: pointer; }
+.we-give:hover { border-color: var(--c); color: var(--ink); background: color-mix(in srgb, var(--c) 18%, transparent); }
 .we-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .we-swatch { flex: none; width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--c); }
 .we-name.empty .we-swatch { background: none; border: 1.5px dashed var(--c); }
-.we-name kbd { flex: none; min-width: 1.25rem; padding: 0.05rem 0.25rem; border: 1px solid var(--line); border-radius: 4px; font: 500 0.6875rem/1.4 var(--ui); color: var(--muted); text-align: center; }
 .we-lock { font-size: 0.6875rem; font-weight: 400; }
 .we-stage { position: relative; flex: 1; min-width: 0; overflow: hidden; outline: none; user-select: none; touch-action: none; cursor: text; font-size: var(--s2); }
 .we-box { transition: border-color 0.16s; }
@@ -859,6 +863,7 @@ dialog.models h3 { margin: 1.6rem 0 0.4rem; }
 .we-gap:is(:hover, .on) { background: color-mix(in srgb, var(--action) 16%, transparent); border-color: var(--action); }
 .we-word:is(.found, .typed)::after { content: ""; position: absolute; inset: auto 6px 4px; border-bottom: 1.5px dotted currentColor; opacity: 0.7; pointer-events: none; }
 .we-word.typed::after { border-bottom-style: solid; }
+.we-word.aside { opacity: 0.35; }
 .we-word.silent { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
 .we-word.silent > span { text-decoration: line-through; opacity: 0.75; }
 .we-word.silent.on { background: color-mix(in srgb, var(--muted) 35%, transparent); color: var(--ink); }
@@ -883,4 +888,5 @@ dialog.models h3 { margin: 1.6rem 0 0.4rem; }
 [data-motion="less"] :is(.we-add, .we-word.born) { animation: none; }
 [data-motion="less"] :is(.we, .we-word, .we-word.glide, .we-row, .we-count) { animation: none; transition: none; }
 .meet.stacked .we-names { width: 7.5rem; }
-.meet.stacked .we-name :is(kbd, .we-lock) { display: none; }
+.meet.stacked .we-name .we-lock { display: none; }
+.meet.stacked .we-hear { gap: 0.35rem; padding-left: 0.5rem; }

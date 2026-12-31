@@ -979,7 +979,8 @@ could read it before.
   the queue of transcriptions and uses half of the processor at a low priority.
 - **Edit transcript** (`server/public/words.js`, `server/give.js`; the owner designed it on
   31 December 2026). Every word lies under its sound, one track for each speaker; words
-  move only up and down, and nothing is stored before one Save. `assign()` checks
+  move only up and down, and nothing is stored before one Save. A click on a name plays that
+  track alone (`skipTo()`, by the tracks as they are now), one on its number moves words. `assign()` checks
   everything before it changes the record, cuts lines only between words and never
   changes a word. A line whose text the owner corrected is one piece. A new speaker made
   by hand is never recognised as somebody who is in that meeting (`newGroup()`). What is

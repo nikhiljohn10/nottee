@@ -1960,9 +1960,14 @@ function selectSpeaker(key) {
 // next line of the person heard alone, over the lines of a skipped person
 // while nobody else speaks, and over a silence when "Skip silence" is on.
 function skipTarget(now) {
+  // "Edit transcript" has a choice of its own, by its tracks.
+  if (editor.isOpen(reader.id)) {
+    const to = editor.skipTo(reader.id, now);
+    if (to != null || editor.soloTrack(reader.id)) return to;
+  }
   const total = totalSeconds();
   const speakers = reader.speakers;
-  if (reader.solo) {
+  if (reader.solo && !editor.isOpen(reader.id)) {
     const who = speakers.find((s) => s.key === reader.solo);
     if (who) {
       if (who.spans.some((s) => now >= s.a - 0.2 && now < s.b + 0.25)) return null;
@@ -1970,7 +1975,7 @@ function skipTarget(now) {
       return next ? Math.max(0, next.a - 0.15) : total;
     }
   }
-  if (reader.skipped.size) {
+  if (reader.skipped.size && !editor.isOpen(reader.id)) {
     const inside = (who) => who.spans.find((s) => now >= s.a && now < s.b - 0.05);
     const skippedNow = speakers.filter((s) => reader.skipped.has(s.key)).map(inside).filter(Boolean);
     const others = speakers.filter((s) => !reader.skipped.has(s.key));
@@ -2270,8 +2275,9 @@ const currentTime = () => (master() ? master().currentTime : 0);
 // Which track sounds: the one chosen, or, while one person is heard alone,
 // the track that person is on.
 function applyHear() {
-  const alone = reader.solo && reader.speakers.find((s) => s.key === reader.solo);
-  const hear = alone ? alone.track : reader.hear;
+  const editing = editor.isOpen(reader.id);
+  const alone = !editing && reader.solo && reader.speakers.find((s) => s.key === reader.solo);
+  const hear = (editing && editor.soloTrack(reader.id)) || (alone ? alone.track : reader.hear);
   const now = currentTime();
   for (const [track, audio] of Object.entries(reader.audio)) {
     const quiet = (hear !== 'both' && hear !== track) || mute.isMuted(track, now);
@@ -3586,7 +3592,7 @@ export const readerTools = {
     const first = reader.view.whisper && all.includes(reader.view.whisper.model) ? reader.view.whisper.model : (status && status.models && status.models.used) || 'medium';
     return [first, ...all.filter((m) => m !== first)].slice(0, 2);
   },
-  silenceSpeaker, changed: () => { didDeed(); return renderReader(reader.id, null, true); },
+  applyHear, silenceSpeaker, changed: () => { didDeed(); return renderReader(reader.id, null, true); },
   clusterColor, undoDeed, playControls, sizeCanvas, rulerStep, fine, editWords, wordsSaved: () => { reader.editing = null; didDeed(); return renderReader(reader.id, null, true); },
   jumpToLine, pickText, editLine, reviewLine, markLine, noteLine, moveLine, nameSpeaker, speakerAct,
 };

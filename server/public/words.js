@@ -61,7 +61,7 @@ export async function start(span) {
   if (r.reader.id !== id || open.has(id)) return;
   r.stopPlayback();
   r.clearSelection();
-  const state = { id, words: [], lanes: [], sel: new Set(), span: null, anchor: -1, undo: [], redo: [], nodes: new Map(), gapNodes: new Map(), gaps: [], add: null, groups: 0, pps: START, left: 0, base: 0, aim: null, drag: null, busy: false, play: r.currentTime(), fresh: true };
+  const state = { id, words: [], lanes: [], sel: new Set(), span: null, anchor: -1, undo: [], redo: [], nodes: new Map(), gapNodes: new Map(), gaps: [], add: null, solo: '', spans: null, groups: 0, pps: START, left: 0, base: 0, aim: null, drag: null, busy: false, play: r.currentTime(), fresh: true };
   open.set(id, state);
   S = state;
   take(lines, gaps);
@@ -96,7 +96,7 @@ function take(lines, gaps) {
   S.sign = signature(view);
   S.words = lines.flatMap((line) => line.words.map(([text, a, b], i) => {
     const lane = line.own ? 'own' : line.cluster == null ? 'none' : `c:${line.cluster}`;
-    return { seq: line.seq, first: line.start, i, text, a, b: Math.max(a, b), own: line.own, origin: line.origin, was: lane, lane, silent: line.silent, wasSilent: line.silent };
+    return { seq: line.seq, first: line.start, last: line.end, i, text, a, b: Math.max(a, b), own: line.own, origin: line.origin, was: lane, lane, silent: line.silent, wasSilent: line.silent };
   })).sort((x, y) => x.a - y.a || x.b - y.b);
   S.gaps = gaps;
   S.add = null;
@@ -156,19 +156,77 @@ function paintLanes() {
   S.high = S.lanes.length > 7 ? 38 : 46;
   const seconds = new Map();
   for (const w of S.words) seconds.set(w.lane, (seconds.get(w.lane) || 0) + 1);
-  S.names.replaceChildren(...S.lanes.map((lane, i) => el('button', {
-    class: `we-name${lane.fresh && lane.empty ? ' empty' : ''}`, type: 'button', disabled: Boolean(lane.own || lane.key === 'none'), 'data-lane': lane.key,
-    style: { top: `${laneTop(i)}px`, height: `${S.high}px`, '--c': lane.color },
-    title: lane.own ? 'Your own microphone: these words are always yours.' : `Give the selected words to ${lane.fresh ? 'a new speaker' : lane.name}${lane.digit ? ` (${lane.digit})` : ''}`,
-    onclick: () => { moveTo(lane.key); S.stage.focus({ preventScroll: true }); },
-  },
-  el('span', { class: 'we-swatch' }), el('span', { class: 'we-label', text: lane.name }),
-  lane.digit ? el('kbd', { text: String(lane.digit) }) : lane.own && el('span', { class: 'we-lock', 'aria-hidden': 'true', text: 'yours' }))));
+  S.spans = null;
+  if (S.solo && !S.words.some((w) => w.lane === S.solo && !w.silent)) S.solo = '';
+  S.names.classList.toggle('alone', Boolean(S.solo));
+  // The name plays this speaker alone; the number gives them the selected words.
+  S.names.replaceChildren(...S.lanes.map((lane, i) => {
+    const name = lane.own ? 'you' : lane.name;
+    const on = S.solo === lane.key;
+    return el('div', { class: `we-name${lane.fresh && lane.empty ? ' empty' : ''}${on ? ' on' : ''}`, 'data-lane': lane.key, style: { top: `${laneTop(i)}px`, height: `${S.high}px`, '--c': lane.color } },
+      el('button', { class: 'we-hear', type: 'button', disabled: !S.words.some((w) => w.lane === lane.key && !w.silent), 'aria-pressed': String(on), title: on ? 'Hear everybody again' : `Hear only ${name}: playing skips everything else`, onclick: () => hearOnly(lane.key) },
+        el('span', { class: 'we-swatch' }), el('span', { class: 'we-label', text: lane.name })),
+      lane.digit !== undefined ? el('button', { class: 'we-give', type: 'button', title: `Give the selected words to ${lane.fresh && lane.empty ? 'a new speaker' : name}${lane.digit ? ` (${lane.digit})` : ''}`, 'aria-label': `Give the selected words to ${name}`, text: lane.digit ? String(lane.digit) : '•', onclick: () => { moveTo(lane.key); S.stage.focus({ preventScroll: true }); } })
+        : lane.own && el('span', { class: 'we-lock', 'aria-hidden': 'true', text: 'yours' }));
+  }));
   S.rows.replaceChildren(...S.lanes.map((lane, i) => el('div', { class: `we-row${lane.own ? ' own' : ''}${lane.fresh && lane.empty ? ' empty' : ''}`, 'data-lane': lane.key, style: { top: `${laneTop(i)}px`, height: `${S.high}px`, '--c': lane.color } })));
+  S.stage.classList.toggle('alone', Boolean(S.solo));
   const tall = laneTop(S.lanes.length) + 6;
   S.stage.style.height = `${tall}px`;
   S.names.style.height = `${tall}px`;
   S.overBars = null;
+}
+
+/* ---------- one speaker alone ---------- */
+
+function hearOnly(key) {
+  S.solo = S.solo === key ? '' : key;
+  paintLanes();
+  for (const i of S.nodes.keys()) dress(i);
+  paint();
+  tell();
+  r.applyHear();
+  S.stage.focus({ preventScroll: true });
+}
+
+// When that speaker talks, as the tracks are now, also before it is saved. The
+// words of one line belong together: Whisper gives many of them no time.
+function soloSpans() {
+  if (S.spans) return S.spans;
+  const out = [];
+  const lines = new Map();
+  for (const w of S.words) if (!w.silent) { const key = `${w.seq}:${w.added || ''}`; if (!lines.has(key)) lines.set(key, []); lines.get(key).push(w); }
+  const whole = new Map();
+  for (const w of S.words) if (w.seq !== null) whole.set(w.seq, Math.max(whole.get(w.seq) || 0, w.i));
+  for (const list of lines.values()) {
+    list.sort((a, b) => a.i - b.i);
+    let run = null;
+    for (const w of list) {
+      if (w.lane !== S.solo) { run = null; continue; }
+      if (!run) { run = { a: w.i === 0 && !w.added ? Math.min(w.first, w.a) : w.a, b: w.b }; out.push(run); }
+      run.b = Math.max(run.b, w.b, w.last && w.i === whole.get(w.seq) ? w.last : 0);
+    }
+  }
+  out.sort((a, b) => a.a - b.a);
+  S.spans = [];
+  for (const one of out) {
+    const last = S.spans[S.spans.length - 1];
+    if (last && one.a <= last.b + 0.4) last.b = Math.max(last.b, one.b);
+    else S.spans.push({ ...one });
+  }
+  return S.spans;
+}
+
+const alone = (id) => (S && S.id === id && S.solo ? S : null);
+// For the reader while it plays: which track is heard, and where to jump to when
+// that speaker is silent now (null: play on).
+export const soloTrack = (id) => (alone(id) ? (S.solo === 'own' ? 'mic' : 'system') : '');
+export function skipTo(id, now) {
+  if (!alone(id)) return null;
+  const spans = soloSpans();
+  if (spans.some((s) => now >= s.a - 0.12 && now < s.b + 0.15)) return null;
+  const next = spans.find((s) => s.a - 0.12 > now);
+  return next ? Math.max(0, next.a - 0.1) : r.totalSeconds();
 }
 
 /* ---------- building ---------- */
@@ -394,6 +452,7 @@ function dress(i, node = S.nodes.get(i)) {
   node.classList.toggle('on', S.sel.has(i));
   node.classList.toggle('moved', !w.silent && w.lane !== w.was);
   node.classList.toggle('silent', w.silent);
+  node.classList.toggle('aside', Boolean(S.solo) && w.lane !== S.solo);
   node.classList.toggle('found', w.origin === 'second');
   node.classList.toggle('typed', Boolean(w.added) || w.origin === 'added');
   node.title = w.silent ? 'Silent: not in the transcript. Give it to a speaker, or press Silence again, to bring it back.' : '';
@@ -453,7 +512,7 @@ function paint() {
     while (w < S.words.length - 1 && (S.words[w].own || S.words[w].b < t) && S.words[w + 1].a <= t) w += 1;
     const word = S.words[w];
     const said = word && !word.own && !word.silent && t + each > word.a && t < word.b + 0.04;
-    const lane = said && S.lanes[laneOf(word)];
+    const lane = said && (!S.solo || word.lane === S.solo) && S.lanes[laneOf(word)];
     const tall = Math.max(2, Math.sqrt(level(t) / 255) * (WAVE - 14));
     g.fillStyle = lane ? lane.color : faint;
     g.globalAlpha = lane ? 1 : 0.35;
@@ -659,7 +718,8 @@ function tell() {
   jump.textContent = `${ctx.plural(gaps, 'part')} without words`;
   const list = [...S.sel].sort((a, b) => a - b).map((i) => S.words[i].text);
   const words = list.length > 9 ? `${list.slice(0, 5).join(' ')} … ${list.slice(-2).join(' ')}` : list.join(' ');
-  S.said.textContent = list.length
+  const only = S.solo && S.lanes.find((l) => l.key === S.solo);
+  S.said.textContent = !list.length && only ? `Only ${only.own ? 'you are' : `${only.name} is`} heard; playing skips the rest. Click the name again to hear everybody.` : list.length
     ? `“${words}” Drag up or down to whoever said it, or press the number. Delete silences it, Space plays it.`
     : S.span ? 'No words are written here. Space plays it; “Add words” writes them or lets Whisper listen again.'
     : 'Drag across words, or across the waveform, to select them. Mouse wheel moves, Ctrl + wheel zooms.';
