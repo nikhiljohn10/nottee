@@ -2058,5 +2058,90 @@ class CleanTests(unittest.TestCase):
             clean.make({"dir": tempfile.gettempdir()})
 
 
+class MemoryRunsOutTests(unittest.TestCase):
+    """A transcription goes on after the memory ran out (transcriber.py)."""
+
+    def setUp(self):
+        from nottee_engine import transcriber as module
+
+        self.module = module
+        self.loads, self.free, self.told = [], [4000], []
+        self.fail_at = []  # (how many lines first, what is raised)
+        test = self
+
+        class Fake:
+            """Whisper that writes one line for every 10 seconds."""
+
+            def __init__(self):
+                self.model = types.SimpleNamespace(unload_model=lambda: None)
+
+            def transcribe(self, audio, **options):
+                def lines():
+                    plan = test.fail_at.pop(0) if test.fail_at else None
+                    for n in range(int(len(audio) / TARGET_RATE // 10)):
+                        if plan and n == plan[0]:
+                            raise plan[1]
+                        word = types.SimpleNamespace(start=n * 10 + 1, end=n * 10 + 2, word=" said")
+                        yield types.SimpleNamespace(start=n * 10 + 1, end=n * 10 + 10, text=" said", words=[word])
+
+                return lines(), types.SimpleNamespace(language="en", language_probability=0.9)
+
+        def load(whisper):
+            if whisper.model is None:
+                whisper.device = "cpu" if whisper.on_processor else "cuda"
+                test.loads.append(whisper.device)
+                whisper.model = Fake()
+
+        def gpu():
+            free = self.free.pop(0) if len(self.free) > 1 else self.free[0]
+            return {"memoryTotalMib": 8000, "memoryUsedMib": 8000 - free}
+
+        for name, value in (
+            ("stub_mode", lambda: False),
+            ("query_gpu", gpu),
+            ("memory_left_mib", lambda: 9000),
+            ("PATIENCE_S", 0.6),
+        ):
+            patch = mock.patch.object(module, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = mock.patch.object(module.Transcriber, "load", load)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.whisper = module.Transcriber("medium")
+        self.whisper.tell = self.told.append
+
+    def run_minute(self):
+        lines, _ = self.whisper.transcribe(np.zeros(TARGET_RATE * 60, np.float32), None, "translate")
+        return [line["start"] for line in lines]
+
+    def test_it_goes_on_where_it_stopped(self):
+        self.fail_at = [(3, RuntimeError("CUDA failed with error out of memory"))]
+        self.free = [100, 100, 4000]
+        self.assertEqual(self.run_minute(), [1, 11, 21, 31, 41, 51], "no line twice and none missing")
+        self.assertEqual(self.loads, ["cuda", "cuda"])
+        self.assertIn("graphics card", self.told[0])
+        self.assertEqual(self.whisper.notes, [])
+
+    def test_the_processor_takes_over_when_no_memory_comes_back(self):
+        self.fail_at = [(2, RuntimeError("CUDA failed with error out of memory"))]
+        self.free = [100]
+        self.assertEqual(self.run_minute(), [1, 11, 21, 31, 41, 51])
+        self.assertEqual(self.loads, ["cuda", "cpu"])
+        self.assertIn("processor", self.whisper.notes[0])
+
+    def test_it_does_not_wait_for_ever(self):
+        self.fail_at = [(0, MemoryError())] * 9
+        with self.assertRaises(RuntimeError) as caught:
+            self.run_minute()
+        self.assertIn("not enough free memory", str(caught.exception))
+        self.assertEqual(self.loads, ["cuda"] * 4 + ["cpu"])
+
+    def test_another_error_is_not_hidden(self):
+        self.fail_at = [(1, RuntimeError("the model is broken"))]
+        with self.assertRaisesRegex(RuntimeError, "broken"):
+            self.run_minute()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,8 @@ Task "transcribe" writes each language as spoken.
 
 from __future__ import annotations
 
+import gc
+import os
 import re
 import time
 
@@ -16,16 +18,36 @@ from .common import (
     TARGET_RATE,
     add_nvidia_dll_dirs,
     log,
+    memory_left_mib,
     nvidia_libraries_there,
     query_gpu,
     stub_mode,
     whisper_dir,
 )
 
+# A run that finds no memory waits this long for other programs to give some back
+# before the processor takes over, and that at most this many times.
+PATIENCE_S = float(os.environ.get("NOTTEE_MEMORY_WAIT_S") or 180)
+MOST_WAITS = 3
+SPARE_MIB = 700
+
+
+NO_MEMORY = (
+    "This PC had not enough free memory for the speech model. Close programs you do not need, "
+    "then press Transcribe again. The recording is safe."
+)
+
+
+def out_of_memory(error: BaseException) -> bool:
+    return isinstance(error, MemoryError) or "out of memory" in str(error).lower() or "bad allocation" in str(error)
+
 
 class Transcriber:
     def __init__(self, model: str = "medium", compute_type: str = "int8"):
         self.model_name = model
+        self.waits = 0
+        self.on_processor = False
+        self.tell = lambda text: None  # says on the page why it waits
         self.wanted_compute = compute_type
         self.model = None
         self.device = ""
@@ -58,6 +80,8 @@ class Transcriber:
                 "This PC has an NVIDIA graphics card, but the engine was set up without it, so the processor "
                 "wrote this. In Settings, under Engine and updates, press Repair engine to use the card."
             )
+        if self.on_processor:
+            attempts = []
         attempts.append(("cpu", "int8"))
         last = None
         for device, compute in attempts:
@@ -79,12 +103,75 @@ class Transcriber:
             except Exception as error:
                 last = f"{type(error).__name__}: {error}"
                 log(f"Whisper failed on {device}/{compute}: {last}")
-        if last and last.startswith("MemoryError"):
-            raise RuntimeError(
-                "This PC had not enough free memory for the speech model. Close programs you do not need, "
-                "then press Transcribe again. The recording is safe."
-            )
+                # No memory: another compute type would need even more of it.
+                if device == "cuda" and out_of_memory(error):
+                    self._make_room()
+                    self.load()
+                    return
+        if last and (last.startswith("MemoryError") or "out of memory" in last or "bad allocation" in last):
+            raise RuntimeError(NO_MEMORY)
         raise RuntimeError(f"Whisper could not be loaded: {last}")
+
+    def _needs_mib(self) -> tuple[int, int]:
+        """What this model takes on the card and of the PC's memory. Measured on
+        1 January 2027: medium 0.9 GB, large-v3 1.6 GB on the card."""
+        try:
+            size = (whisper_dir(self.model_name) / "model.bin").stat().st_size / (1024 * 1024)
+        except OSError:
+            size = 3000
+        card = size * (2.0 if self.wanted_compute == "float32" else 0.55)
+        return int(card + SPARE_MIB), int(size * 0.8 + 2 * SPARE_MIB)
+
+    def _make_room(self) -> None:
+        """The memory ran out, of the card or of the PC. Whisper's own is given
+        back; then this waits until there is enough again. When that does not
+        happen, or it happens again and again, the processor does the rest."""
+        if self.model is not None:
+            try:
+                self.model.model.unload_model()
+            except Exception as error:
+                log(f"Whisper could not be unloaded: {error}")
+        self.model = None
+        gc.collect()
+        self.waits += 1
+        card, pc = self._needs_mib()
+        until = time.monotonic() + PATIENCE_S
+        while self.waits <= MOST_WAITS:
+            time.sleep(min(3.0, max(0.1, PATIENCE_S / 10)))
+            gpu, left = query_gpu(), memory_left_mib()
+            free = gpu["memoryTotalMib"] - gpu["memoryUsedMib"] if gpu else 0
+            if free >= card and (left is None or left >= pc):
+                log(f"memory ran out; {free} MiB on the card and {left} MiB of the PC are free now: going on")
+                return
+            seconds = until - time.monotonic()
+            if seconds <= 0:
+                break
+            what = "the graphics card" if free < card else "this PC"
+            self.tell(
+                f"Not enough free memory on {what}. Close programs you do not need; trying again for {int(seconds) + 1} s"
+            )
+        log(f"memory ran out {self.waits} times: the processor goes on (card needs {card} MiB, PC {pc} MiB)")
+        self.on_processor = True
+        self.notes.append(
+            "The graphics card could not be used to the end, because the memory of this PC ran out. The processor "
+            "did the rest, which takes much longer. Closing other programs before a transcription helps."
+        )
+
+    def _with_memory(self, work):
+        """Runs `work`, and again after the memory ran out. It must keep what it
+        has done so far by itself."""
+        while True:
+            self.load()
+            try:
+                return work()
+            except Exception as error:
+                if not out_of_memory(error):
+                    raise
+                if self.device != "cuda":
+                    raise RuntimeError(NO_MEMORY) from error
+                log(f"memory ran out while Whisper worked: {error}")
+            # Outside of the handler, where the error no longer holds the model.
+            self._make_room()
 
     def transcribe(
         self, audio: np.ndarray, language: str | None, task: str, progress=None, hints: str = ""
@@ -102,37 +189,46 @@ class Transcriber:
                 "duration": duration,
                 "respelled": respell(out, hints),
             }
-        self.load()
-        segments, info = self.model.transcribe(
-            audio,
-            task=task,
-            language=language,
-            multilingual=language is None,  # detect the language again for every segment
-            beam_size=5,
-            vad_filter=True,  # skip silence, where Whisper invents text
-            condition_on_previous_text=False,  # no carry-over of earlier text
-            word_timestamps=True,
-            # No hotwords and no prompt: see respell() for what they cost.
-        )
-        out = []
-        for segment in segments:
-            text = segment.text.strip()
-            if progress and duration > 0:
-                progress(min(1.0, segment.end / duration))
-            if not text:
-                continue
-            words = [
-                {"start": round(float(w.start), 2), "end": round(float(w.end), 2), "word": w.word}
-                for w in (segment.words or [])
-            ]
-            out.append(
-                {
-                    "start": round(float(segment.start), 2),
-                    "end": round(float(segment.end), 2),
-                    "text": text,
-                    "words": words,
-                }
+        out: list[dict] = []
+        seen: list = []
+
+        def work() -> None:
+            # After the memory ran out: on from the end of the last line.
+            done = out[-1]["end"] if out else 0.0
+            segments, info = self.model.transcribe(
+                audio[int(done * TARGET_RATE) :],
+                task=task,
+                language=language,
+                multilingual=language is None,  # detect the language again for every segment
+                beam_size=5,
+                vad_filter=True,  # skip silence, where Whisper invents text
+                condition_on_previous_text=False,  # no carry-over of earlier text
+                word_timestamps=True,
+                # No hotwords and no prompt: see respell() for what they cost.
             )
+            if not seen:
+                seen.append(info)
+            for segment in segments:
+                text = segment.text.strip()
+                if progress and duration > 0:
+                    progress(min(1.0, (done + segment.end) / duration))
+                if not text:
+                    continue
+                words = [
+                    {"start": round(done + float(w.start), 2), "end": round(done + float(w.end), 2), "word": w.word}
+                    for w in (segment.words or [])
+                ]
+                out.append(
+                    {
+                        "start": round(done + float(segment.start), 2),
+                        "end": round(done + float(segment.end), 2),
+                        "text": text,
+                        "words": words,
+                    }
+                )
+
+        self._with_memory(work)
+        info = seen[0]
         return out, {
             "language": info.language,
             "languageProbability": round(float(info.language_probability), 2),
@@ -145,22 +241,25 @@ class Transcriber:
         is left out as silence (second.py decides what to believe)."""
         if stub_mode():
             return [word for line in _stub_transcribe(audio, task) for word in line["words"]]
-        self.load()
-        segments, _ = self.model.transcribe(
-            audio,
-            task=task,
-            language=language,
-            multilingual=language is None,
-            beam_size=5,
-            vad_filter=False,
-            condition_on_previous_text=False,
-            word_timestamps=True,
-        )
-        return [
-            {"start": round(float(w.start), 2), "end": round(float(w.end), 2), "word": w.word}
-            for segment in segments
-            for w in (segment.words or [])
-        ]
+
+        def work() -> list[dict]:
+            segments, _ = self.model.transcribe(
+                audio,
+                task=task,
+                language=language,
+                multilingual=language is None,
+                beam_size=5,
+                vad_filter=False,
+                condition_on_previous_text=False,
+                word_timestamps=True,
+            )
+            return [
+                {"start": round(float(w.start), 2), "end": round(float(w.end), 2), "word": w.word}
+                for segment in segments
+                for w in (segment.words or [])
+            ]
+
+        return self._with_memory(work)
 
 
 WORD = re.compile(r"[A-Za-z]+")

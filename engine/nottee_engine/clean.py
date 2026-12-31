@@ -37,6 +37,7 @@ HOP = 128
 TAPS = 40  # frames of the past that are looked at (0.32 s) ...
 DELAY = 3  # ... but not the nearest ones (24 ms): they are the voice itself
 ROUNDS = 4
+BANDS = 16  # worked on together
 BLOCK_S = 20  # worked on in pieces of this length ...
 OVER_S = 1  # ... which overlap by this much on both sides
 QUIET = 1e-4  # a piece with less sound than this is left as it is
@@ -70,11 +71,6 @@ def without_room(spectrum: np.ndarray) -> np.ndarray:
     """Step 1, for each band on its own. `spectrum`: frames x bands."""
     count, bands = spectrum.shape
     now = spectrum.T
-    past = np.zeros((bands, count, TAPS), dtype=np.complex64)
-    for tap in range(TAPS):
-        back = DELAY + tap
-        if back < count:
-            past[:, back:, tap] = now[:, : count - back]
     voice = now
     for _ in range(ROUNDS):
         power = np.abs(voice) ** 2
@@ -82,13 +78,21 @@ def without_room(spectrum: np.ndarray) -> np.ndarray:
         near[:, 1:] += power[:, :-1]
         near[:, :-1] += power[:, 1:]
         weight = 1.0 / np.maximum(near / 3, 1e-10 * float(power.max()) + 1e-12)
-        weighted = np.conj(past) * weight[:, :, None]
-        own = np.matmul(weighted.transpose(0, 2, 1), past).astype(np.complex128)
-        cross = np.matmul(weighted.transpose(0, 2, 1), now[:, :, None]).astype(np.complex128)
-        scale = np.trace(own, axis1=1, axis2=2).real / TAPS
-        own += (1e-4 * scale + 1e-12)[:, None, None] * np.eye(TAPS)
-        filters = np.linalg.solve(own, cross).astype(np.complex64)
-        voice = now - np.matmul(past, filters)[:, :, 0]
+        voice = np.empty_like(now)
+        # A few bands at a time: all of them at once took 600 MB for each piece.
+        for low in range(0, bands, BANDS):
+            part = slice(low, low + BANDS)
+            here = now[part]
+            past = np.zeros((len(here), count, TAPS), dtype=np.complex64)
+            for tap in range(min(TAPS, count - DELAY)):
+                past[:, DELAY + tap :, tap] = here[:, : count - DELAY - tap]
+            weighted = (np.conj(past) * weight[part][:, :, None]).transpose(0, 2, 1)
+            own = np.matmul(weighted, past).astype(np.complex128)
+            cross = np.matmul(weighted, here[:, :, None]).astype(np.complex128)
+            scale = np.trace(own, axis1=1, axis2=2).real / TAPS
+            own += (1e-4 * scale + 1e-12)[:, None, None] * np.eye(TAPS)
+            filters = np.linalg.solve(own, cross).astype(np.complex64)
+            voice[part] = here - np.matmul(past, filters)[:, :, 0]
     return voice.T
 
 

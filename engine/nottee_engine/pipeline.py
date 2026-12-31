@@ -39,8 +39,11 @@ from .people import People
 from .speakers import Speakers
 from .transcriber import Transcriber
 
+reached = [0.0]  # the last progress that was told
+
 
 def emit(progress: float, step: str) -> None:
+    reached[0] = float(progress)
     print(json.dumps({"progress": round(float(progress), 3), "step": step}), flush=True)
 
 
@@ -357,6 +360,7 @@ def process(job: dict) -> dict:
         tracks["mic"] = mic_for_whisper
 
     transcriber = Transcriber(job.get("model") or "medium", job.get("computeType") or "int8")
+    transcriber.tell = lambda text: emit(reached[0], text)
     emit(0.06, "Loading Whisper")
     transcriber.load()
 

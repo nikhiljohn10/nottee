@@ -147,7 +147,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (114 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (118 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -634,6 +634,8 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
   31 December 2026: 6 of 17 people had a voice before, 16 after.)
 - Remove echo in the app's window; on another meeting than the one it was tuned on (by
   ear on 11 seconds of it); whether it helps where nobody has an echo.
+- A transcription when the memory really runs out: real Whisper runs were broken off by a
+  made-up error, because filling the owner's memory could end other programs.
 - The second pass on a real call, and how long it takes on the GTX 1080 Ti and without an
   NVIDIA card. It ran on copies of two podcasts; nobody has checked the added words by ear.
 - Edit transcript, and the lists of choices, in the app's window at another text size, and
@@ -1025,6 +1027,13 @@ could read it before.
   transcript and its speakers as they were, and nothing is transcribed again. A
   line the owner checked is never cut or joined. `segment.whole` says which
   pieces were one line of Whisper's, `turn.cut` which turns nottee cut itself.
+- **When the memory runs out** (`_make_room()` in `transcriber.py`). "CUDA out of memory" often
+  means that Windows has nothing left to give out (RAM and page file together), not that
+  the card is full: the failure of 1 January 2027 was logged by Windows in the same second.
+  So both are looked at (`memory_left_mib()`). Whisper's memory is given back, the run waits
+  (`NOTTEE_MEMORY_WAIT_S`, 180 seconds) and goes on from its last line; after 3 waits, or when
+  nothing comes back, the processor does the rest. Work that runs next to a transcription must
+  be small: `clean.py` works on 16 bands at a time for that reason (0.8 GB; it was over 4).
 - Transcription runs in its own process (`python -m nottee_engine.pipeline`).
   Keep GPU work out of the API process, which also runs the recorder.
 - **A transcription must never be shown as running when it is not.** The

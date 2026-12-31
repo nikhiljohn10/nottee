@@ -79,6 +79,9 @@ with what was measured and verified, are under "As built" in
   above it or, in a small window, the recording below it.
 
 ### Fixed
+- A transcription no longer fails when the memory of the PC or of the graphics card runs
+  out. It waits up to 3 minutes for memory, says so, and goes on where it stopped; if none
+  comes back, the processor does the rest and the meeting says so.
 - The panel with the text of a meeting reaches the top of the window, and the window's
   three buttons have its colour.
 - The lists of choices open at their field again. With a larger text size in Windows

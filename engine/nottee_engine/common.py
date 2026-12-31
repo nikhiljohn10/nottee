@@ -121,6 +121,27 @@ def add_nvidia_dll_dirs() -> None:
         os.environ["PATH"] = os.pathsep.join(str(d) for d in dirs) + os.pathsep + os.environ.get("PATH", "")
 
 
+def memory_left_mib() -> int | None:
+    """What Windows can still give to programs, in MiB: RAM and page file
+    together. When that is used up, the graphics driver says "CUDA out of memory"
+    although the card has room (seen on 1 January 2027)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+            (name, ctypes.c_ulonglong)
+            for name in ("totalPhys", "availPhys", "totalPage", "availPage", "totalVirtual", "availVirtual", "extended")
+        ]
+
+    status = Status()
+    status.length = ctypes.sizeof(status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        return None
+    return int(status.availPage // (1024 * 1024))
+
+
 def query_gpu() -> dict | None:
     if os.environ.get("NOTTEE_NO_GPU") == "1":  # for tests: a PC without a card
         return None
