@@ -1967,5 +1967,33 @@ class SecondPassTests(unittest.TestCase):
             shutil.rmtree(folder, ignore_errors=True)
 
 
+class HeldVoiceTests(unittest.TestCase):
+    """Voices of a text that is not shown stay with their people (people.py)."""
+
+    def test_they_are_held_once_matched_and_released(self):
+        folder = Path(tempfile.mkdtemp(prefix="nottee-held-"))
+        try:
+            people = People(folder)
+            who = people.create("Held Person")["id"]
+            voice = np.eye(4, dtype=np.float32)[:1]
+            refs = [{"start": 1.0, "end": 4.0}]
+            self.assertEqual(people.hold(who, "m1", "medium-translate", 2, voice, refs), 1)
+            self.assertEqual(people.hold(who, "m1", "medium-translate", 2, voice, refs), 0, "not twice")
+            self.assertEqual(people.match(voice)["personId"], who)
+            # A speaker with the same number in the text that is shown is somebody else's.
+            people.remove_samples(who, "m1", 2)
+            self.assertEqual([r["cluster"] for r in people.samples(who)], ["medium-translate:2"])
+            people.follow_split("m1", [{"meeting": "m2", "start": 0.5, "end": 9.0}])
+            self.assertEqual(people.samples(who)[0]["meeting"], "m2")
+            people.follow_join("m1", [{"meeting": "m2", "start": 0.5}], {})
+            self.assertEqual(len(people.samples(who)), 1, "and it stays when the parts are put together again")
+            people.release(who, "m2")
+            self.assertEqual(len(people.samples(who)), 1, "another meeting")
+            people.release(who, "m1")
+            self.assertEqual(people.samples(who), [])
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

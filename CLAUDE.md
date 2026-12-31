@@ -146,7 +146,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (109 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (110 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -628,6 +628,10 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
 - The new speaker grouping (`voices.py`) on a real call, and on the two real
   meetings that lie on the first PC: it must not find worse groups there. It was
   measured on two podcasts only, and one person alone only on pieces of them.
+- Names and voices that were lost with another text come back when a meeting is opened:
+  tried on a copy of the owner's meetings on 31 December 2026 (6 of 17 people had a
+  voice before, 16 after), not in the installed copy. Recognising those people in a
+  next meeting was not tried: nobody is in two recordings yet.
 - The second pass on a real call, and how long it takes on the GTX 1080 Ti and without an
   NVIDIA card. It ran on copies of two podcasts; nobody has checked the added words by ear.
 - Edit transcript, and the lists of choices, in the app's window at another text size, and
@@ -985,8 +989,14 @@ could read it before.
   not to the recording must be added to `FIELDS` there. Highlights, cuts, moments,
   overlaps and minutes belong to the recording. `park()` sets the voice samples
   aside before a run writes new ones; every way a run can fail must end in
-  `backToOldVoices()`. Only the text that is shown has samples in the library:
-  `showVersion()` takes those of the one it leaves back. Deleting or joining a
+  `backToOldVoices()`. Names and voices do
+  not depend on a text: `carriedNames()` gives a confirmed name to the group that speaks at
+  the same times (never when the voices are sorted anew: then the owner said that the
+  groups were wrong), and `followNames()` lets the samples follow. A sample of a speaker
+  who is only named in a hidden text is held under `<text>:<group>` (`hold()` in
+  `people.py`), so that it never mixes with a group of the text that is shown.
+  `bringNames()` does it once for each hidden text (`v2.namesFrom`) when a meeting is
+  opened. A name that was carried never marks a meeting as labelled by itself. Deleting or joining a
   person reaches the hidden texts too. The parts of a split get the shown text only.
 - **The choice of a model** is `config.engine.model`; `server/models.js` lists,
   downloads, chooses and removes. Only a Whisper model can be chosen. The voice

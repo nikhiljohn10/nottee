@@ -461,16 +461,39 @@ v2test('each model keeps its text: changing between them brings back the lines, 
   const count = await heard('Version Person');
   assert.ok(count > 0);
 
-  // A second text: the first is kept as it was, and its names left the library.
+  // A second text: the first is kept as it was, and its names are here too: the
+  // same people speak at the same times.
   const second = await again('transcribe');
   assert.match(second.lines[0].text, /^spoken line/);
   const [now, other] = second.versions;
   assert.equal(second.versions.length, 2);
   assert.ok(now.shown && now.task === 'transcribe' && other.task === 'translate' && !other.shown);
   assert.equal(other.lines, before.lines.length);
-  assert.ok(second.v2.notes.some((n) => /stay with the text you had before/.test(n)));
+  assert.ok(!second.v2.notes.some((n) => /could be matched/.test(n)), JSON.stringify(second.v2.notes));
+  assert.equal(second.clusters.filter((c) => c.name === 'Version Person' && c.labelSource === 'manual').length, 1);
+  assert.equal(stored(id).v2.labelledAt, undefined, 'names that were taken over do not mark a meeting as labelled');
   assert.equal(stored(id).reviewArchive, undefined, 'a check that stays with its text is not archived');
-  await waitFor(async () => (await heard('Version Person')) === 0, 'the samples to be taken back');
+  await waitFor(async () => (await heard('Version Person')) > 0, 'the voice to be known still');
+
+  // Nobody here speaks when that person did: the voice of the first text stays,
+  // and goes again when the person is named in the text that is shown.
+  const refs = async () => { const { id: who } = (await people()).find((p) => p.name === 'Version Person'); return (await call('GET', `/api/v2/people/${who}/samples`)).json.samples.map((r) => String(r.cluster)); };
+  const good = stored(id);
+  hub.store.mutate(id, (m) => {
+    for (const c of Object.values(m.clusters)) Object.assign(c, { personId: null, labelSource: null, confidence: 0 });
+    m.turns = [{ start: 0, end: 600, cluster: Number(Object.keys(m.clusters)[0]) }];
+    delete m.v2.namesFrom;
+  });
+  await view(id);
+  await waitFor(async () => (await refs()).every((r) => r === `${other.key}:${speaker.id}`) && (await heard('Version Person')) === count, 'the voice to be held');
+  hub.store.mutate(id, (m) => { m.turns = good.turns; delete m.v2.namesFrom; });
+  const mended = await view(id);
+  assert.ok(mended.clusters.some((c) => c.name === 'Version Person'), 'a meeting from before gets its names when it is opened');
+  assert.ok((await refs()).length && (await refs()).every((r) => /^\d+$/.test(r)), 'and only the samples of this text');
+  // A name the owner takes away does not come back by itself.
+  const mine = mended.clusters.find((c) => c.name === 'Version Person');
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/clusters/${mine.id}/reject`, { personId: mine.personId })).status, 200);
+  assert.ok(!(await view(id)).clusters.some((c) => c.name === 'Version Person'));
   assert.ok(files().includes(`version.${other.key}.json`));
 
   // Back to the first: lines, name, check and samples are those of before.
@@ -1102,7 +1125,7 @@ v2test('deleting a meeting while it is transcribed ends the transcription and mo
   await waitFor(async () => (await call('POST', '/api/backup/check', { action: 'backup' })).json.ok, 'the hub to be free again');
 });
 
-v2test('transcribing again clears the confirmed names and takes their voice samples back', async () => {
+v2test('transcribing again keeps the confirmed names where the same person speaks, and takes the others back', async () => {
   const id = '20260307-1400-again-eeee';
   const done = await runMeeting(id, { seconds: 30 });
   const cluster = done.clusters[0];
@@ -1112,7 +1135,14 @@ v2test('transcribing again clears the confirmed names and takes their voice samp
   const samplesOf = async () => (await call('GET', `/api/v2/people/${person.id}/samples`)).json.samples.filter((s) => s.meeting === id);
   assert.ok((await samplesOf()).length >= 1);
   assert.equal((await call('POST', `/api/v2/meetings/${id}/transcribe`, {})).status, 200);
-  await waitFor(() => { const m = stored(id); return m.v2.state === 'done' && (m.v2.notes || []).some((n) => /names you had confirmed.*were cleared/.test(n)); }, 'the second transcript');
+  await waitFor(() => stored(id).v2.state === 'done', 'the second transcript');
+  assert.deepEqual(Object.values(stored(id).clusters).filter((c) => c.personId === person.id).map((c) => c.labelSource), ['manual']);
+  await waitFor(async () => (await samplesOf()).length >= 1, 'the voice to be known still');
+
+  // A named group that nobody of the new text matches: its name and its samples go.
+  hub.store.mutate(id, (m) => { m.turns = [{ start: 0, end: 600, cluster: Number(Object.entries(m.clusters).find(([, c]) => c.personId === person.id)[0]) }]; });
+  assert.equal((await call('POST', `/api/v2/meetings/${id}/transcribe`, {})).status, 200);
+  await waitFor(() => { const m = stored(id); return m.v2.state === 'done' && (m.v2.notes || []).some((n) => /names you had confirmed.*were cleared/.test(n)); }, 'the third transcript');
   assert.ok(Object.values(stored(id).clusters).every((c) => c.labelSource !== 'manual'));
   await waitFor(async () => (await samplesOf()).length === 0, 'the samples of the old name to be taken back');
 });

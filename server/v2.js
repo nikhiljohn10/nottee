@@ -873,9 +873,84 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     return lost ? [`${lost} ${lost === 1 ? 'line' : 'lines'} you had given to a speaker could not be found again in the new text. Look through the short lines once more.`] : [];
   }
 
-  const NAMES_STAY = 'This is a new text with speakers of its own. The names you had confirmed stay with the text you had before; choose it above the text to see it again. Name the speakers here too to keep their voices.';
+  let switching = false;   // another text is being shown right now
+  const NAMES_STAY = 'Not every speaker of this text could be matched with a name you had confirmed. Look at the speakers here. The text you had before keeps all its names, and nottee still knows the voices.';
   const NAMES_CLEARED = 'The speakers were split anew, so the names you had confirmed in this meeting were cleared. Name them again to keep their voices.';
   const confirmedIn = (meeting) => Object.entries((meeting && meeting.clusters) || {}).filter(([, c]) => confirmed(c)).map(([key, c]) => ({ cluster: Number(key), personId: c.personId }));
+  // Names the owner confirmed in one text of a meeting, for the speakers of
+  // another: it is the same sound, so it is the same person who speaks at the
+  // same time. Only where that is plain: the group is mostly that person, and
+  // holds most of what that person says.
+  const SAME_GROUP = 0.7;
+  const SAME_PERSON = 0.5;
+  function carriedNames(from, to) {
+    const turnsOf = (t) => (t.turns && t.turns.length ? t.turns : (t.segments || []).filter((x) => x.track === 'system'));
+    const who = new Map(confirmedIn(from).map((c) => [c.cluster, c.personId]));
+    if (!who.size) return [];
+    const total = new Map();
+    const shared = new Map();   // group -> person -> seconds
+    const old = turnsOf(from);
+    for (const turn of old) { const p = who.get(turn.cluster); if (p) total.set(p, (total.get(p) || 0) + turn.end - turn.start); }
+    const own = new Map();
+    for (const turn of turnsOf(to)) {
+      own.set(turn.cluster, (own.get(turn.cluster) || 0) + turn.end - turn.start);
+      for (const was of old) {
+        const seconds = Math.min(turn.end, was.end) - Math.max(turn.start, was.start);
+        const p = who.get(was.cluster);
+        if (!p || seconds <= 0) continue;
+        const group = shared.get(turn.cluster) || shared.set(turn.cluster, new Map()).get(turn.cluster);
+        group.set(p, (group.get(p) || 0) + seconds);
+      }
+    }
+    const out = [];
+    for (const [cluster, people] of shared) {
+      const [personId, seconds] = [...people].sort((a, b) => b[1] - a[1])[0];
+      const c = (to.clusters || {})[String(cluster)];
+      if (!c || confirmed(c) || (c.rejected || []).includes(personId)) continue;
+      if (seconds >= SAME_GROUP * own.get(cluster) && seconds >= SAME_PERSON * total.get(personId)) out.push({ cluster, personId });
+    }
+    return out;
+  }
+  function putNames(m, names) {
+    for (const { cluster, personId } of names) Object.assign(m.clusters[String(cluster)], { personId, labelSource: 'manual', confidence: 1, suggestion: null });
+  }
+
+  // The voice samples follow, after another text is shown: `left` are the names
+  // of the text `key` that went aside. Somebody who is named here too has the
+  // samples of this text; of the others those of that one are kept (hold()).
+  async function followNames(id, left, key) {
+    const names = confirmedIn(store.get(id));
+    const here = new Set(names.map((n) => n.personId));
+    for (const { cluster, personId } of left) await call('POST', '/unlabel', { meetingId: id, cluster, personId });
+    for (const { cluster, personId } of names) await call('POST', '/label', { dir: audioDir(id), meetingId: id, cluster, personId, kind: 'manual' });
+    for (const personId of here) await call('POST', '/voices/release', { meetingId: id, personId });
+    if (key) for (const { cluster, personId } of left) if (!here.has(personId)) await call('POST', '/voices/hold', { dir: audioDir(id), meetingId: id, personId, cluster, text: key });
+  }
+  const namesFailed = (id) => (err) => console.error(`[nottee] ${id}: the voice samples did not follow the names: ${err.message}`);
+
+  // Until 31 December 2026 the names stayed behind when another model wrote a text,
+  // and the voices of those people were forgotten. A meeting with such a text
+  // gets both back the first time it is opened. Once for each text: a name the
+  // owner takes away here does not come back.
+  async function bringNames(id) {
+    const meeting = store.get(id);
+    if (!meeting || engine.state !== 'ready' || jobs.has(id) || recording.id === id || switching || !v2view.hasTranscript(meeting) || (meeting.v2 && meeting.v2.state !== 'done')) return;
+    const done = new Set((meeting.v2 && meeting.v2.namesFrom) || []);
+    const open = (Array.isArray(meeting.versions) ? meeting.versions : []).filter((v) => !done.has(v.key));
+    if (!open.length) return;
+    const { people } = v2view.loadPeople(store.dataDir);
+    for (const { key } of open) {
+      const text = versions.load(meeting, key);
+      const left = confirmedIn(text).filter((c) => people.has(c.personId));
+      mutate(id, (m) => {
+        if (text) putNames(m, carriedNames(text, m).filter((c) => people.has(c.personId)));
+        m.v2.namesFrom = [...((m.v2 && m.v2.namesFrom) || []), key];
+      });
+      if (left.length) await followNames(id, left, key);
+    }
+    await rematch(id);
+  }
+
   // The voice samples that names on the old groups gave to people go with
   // those groups, or a wrong name could never be taken back.
   function takeBackSamples(id, dropped) {
@@ -958,6 +1033,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     // The speaker groups are made anew, so the names on the old groups go.
     const before = store.get(id);
     const dropped = confirmedIn(before);
+    let left = [];   // names that found no speaker in the new text
     // The text of another model is kept as it is (versions.js). An earlier
     // text of this same model is replaced, whether it is shown or not.
     const key = keyOf(result.whisper);
@@ -1005,21 +1081,24 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       const list = versions.relist(m, stays ? shown : null, key);
       if (list.length) m.versions = list;
       else delete m.versions;
+      const taken = before ? carriedNames(before, m) : [];
+      putNames(m, taken);
+      left = dropped.filter((d) => !taken.some((t) => t.personId === d.personId));
       placeMoments(m);
       if (result.durationMs && m.audio) m.audio.durationMs = result.durationMs;
       m.v2 = { state: 'done', error: '', notes: [...((result.whisper && result.whisper.notes) || []), ...lostLines] };
-      if (dropped.length) m.v2.notes = [...m.v2.notes, stays ? NAMES_STAY : NAMES_CLEARED];
+      m.v2.namesFrom = (m.versions || []).map((v) => v.key);
+      if (left.length) m.v2.notes = [...m.v2.notes, stays ? NAMES_STAY : NAMES_CLEARED];
     });
     // Of a text that is kept, the samples that were set aside are part.
     if (!stays && shown) versions.drop(id, shown.key);
     if (key) versions.drop(id, key);
-    takeBackSamples(id, dropped);
+    if (dropped.length) followNames(id, dropped, stays ? shown.key : '').then(() => rematch(id)).catch(namesFailed(id));
     onTranscribed(id);
   }
 
   // The owner chose the text another model wrote. The names given in a text
   // go with it: the people have the voice samples of the text that is shown.
-  let switching = false;
   async function showVersion(id, key) {
     const meeting = store.get(id);
     if (!meeting) throw fail(404, 'Meeting not found');
@@ -1043,19 +1122,20 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
           if (c.personId && !people.has(c.personId)) Object.assign(c, { personId: null, labelSource: null, confidence: 0 });
           if (c.suggestion && !people.has(c.suggestion.personId)) c.suggestion = null;
         }
+        // Names given meanwhile in the text that leaves, once.
+        const from = Array.isArray(version.namesFrom) ? version.namesFrom : [];
+        const old = keyOf(now.whisper);
+        if (!from.includes(old)) putNames(m, carriedNames(now, m).filter((c) => people.has(c.personId)));
         m.matchedRev = -1;
-        m.v2 = { state: 'done', error: '', notes: Array.isArray(version.notes) ? version.notes : [] };
+        m.v2 = { state: 'done', error: '', notes: Array.isArray(version.notes) ? version.notes : [], namesFrom: [...new Set([...from, old])] };
         // The days until the sound may be deleted are counted from now on.
         if (version.labelled) m.v2.labelledAt = new Date().toISOString();
       }));
       if (!done) throw fail(404, 'The file of this text cannot be read.');
       undo.forget(id);
       try {
-        for (const label of leaving) await call('POST', '/unlabel', { meetingId: id, cluster: label.cluster, personId: label.personId });
-        for (const label of confirmedIn(store.get(id))) await call('POST', '/label', { dir: audioDir(id), meetingId: id, cluster: label.cluster, personId: label.personId, kind: 'manual' });
-      } catch (err) {
-        console.error(`[nottee] ${id}: the voice samples did not follow the change of the text: ${err.message}`);
-      }
+        if (leaving.length || confirmedIn(store.get(id)).length) await followNames(id, leaving, keyOf(now.whisper));
+      } catch (err) { namesFailed(id)(err); }
     } finally {
       switching = false;
     }
@@ -2344,6 +2424,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       if (!meeting) throw fail(404, 'Meeting not found');
 
       if (parts.length === 2 && method === 'GET') {
+        await bringNames(id).catch(namesFailed(id));
         await rematch(id).catch(() => {});
         // Not waited for: the reader is told when the list is there.
         findOverlaps(id).catch(() => {});

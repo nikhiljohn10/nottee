@@ -147,7 +147,7 @@ class People:
         def move(ref: dict, person_id: str) -> dict | None:
             if ref.get("meeting") not in starts:
                 return ref
-            if names.get(str(ref.get("cluster"))) != person_id:
+            if not _held(ref) and names.get(str(ref.get("cluster"))) != person_id:
                 return None
             start = starts[ref["meeting"]]
             moved = {"start": round(ref["start"] + start, 3), "end": round(ref["end"] + start, 3)}
@@ -368,6 +368,47 @@ class People:
             person["sampleCount"] = len(voice["refs"])
             self._save_index(data)
 
+    def hold(
+        self, person_id: str, meeting: str, text: str, cluster: int, embeddings: np.ndarray, refs: list[dict]
+    ) -> int:
+        """A voice does not depend on the text of a meeting. The samples of a
+        speaker who was named in a text that is not shown stay with the person,
+        under the name of that text, so that they never mix with the speakers
+        of the text that is shown."""
+        with self.lock:
+            data = self._load_index()
+            person = self._find(data, person_id)
+            voice = self._load_voice(person_id)
+            name = f"{text}:{cluster}"
+            if any(r.get("meeting") == meeting and r.get("cluster") == name for r in voice["refs"]):
+                return 0
+            count = min(len(embeddings), len(refs))
+            voice["pos"] = _stack(voice["pos"], np.asarray(embeddings[:count], dtype=np.float32))
+            voice["refs"] = voice["refs"] + [
+                {"meeting": meeting, "cluster": name, "start": r["start"], "end": r["end"]} for r in refs[:count]
+            ]
+            self._trim(voice)
+            self._save_voice(person_id, voice)
+            person["sampleCount"] = len(voice["refs"])
+            self._save_index(data)
+            return count
+
+    def release(self, person_id: str, meeting: str) -> None:
+        """The person is named in the text that is shown: what hold() kept of
+        this meeting is not needed any more."""
+        with self.lock:
+            data = self._load_index()
+            person = next((p for p in data["people"] if p["id"] == person_id), None)
+            if person is None:
+                return
+            voice = self._load_voice(person_id)
+            keep = [i for i, r in enumerate(voice["refs"]) if not (r.get("meeting") == meeting and _held(r))]
+            if len(keep) == len(voice["refs"]):
+                return
+            self._save_voice(person_id, {**voice, "pos": voice["pos"][keep], "refs": [voice["refs"][i] for i in keep]})
+            person["sampleCount"] = len(keep)
+            self._save_index(data)
+
     def reject(
         self, person_id: str, embeddings: np.ndarray, score: float | None = None, kind: str = "suggestion"
     ) -> None:
@@ -464,6 +505,11 @@ class People:
             # Start counting again for the next step.
             for h in recent:
                 h["score"] = round(h["score"] - 1.0, 3)
+
+
+def _held(ref: dict) -> bool:
+    """Whether hold() kept this sample, for a text that is not shown."""
+    return isinstance(ref.get("cluster"), str) and ":" in ref["cluster"]
 
 
 def _stack(a: np.ndarray, b: np.ndarray) -> np.ndarray:

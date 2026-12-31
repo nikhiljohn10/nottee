@@ -44,6 +44,10 @@ with what was measured and verified, are under "As built" in
   button at the top goes from one to the next. Take a suggestion, press **Listen
   again**, or type what is said. Lines you added are marked and stay when the
   meeting is transcribed again, unless the new text has words there itself.
+- **Names and voices stay when a meeting is transcribed again.** The names you
+  confirmed go to the speakers who talk at the same times in the new text, also when
+  another model writes it. Somebody who has no match there is still recognised in later
+  meetings. Meetings that lost their names this way get them back when you open them.
 - **Your corrections teach nottee the voices.** Words or a line you give to a
   speaker becomes a sample of that voice, and leaves the samples of the speaker
   who had it. When the speaker has a name, later meetings are compared with it.

@@ -1094,7 +1094,7 @@ function transcribeForm(view) {
     } catch (err) { ctx.toast(err.message); }
   } },
     el('h2', { text: 'Transcribe again' }),
-    el('p', { class: 'hint', text: 'Runs Whisper on the recording once more. The speakers of the new text are worked out anew, so names you gave have to be confirmed again; people you already named are recognised by voice. Lines you gave to a speaker stay theirs where the new text has a line in the same place; another model often has not.' }),
+    el('p', { class: 'hint', text: 'Runs Whisper on the recording once more. The speakers of the new text are worked out anew. Names you gave are kept where the same person speaks at the same time; look through the speakers afterwards. Lines you gave to a speaker stay theirs where the new text has a line in the same place; another model often has not.' }),
     replaces,
     el('div', { class: 'field' }, el('label', { for: 're-language', text: 'Language spoken' }), language),
     el('div', { class: 'field' }, el('label', { for: 're-task', text: 'Write the transcript' }), task),

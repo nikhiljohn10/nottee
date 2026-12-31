@@ -363,10 +363,7 @@ class Engine:
             # First the samples in the meetings: when one of them cannot be
             # written the person is still there, and deleting can be repeated.
             for one in body.get("voices", []):
-                version = str(one.get("version") or "")
-                if version and not re.fullmatch(r"[A-Za-z0-9]+([._-][A-Za-z0-9]+)*", version):
-                    raise ValueError("No such text")
-                pipeline.forget_clusters(self.inside_data(one["dir"]), one["clusters"], version)
+                pipeline.forget_clusters(self.inside_data(one["dir"]), one["clusters"], _text_name(one.get("version")))
             people.delete(parts[1])
             return {"ok": True}
 
@@ -472,6 +469,16 @@ class Engine:
             spec = {"dir": str(self.inside_data(body["dir"])), "parts": pieces}
             answer = _own_process("nottee_engine.splitter", [], "Splitting the recording", json.dumps(spec))
             return {"parts": answer["parts"]}
+        if parts == ["voices", "hold"]:
+            text, cluster = _text_name(body["text"]), int(body["cluster"])
+            embeddings, refs = pipeline.load_cluster(self.inside_data(body["dir"]), cluster, text)
+            if embeddings is None or not len(embeddings):
+                return {"samples": 0}
+            meeting = str(body["meetingId"])
+            return {"samples": people.hold(str(body["personId"]), meeting, text, cluster, embeddings, refs)}
+        if parts == ["voices", "release"]:
+            people.release(str(body["personId"]), str(body["meetingId"]))
+            return {"ok": True}
         if parts == ["voices", "split"]:
             people.follow_split(str(body["meeting"]), body["parts"])
             return {"ok": True}
@@ -489,6 +496,14 @@ class Engine:
                 },
             }
         raise LookupError("Not found")
+
+
+def _text_name(value) -> str:
+    """The name of a text of a meeting: it becomes part of a file name."""
+    text = str(value or "")
+    if text and not re.fullmatch(r"[A-Za-z0-9]+([._-][A-Za-z0-9]+)*", text):
+        raise ValueError("No such text")
+    return text
 
 
 def _own_process(module: str, args: list[str], what: str, stdin: str = "") -> dict:

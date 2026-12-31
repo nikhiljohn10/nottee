@@ -63,7 +63,7 @@ function createVersions({ audioDir }) {
 
   // The text that is shown, written to its file. The record is not changed.
   function keep(meeting) {
-    const version = { format: 1, notes: (meeting.v2 && meeting.v2.notes) || [], labelled: Boolean(meeting.v2 && meeting.v2.labelledAt) };
+    const version = { format: 1, notes: (meeting.v2 && meeting.v2.notes) || [], labelled: Boolean(meeting.v2 && meeting.v2.labelledAt), namesFrom: (meeting.v2 && meeting.v2.namesFrom) || [] };
     for (const field of FIELDS) if (meeting[field] !== undefined) version[field] = meeting[field];
     save(meeting.id, keyOf(meeting.whisper), version);
   }

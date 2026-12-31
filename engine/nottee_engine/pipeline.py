@@ -239,9 +239,11 @@ def save_clusters(folder: Path, samples: dict[int, list[dict]]) -> None:
     write_json_atomic(folder / "clusters.json", refs)
 
 
-def load_cluster(folder: Path, cluster: int) -> tuple[np.ndarray | None, list[dict]]:
-    path = folder / "clusters.npz"
-    refs = (read_json(folder / "clusters.json", {}) or {}).get(str(cluster), [])
+def load_cluster(folder: Path, cluster: int, version: str = "") -> tuple[np.ndarray | None, list[dict]]:
+    """The voice samples of one speaker. `version` names a text that is not shown."""
+    name = f"clusters.{version}" if version else "clusters"
+    path = folder / f"{name}.npz"
+    refs = (read_json(folder / f"{name}.json", {}) or {}).get(str(cluster), [])
     if not path.is_file():
         return None, refs
     with np.load(path, allow_pickle=False) as data:
