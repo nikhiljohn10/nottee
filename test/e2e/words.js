@@ -56,7 +56,7 @@ const meeting = {
     await page.click('#words-open');
     await page.waitForSelector('.we-word');
     await page.waitForTimeout(400);
-    const word = (text) => page.locator('.we-word', { hasText: new RegExp(`^${text.replace(/[?.]/g, '\\$&')}$`) }).first();
+    const word = (text) => page.locator('.we-word', { hasText: new RegExp(`^${text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}$`) }).first();
     const lane = (key) => page.locator(`.we-row[data-lane="${key}"]`);
     const marked = () => page.locator('.we-word.on').evaluateAll((list) => list.sort((a, b) => a.dataset.word - b.dataset.word).map((n) => n.textContent));
     const middle = async (node) => { const b = await node.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
