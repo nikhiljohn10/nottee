@@ -632,6 +632,15 @@ function createHub() {
     // A draft of the minutes stays here until it is approved.
     const raw = { ...meeting };
     delete raw.minutesDraft;
+    // Nor does it hold what the owner made silent.
+    if ((raw.silences || []).length) {
+      const hidden = v2view.silentCaptions(meeting);
+      raw.segments = (raw.segments || []).filter((s) => !s.silent);
+      raw.entries = (raw.entries || []).filter((e) => !hidden.has(e.seq));
+      raw.original = v2view.spokenOriginal(meeting);
+      delete raw.missed;
+      delete raw.reviewArchive;
+    }
     return [JSON.stringify(raw, null, 2), 'application/json', 'json'];
   }
 

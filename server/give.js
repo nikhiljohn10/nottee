@@ -3,7 +3,10 @@
 // to another (server/public/words.js) and saves all of it at once; here the
 // lines of the transcript are cut and given away accordingly. The words of the
 // transcript never change, and neither do the owner's own lines. Where Whisper
-// wrote nothing the owner can add words; such a line is marked `added`.
+// wrote nothing the owner can add words; such a line is marked `added`. Words can
+// also be given to nobody: such a line is `silent`, and nobody reads it any more
+// (server/v2view.js leaves it out), but it stays in the record and can be given
+// back. `meeting.silences` keeps the places, so that a new text is silent there too.
 //
 // Works on a meeting's record only; server/v2.js calls it, and lets the engine
 // follow with the voice samples (engine/nottee_engine/teach.py).
@@ -27,7 +30,7 @@ function words(meeting) {
   return (meeting.segments || []).map((seg) => {
     const pieces = piecesOf(seg);
     return {
-      seq: seg.id, start: seg.start, end: seg.end, origin: seg.added ? 'added' : seg.second ? 'second' : '', own: seg.track === 'mic', cluster: seg.track === 'mic' || seg.cluster == null ? null : seg.cluster,
+      seq: seg.id, start: seg.start, end: seg.end, origin: seg.added ? 'added' : seg.second ? 'second' : '', silent: Boolean(seg.silent), own: seg.track === 'mic', cluster: seg.track === 'mic' || seg.cluster == null ? null : seg.cluster,
       words: pieces ? pieces.map((w) => [String(w.word).trim(), w.start, w.end]) : [[String((seg.review && seg.review.text) || seg.text || '').trim(), seg.start, seg.end]],
     };
   }).filter((line) => line.words[0][0]);
@@ -69,6 +72,16 @@ function gaps(meeting) {
   return out;
 }
 
+// Stretches of time { start, end, track } without another one.
+function without(list, gone) {
+  return (list || []).flatMap((s) => {
+    const same = !gone.track || !s.track || s.track === 'both' || gone.track === 'both' || s.track === gone.track;
+    if (!same || s.end <= gone.start || s.start >= gone.end) return [s];
+    return [{ ...s, end: gone.start }, { ...s, start: gone.end }].filter((p) => p.end - p.start > 0.01);
+  });
+}
+const onTrack = (span, track) => !span.track || span.track === 'both' || span.track === track;
+
 // The turns say who speaks when (the colours of the waveform): the given
 // stretches are taken out of every turn and become turns of the speaker.
 // `cut` marks a turn that goes on from the one before it (regroup.py).
@@ -82,7 +95,7 @@ function giveTurns(turns, spans) {
       if (turn.end - span.end >= 0.15) next.push({ ...turn, start: span.end, cut: true });
     }
     const goesOn = next.some((t) => Math.abs(t.end - span.start) < 0.02);
-    next.push({ start: span.start, end: span.end, cluster: span.cluster, ...(goesOn ? { cut: true } : {}) });
+    if (span.cluster != null) next.push({ start: span.start, end: span.end, cluster: span.cluster, ...(goesOn ? { cut: true } : {}) });
     out = next;
   }
   return out.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -109,7 +122,8 @@ function cleanAdded(one, total) {
 }
 
 // `changes`: [{ seq, start, who }], one entry of `who` for each piece of the
-// line: a speaker group, 'new:<n>' for somebody new, or null for "as it is".
+// line: a speaker group, 'new:<n>' for somebody new, 'silent' for nobody, 'said'
+// to give a silent word back to whoever had it, or null for "as it is".
 // `added`: lines the owner added, see cleanAdded().
 function assign(meeting, changes, added = []) {
   if (!Array.isArray(changes) || !Array.isArray(added) || !(changes.length + added.length) || changes.length > 20000 || added.length > 2000) throw fail(400, 'Nothing was changed.');
@@ -121,15 +135,19 @@ function assign(meeting, changes, added = []) {
   };
   for (const change of changes) {
     const seg = (meeting.segments || []).find((s) => s.id === (change && change.seq));
-    if (!seg || seg.track !== 'system' || wanted.has(seg.id) || Math.abs(seg.start - change.start) > 0.001) throw fail(409, CHANGED);
+    if (!seg || wanted.has(seg.id) || Math.abs(seg.start - change.start) > 0.001) throw fail(409, CHANGED);
     const pieces = piecesOf(seg);
     if (!Array.isArray(change.who) || change.who.length !== (pieces ? pieces.length : 1)) throw fail(409, CHANGED);
-    for (const who of change.who) if (who !== null) check(who);
+    for (const who of change.who) {
+      if (who === null || who === 'silent' || who === 'said') continue;
+      if (seg.track !== 'system') throw fail(409, CHANGED); // your own words are always yours
+      check(who);
+    }
     wanted.set(seg.id, { pieces, who: change.who });
   }
   const total = meeting.audio && meeting.audio.durationMs ? meeting.audio.durationMs / 1000 : 1e6;
   const more = added.map((one) => { check(one && one.who); return { ...cleanAdded(one, total), cluster: one.who }; });
-  const stays = changes.every((c) => { const seg = meeting.segments.find((s) => s.id === c.seq); return c.who.every((w) => w === null || w === seg.cluster); });
+  const stays = changes.every((c) => { const seg = meeting.segments.find((s) => s.id === c.seq); return c.who.every((w) => w === null || (w === 'silent' ? Boolean(seg.silent) : !seg.silent && (w === 'said' || w === seg.cluster))); });
   if (stays && !more.length) throw fail(400, 'Nothing was changed.');
 
   // Nothing was changed up to here: from now on nothing can fail.
@@ -140,6 +158,8 @@ function assign(meeting, changes, added = []) {
     groups.set(key, next);
   }
   const spans = [];
+  const quiet = [];
+  const loud = [];
   let moved = 0;
   for (const line of more) {
     if (groups.has(line.cluster)) line.cluster = groups.get(line.cluster);
@@ -149,17 +169,28 @@ function assign(meeting, changes, added = []) {
   meeting.segments = [...meeting.segments, ...more].flatMap((seg) => {
     const own = wanted.get(seg.id);
     if (!own) return [seg];
-    const to = own.who.map((who) => (who === null ? seg.cluster : groups.has(who) ? groups.get(who) : who));
-    if (to.every((c) => c === seg.cluster)) return [seg];
+    const was = Boolean(seg.silent);
+    const to = own.who.map((who) => ({ cluster: who === null || who === 'silent' || who === 'said' ? seg.cluster : groups.has(who) ? groups.get(who) : who, silent: who === null ? was : who === 'silent' }));
+    if (to.every((t) => t.cluster === seg.cluster && t.silent === was)) return [seg];
     const runs = [];
-    to.forEach((cluster, i) => { const last = runs[runs.length - 1]; if (last && last.cluster === cluster) last.to = i + 1; else runs.push({ cluster, from: i, to: i + 1 }); });
-    return runs.map(({ cluster, from, to: end }) => {
+    to.forEach(({ cluster, silent }, i) => { const last = runs[runs.length - 1]; if (last && last.cluster === cluster && last.silent === silent) last.to = i + 1; else runs.push({ cluster, silent, from: i, to: i + 1 }); });
+    return runs.map(({ cluster, silent, from, to: end }) => {
       const part = { ...seg, cluster };
       if (own.pieces && runs.length > 1) {
         const mine = own.pieces.slice(from, end);
         Object.assign(part, { text: textOf(mine), words: mine, start: from === 0 ? seg.start : mine[0].start, end: end === own.pieces.length ? seg.end : mine[mine.length - 1].end });
         part.end = Math.max(part.start, part.end);
         if (seg.review) part.review = { ...seg.review, text: part.text, whisper: part.text, captions: '' };
+      }
+      if (silent !== was) {
+        (silent ? quiet : loud).push({ start: part.start, end: Math.max(part.end, part.start + 0.05), track: seg.track });
+        if (silent) part.silent = true;
+        else delete part.silent;
+        moved += 1;
+        if (seg.track === 'system' && part.end > part.start) spans.push({ start: part.start, end: part.end, cluster: silent ? null : cluster });
+        if (cluster === seg.cluster) return part;
+        moved -= 1;
+        spans.pop();
       }
       if (cluster === seg.cluster) return part;
       part.moved = true; // the owner's word, kept when the voices are sorted again
@@ -169,6 +200,9 @@ function assign(meeting, changes, added = []) {
       return part;
     });
   }).sort((a, b) => a.start - b.start || (a.track < b.track ? -1 : a.track > b.track ? 1 : (a.id === b.id ? 0 : a.id - b.id))).map((s, i) => ({ ...s, id: i }));
+  for (const span of [...quiet, ...loud]) meeting.silences = without(meeting.silences, span);
+  meeting.silences = [...(meeting.silences || []), ...quiet].sort((a, b) => a.start - b.start);
+  if (!meeting.silences.length) delete meeting.silences;
   const before = meeting.turns || [];
   meeting.turns = giveTurns(before, spans);
   for (const key of Object.keys(meeting.clusters)) {
@@ -176,7 +210,65 @@ function assign(meeting, changes, added = []) {
     const change = seconds(meeting.turns, Number(key)) - seconds(before, Number(key));
     if (Math.abs(change) > 0.001) group.seconds = Math.max(0, Math.round(((group.seconds || 0) + change) * 10) / 10);
   }
-  return { moved, added: more.length, created: [...groups.values()], spans: spans.map((s) => ({ start: round2(s.start), end: round2(s.end), cluster: s.cluster })) };
+  return { moved, added: more.length, created: [...groups.values()], quiet: quiet.filter((s) => s.track === 'system').map(({ start, end }) => ({ start, end })), spans: spans.filter((s) => s.cluster != null).map((s) => ({ start: round2(s.start), end: round2(s.end), cluster: s.cluster })) };
 }
 
-module.exports = { words, gaps, assign, newGroup, nextGroup };
+// The changes that make a text silent exactly where `spans` say, for assign().
+function silenceChanges(meeting, spans, only = null) {
+  const out = [];
+  for (const seg of meeting.segments || []) {
+    const mine = spans.filter((s) => onTrack(s, seg.track));
+    const pieces = piecesOf(seg) || [seg];
+    const who = pieces.map((w) => {
+      const middle = (w.start + w.end) / 2;
+      if (only && !(onTrack(only, seg.track) && middle >= only.start && middle < only.end)) return null;
+      const silent = mine.some((s) => middle >= s.start && middle < s.end);
+      return silent === Boolean(seg.silent) ? null : silent ? 'silent' : 'said';
+    });
+    if (who.some((w) => w !== null)) out.push({ seq: seg.id, start: seg.start, who });
+  }
+  return out;
+}
+
+// A text that is new here (another model, transcribed again) gets the silences
+// of the recording.
+function applySilences(meeting) {
+  const spans = meeting.silences || [];
+  const changes = silenceChanges(meeting, spans);
+  if (!changes.length) return;
+  assign(meeting, changes);
+  if (spans.length) meeting.silences = spans;
+  else delete meeting.silences;
+}
+
+// "Mute": the sound of a stretch is not played and not exported; the recording is
+// not changed. `words`: what is said there is silent too, in every text.
+function mute(meeting, { start, end, track, words: hide }) {
+  const total = meeting.audio && meeting.audio.durationMs ? meeting.audio.durationMs / 1000 : 0;
+  const span = { start: round2(Math.max(0, start)), end: round2(Math.min(total, end)), track };
+  if (!['both', 'mic', 'system'].includes(track)) throw fail(400, 'Choose "both", "mic" or "system".');
+  if (!(span.end - span.start >= 0.05)) throw fail(400, 'Select a part of the recording first.');
+  if ((meeting.mutes || []).length >= 2000) throw fail(400, 'This recording has too many muted parts.');
+  meeting.mutes = [...without(meeting.mutes, span), { ...span, words: Boolean(hide) }].sort((a, b) => a.start - b.start);
+  if (!hide) return;
+  const silences = [...without(meeting.silences, span), span].sort((a, b) => a.start - b.start);
+  const changes = silenceChanges(meeting, silences, span);
+  if (changes.length) assign(meeting, changes);
+  meeting.silences = silences;
+}
+
+function unmute(meeting, { start, end }) {
+  const gone = (meeting.mutes || []).filter((m) => m.end > start && m.start < end);
+  if (!gone.length) throw fail(404, 'Nothing is muted there.');
+  meeting.mutes = meeting.mutes.filter((m) => !gone.includes(m));
+  if (!meeting.mutes.length) delete meeting.mutes;
+  for (const span of gone.filter((m) => m.words)) {
+    const silences = without(meeting.silences, span);
+    const changes = silenceChanges(meeting, silences, span);
+    if (changes.length) assign(meeting, changes);
+    if (silences.length) meeting.silences = silences;
+    else delete meeting.silences;
+  }
+}
+
+module.exports = { words, gaps, assign, applySilences, mute, unmute, newGroup, nextGroup };

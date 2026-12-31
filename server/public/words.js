@@ -2,7 +2,8 @@
 // and one track for each speaker. The owner selects words and moves them up or
 // down to whoever said them; a word never moves sideways. Where somebody speaks
 // and Whisper wrote nothing, words can be added: from what a second listen heard,
-// or typed. Nothing is stored before Save, which sends all of it at once
+// or typed. Words can also be given to nobody: they are silent, stay in their
+// place, faint, and nobody else reads them. Nothing is stored before Save, which sends all of it at once
 // (server/give.js).
 //
 // It takes the place of the waveform in the reader. The words on the screen
@@ -41,9 +42,12 @@ const shown = () => Boolean(S && S.root.isConnected);
 const calm = () => document.documentElement.dataset.motion === 'less';
 export const isOpen = (id) => open.has(id);
 export const unsaved = () => [...open.values()].some(dirty);
-const movedWords = (s) => s.words.filter((w) => !w.added && w.lane !== w.was);
-const addedWords = (s) => s.words.filter((w) => w.added);
-const dirty = (s) => s.words.some((w) => w.added || w.lane !== w.was);
+const movedWords = (s) => s.words.filter((w) => !w.added && !w.silent && w.lane !== w.was);
+const addedWords = (s) => s.words.filter((w) => w.added && !w.silent);
+const hushedWords = (s) => s.words.filter((w) => !w.added && w.silent && !w.wasSilent);
+const backWords = (s) => s.words.filter((w) => !w.added && !w.silent && w.wasSilent && w.lane === w.was);
+const changed = (w) => (w.added ? !w.silent : w.silent !== w.wasSilent || (!w.silent && w.lane !== w.was));
+const dirty = (s) => s.words.some(changed);
 
 /* ---------- opening and closing ---------- */
 
@@ -85,14 +89,14 @@ function leave() {
 
 const signature = (view) => view.lines.map((l) => `${l.seq}:${l.start}:${l.cluster}`).join();
 
-const changes = (s) => [[movedWords(s).length, 'moved'], [addedWords(s).length, 'added']].filter(([n]) => n).map(([n, what], i) => `${i ? n : ctx.plural(n, 'word')} ${what}`).join(', ');
+const changes = (s) => [[movedWords(s).length, 'moved'], [addedWords(s).length, 'added'], [hushedWords(s).length, 'silenced'], [backWords(s).length, 'given back']].filter(([n]) => n).map(([n, what], i) => `${i ? n : ctx.plural(n, 'word')} ${what}`).join(', ');
 
 function take(lines, gaps) {
   const view = r.view();
   S.sign = signature(view);
   S.words = lines.flatMap((line) => line.words.map(([text, a, b], i) => {
     const lane = line.own ? 'own' : line.cluster == null ? 'none' : `c:${line.cluster}`;
-    return { seq: line.seq, first: line.start, i, text, a, b: Math.max(a, b), own: line.own, origin: line.origin, was: lane, lane };
+    return { seq: line.seq, first: line.start, i, text, a, b: Math.max(a, b), own: line.own, origin: line.origin, was: lane, lane, silent: line.silent, wasSilent: line.silent };
   })).sort((x, y) => x.a - y.a || x.b - y.b);
   S.gaps = gaps;
   S.add = null;
@@ -188,6 +192,7 @@ function build() {
       el('h2', { text: 'Edit transcript' }), S.count,
       el('span', { class: 'we-acts' },
         button('we-gap', '', 'Somebody speaks there, and no words were written. Goes to the next such part (G)', nextGap),
+        button('we-silence', 'Silence', 'The selected words belong to nobody: they leave the transcript, the search and every export (Delete). The sound stays.', silence),
         button('we-undo', 'Undo', 'Undo (Ctrl+Z)', () => step('undo', 'redo')),
         button('we-redo', 'Redo', 'Redo (Ctrl+Y)', () => step('redo', 'undo')),
         button('we-cancel', 'Close', 'Leave this view (Esc)', () => close()),
@@ -351,7 +356,7 @@ function place(all) {
 }
 
 // The parts where somebody speaks and nothing is written: a frame on the sound.
-const openGaps = () => S.gaps.filter((g) => !S.words.some((w) => w.added && w.a < g.end && w.b > g.start));
+const openGaps = () => S.gaps.filter((g) => !S.words.some((w) => w.added && !w.silent && w.a < g.end && w.b > g.start));
 function placeGaps(origin, from, to) {
   const seen = new Set();
   for (const gap of openGaps()) {
@@ -387,10 +392,12 @@ function dress(i, node = S.nodes.get(i)) {
   node.style.setProperty('--on', onColor(color));
   node.style.height = `${S.high - 12}px`;
   node.classList.toggle('on', S.sel.has(i));
-  node.classList.toggle('moved', w.lane !== w.was);
+  node.classList.toggle('moved', !w.silent && w.lane !== w.was);
+  node.classList.toggle('silent', w.silent);
   node.classList.toggle('found', w.origin === 'second');
   node.classList.toggle('typed', Boolean(w.added) || w.origin === 'added');
-  if (w.added || w.origin) node.title = w.added || w.origin === 'added' ? 'You added this.' : 'Heard in the second pass.';
+  node.title = w.silent ? 'Silent: not in the transcript. Give it to a speaker, or press Silence again, to bring it back.' : '';
+  if (!w.silent && (w.added || w.origin)) node.title = w.added || w.origin === 'added' ? 'You added this.' : 'Heard in the second pass.';
 }
 
 /* ---------- drawing the sound ---------- */
@@ -445,7 +452,7 @@ function paint() {
     const t = k * each;
     while (w < S.words.length - 1 && (S.words[w].own || S.words[w].b < t) && S.words[w + 1].a <= t) w += 1;
     const word = S.words[w];
-    const said = word && !word.own && t + each > word.a && t < word.b + 0.04;
+    const said = word && !word.own && !word.silent && t + each > word.a && t < word.b + 0.04;
     const lane = said && S.lanes[laneOf(word)];
     const tall = Math.max(2, Math.sqrt(level(t) / 255) * (WAVE - 14));
     g.fillStyle = lane ? lane.color : faint;
@@ -613,7 +620,7 @@ function overDown(event) {
 
 /* ---------- selecting ---------- */
 
-const inTime = (w, a, b) => { const middle = (w.a + w.b) / 2; return !w.own && middle >= a && middle <= b; };
+const inTime = (w, a, b) => { const middle = (w.a + w.b) / 2; return middle >= a && middle <= b; };
 function selected() {
   let [a, b] = [Infinity, -Infinity];
   for (const i of S.sel) { a = Math.min(a, S.words[i].a); b = Math.max(b, S.words[i].b); }
@@ -638,7 +645,7 @@ function between(from, to) {
   const [low, high] = [Math.min(from, to), Math.max(from, to)];
   const alone = S.words[to].lane === lane;
   const out = [];
-  for (let i = low; i <= high; i += 1) if (!S.words[i].own && (!alone || S.words[i].lane === lane)) out.push(i);
+  for (let i = low; i <= high; i += 1) if ((!alone || S.words[i].lane === lane)) out.push(i);
   return out;
 }
 
@@ -653,7 +660,7 @@ function tell() {
   const list = [...S.sel].sort((a, b) => a - b).map((i) => S.words[i].text);
   const words = list.length > 9 ? `${list.slice(0, 5).join(' ')} … ${list.slice(-2).join(' ')}` : list.join(' ');
   S.said.textContent = list.length
-    ? `“${words}” Drag up or down to whoever said it, or press the number. Space plays it.`
+    ? `“${words}” Drag up or down to whoever said it, or press the number. Delete silences it, Space plays it.`
     : S.span ? 'No words are written here. Space plays it; “Add words” writes them or lets Whisper listen again.'
     : 'Drag across words, or across the waveform, to select them. Mouse wheel moves, Ctrl + wheel zooms.';
   const set = (id, off) => { const node = S.root.querySelector(`#${id}`); if (node) node.disabled = off; };
@@ -662,6 +669,8 @@ function tell() {
   set('we-save', S.busy || !n);
   set('we-cancel', S.busy);
   set('we-words', S.busy || !selected());
+  set('we-silence', S.busy || !S.sel.size);
+  S.root.querySelector('#we-silence').textContent = S.sel.size && [...S.sel].every((i) => S.words[i].silent) ? 'Not silent' : 'Silence';
   S.root.querySelector('#we-save').textContent = S.busy ? 'Saving…' : 'Save';
   S.root.querySelector('#we-cancel').textContent = n ? 'Cancel' : 'Close';
 }
@@ -672,8 +681,23 @@ function moveTo(key) {
   const lane = S.lanes.find((l) => l.key === key);
   if (!lane || lane.own || lane.key === 'none' || S.busy) return;
   if (!S.sel.size) { ctx.toast('Select the words first: drag across them.'); return; }
-  const moves = [...S.sel].map((i) => S.words[i]).filter((w) => w.lane !== key).map((w) => [w, w.lane, key]);
+  // Your own words are always yours.
+  const theirs = [...S.sel].map((i) => S.words[i]).filter((w) => !w.own);
+  if (!theirs.length) { ctx.toast('These are your own words, from your microphone. They can be silenced, but not given to somebody else.'); return; }
+  const moves = theirs.filter((w) => w.lane !== key || w.silent).map((w) => [w, { lane: w.lane, silent: w.silent }, { lane: key, silent: false }]);
   if (!moves.length) return;
+  S.undo.push({ moves });
+  S.redo = [];
+  apply({ moves }, true);
+}
+
+// The selected words are nobody's; pressed again, they are back where they were.
+function silence() {
+  if (S.busy) return;
+  if (!S.sel.size) { ctx.toast('Select the words first: drag across them.'); return; }
+  const list = [...S.sel].map((i) => S.words[i]);
+  const quiet = !list.every((w) => w.silent);
+  const moves = list.filter((w) => w.silent !== quiet).map((w) => [w, { lane: w.lane, silent: w.silent }, { lane: w.lane, silent: quiet }]);
   S.undo.push({ moves });
   S.redo = [];
   apply({ moves }, true);
@@ -701,7 +725,7 @@ function apply(change, forward) {
     }
     return;
   }
-  for (const [w, from, to] of change.moves) w.lane = forward ? to : from;
+  for (const [w, from, to] of change.moves) Object.assign(w, forward ? to : from);
   paintLanes();
   const moved = new Set(change.moves.map(([w]) => w));
   settle([...S.nodes.keys()].filter((i) => moved.has(S.words[i])));
@@ -723,7 +747,7 @@ function down(event) {
   const i = node ? Number(node.dataset.word) : -1;
   S.stage.focus({ preventScroll: true });
   event.preventDefault();
-  const word = i >= 0 && !S.words[i].own;
+  const word = i >= 0;
   if (word && event.shiftKey && S.anchor >= 0) { select(between(S.anchor, i)); paint(); return; }
   if (word && (event.ctrlKey || event.metaKey)) { const next = new Set(S.sel); if (!next.delete(i)) next.add(i); S.anchor = i; select(next); paint(); return; }
   S.drag = { kind: '', i: word ? i : -1, x0: event.clientX, y0: event.clientY, x: event.clientX, t: timeAt(event.clientX), gap: gapAt(event.target), dy: 0, edge: 0 };
@@ -778,7 +802,7 @@ function range(clientX) {
     const { lane } = S.words[d.i];
     const from = S.words[d.i];
     const [low, high] = [Math.min(from.x, x), Math.max(from.x + from.w, x)];
-    select(S.words.map((w, i) => i).filter((i) => { const w = S.words[i]; return w.lane === lane && !w.own && w.x + w.w > low + 1 && w.x < high - 1; }));
+    select(S.words.map((w, i) => i).filter((i) => { const w = S.words[i]; return w.lane === lane && w.x + w.w > low + 1 && w.x < high - 1; }));
   } else {
     const t = timeAt(clientX);
     const [a, b] = [Math.min(d.t, t), Math.max(d.t, t)];
@@ -823,10 +847,10 @@ function wholeLine(event) {
   // The stage holds the pointer since it went down, so the event names the stage.
   const under = document.elementFromPoint(event.clientX, event.clientY);
   const node = under && under.closest('.we-word');
-  if (!node || S.words[Number(node.dataset.word)].own) return;
+  if (!node) return;
   const at = Number(node.dataset.word);
   const { lane } = S.words[at];
-  const words = S.words.map((w, i) => i).filter((i) => !S.words[i].own);
+  const words = S.words.map((w, i) => i).filter((i) => S.words[i].own === S.words[at].own);
   const middle = words.indexOf(at);
   const near = (a, b) => S.words[a].lane === lane && S.words[b].lane === lane && Math.abs(S.words[b].a - S.words[a].b) < 1;
   let [low, high] = [middle, middle];
@@ -1030,13 +1054,14 @@ export function key(event) {
   if (k === 'ArrowLeft' || k === 'ArrowRight') return done(() => choose(k === 'ArrowRight' ? 1 : -1, event.shiftKey));
   if (k === 'ArrowUp' || k === 'ArrowDown') return done(() => up1(k === 'ArrowDown' ? 1 : -1));
   // Keys that belong to the trim, which is not on the screen now.
-  return ['Delete', 'Backspace', 'i', 'o', 's', ',', '.'].includes(k) ? done() : false;
+  if (k === 'Delete' || k === 'Backspace') return done(silence);
+  return ['i', 'o', 's', ',', '.'].includes(k) ? done() : false;
 }
 
 // For the menu of the right mouse button (reader-menus.js).
 export function menuAt(target) {
   const node = target.closest('.we-word');
-  if (node && !S.words[Number(node.dataset.word)].own && !S.sel.has(Number(node.dataset.word))) { S.anchor = Number(node.dataset.word); select([S.anchor]); paint(); }
+  if (node && !S.sel.has(Number(node.dataset.word))) { S.anchor = Number(node.dataset.word); select([S.anchor]); paint(); }
   const some = S.sel.size ? '' : 'Select words first: drag across them.';
   const all = [...S.sel].map((i) => S.words[i].lane);
   return [
@@ -1044,6 +1069,7 @@ export function menuAt(target) {
     { text: 'Play it in a loop', key: 'Shift+Space', off: some, run: r.loopSelection },
     '-',
     ...S.lanes.filter((l) => l.digit !== undefined).map((l) => ({ text: l.fresh && l.empty ? 'Said by somebody new' : `Said by ${l.name}`, key: l.digit ? String(l.digit) : '', off: some, checked: Boolean(all.length) && all.every((k) => k === l.key), run: () => moveTo(l.key) })),
+    { text: S.sel.size && [...S.sel].every((i) => S.words[i].silent) ? 'Not silent' : 'Silence: said by nobody', key: 'Delete', off: some, run: silence },
     '-',
     { text: 'Add words here…', key: 'A', off: selected() ? '' : 'Drag over a part of the waveform first.', run: () => compose() },
     { text: 'Next part without words', key: 'G', off: openGaps().length ? '' : 'Every part has words.', run: nextGap },
@@ -1063,10 +1089,10 @@ async function save() {
   if (state.busy || !dirty(state)) return;
   const whoOf = (lane) => (lane.startsWith('c:') ? Number(lane.slice(2)) : lane);
   const lines = new Map();
-  for (const w of movedWords(state)) lines.set(w.seq, null);
+  for (const w of state.words) if (!w.added && changed(w)) lines.set(w.seq, null);
   for (const seq of lines.keys()) {
-    const mine = state.words.filter((w) => w.seq === seq && !w.own && !w.added).sort((a, b) => a.i - b.i);
-    lines.set(seq, { seq, start: mine[0].first, who: mine.map((w) => (w.lane === w.was ? null : whoOf(w.lane))) });
+    const mine = state.words.filter((w) => w.seq === seq && !w.added).sort((a, b) => a.i - b.i);
+    lines.set(seq, { seq, start: mine[0].first, who: mine.map((w) => (!changed(w) ? null : w.silent ? 'silent' : w.lane === w.was ? 'said' : whoOf(w.lane))) });
   }
   // One line for each text that was added, cut where it was given to several people.
   const added = [];

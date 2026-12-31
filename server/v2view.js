@@ -132,6 +132,37 @@ function alignCaptions(meeting, myName = '') {
   return out.sort((a, b) => a.start - b.start);
 }
 
+/* ---------- silence ---------- */
+
+// Words the owner gave to nobody (server/give.js). They stay in the record, and
+// everything that shows or hands out a text leaves them out: this file does it for
+// all of them. "Edit transcript" alone still shows them.
+const spoken = (meeting) => (meeting.segments || []).filter((s) => !s.silent);
+
+const silentShare = (meeting, start, end, track) => {
+  let inside = 0;
+  for (const s of (meeting && meeting.silences) || []) if (!s.track || s.track === 'both' || s.track === track) inside += Math.max(0, Math.min(s.end, end) - Math.max(s.start, start));
+  return inside;
+};
+
+// Meet's captions that say what is silent, as a set of their numbers. A caption is
+// long and only roughly in its place. So it goes when most of it is silent; where
+// the owner muted something with its words, already when it covers most of that.
+function silentCaptions(meeting) {
+  const out = new Set();
+  if (!meeting || !(meeting.silences || []).length) return out;
+  const muted = (meeting.mutes || []).filter((m) => m.words);
+  for (const c of alignCaptions(meeting)) {
+    const track = c.self ? 'mic' : 'system';
+    const covers = muted.some((m) => (m.track === 'both' || m.track === track) && Math.min(m.end, c.end) - Math.max(m.start, c.start) >= (m.end - m.start) / 2);
+    if (covers || silentShare(meeting, c.start, c.end, track) > (c.end - c.start) / 2) out.add(c.seq);
+  }
+  return out;
+}
+
+// The text as spoken, without what is silent.
+const spokenOriginal = (meeting) => (meeting.original || []).filter((l) => silentShare(meeting, l.start, l.end, l.track) <= (l.end - l.start) / 2);
+
 /* ---------- trimming ---------- */
 
 // The owner can trim a recording: stretches of it (the wait before the
@@ -232,7 +263,7 @@ const highlightKey = (h) => `${h.track}:${h.start}:${h.end}`;
 // meeting was transcribed again and nothing fits) is still listed, with the
 // text it had. `lines` are the meeting's lines as lines() gives them.
 function highlightList(meeting, shown) {
-  return highlightsOf(meeting).map((h) => {
+  return highlightsOf(meeting).filter((h) => { const seg = highlightLine(meeting.segments, h); return !(seg && seg.silent); }).map((h) => {
     const seg = highlightLine(meeting.segments, h);
     const line = seg ? shown.find((l) => l.seq === seg.id) : null;
     return { key: highlightKey(h), seq: line ? line.seq : null, track: h.track, start: line ? line.start : h.start, end: line ? line.end : h.end, kind: h.kind, note: h.note || '', done: h.done || '', text: line ? line.text : h.text || '', speaker: line ? line.speaker : '', cut: line ? line.cut : false };
@@ -274,7 +305,7 @@ function lines(meeting, { myName = '', dataDir = '', captions = false, raw = fal
   const numbers = clusterNumbers(meeting);
   const base = Date.parse((meeting.audio && meeting.audio.startedAt) || meeting.startedAt);
   const at = (seconds) => (Number.isNaN(base) ? meeting.startedAt : new Date(base + Math.round(seconds * 1000)).toISOString());
-  return meeting.segments.map((seg) => {
+  return spoken(meeting).map((seg) => {
     const who = speakerOf(meeting, seg, people, myName, numbers);
     // A line the owner checked by ear reads as they left it. Whisper's own
     // text stays on the segment.
@@ -346,7 +377,8 @@ function textsOf(meeting) {
 function textVersion(meeting, version, options = {}) {
   if (!TEXTS.includes(version) || !textsOf(meeting).includes(version)) return null;
   if (version === 'final') return asCaptionShape(meeting, options);
-  const copy = version === 'captions' ? { ...meeting } : { ...asCaptionShape(meeting, { ...options, raw: true }), selfName: '' };
+  const hidden = version === 'captions' ? silentCaptions(meeting) : new Set();
+  const copy = version === 'captions' ? { ...meeting, entries: (meeting.entries || []).filter((e) => !hidden.has(e.seq)) } : { ...asCaptionShape(meeting, { ...options, raw: true }), selfName: '' };
   delete copy.minutes;
   delete copy.highlightLines;
   if (version === 'transcribed') copy.sourceLine += ', as Whisper wrote it, without your corrections, names and trim';
@@ -378,7 +410,7 @@ function captionHints(meeting) {
   const captions = captionSpans(meeting).filter((c) => c.name && !SELF_WORDS.has(c.name.toLowerCase()));
   const totals = new Map();
   for (const seg of meeting.segments) {
-    if (seg.track !== 'system' || seg.cluster == null) continue;
+    if (seg.track !== 'system' || seg.cluster == null || seg.silent) continue;
     for (const c of captions) {
       // Captions appear a little after the words are spoken.
       const overlap = Math.min(seg.end + 2, Math.max(c.to, c.from + 1)) - Math.max(seg.start, c.from - 2);
@@ -401,4 +433,4 @@ function captionHints(meeting) {
   return out;
 }
 
-module.exports = { TEXTS, TEXT_LABELS, textsOf, textVersion, whyNoText, textsView, loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, captionSpans, clusterNumbers, selfName, cleanCuts, cutsOf, cutSeconds, isCut, HIGHLIGHT_KINDS, HIGHLIGHT_LABELS, highlightsOf, highlightLine, highlightList, highlightKey, allHighlights, canBeDone };
+module.exports = { silentCaptions, spokenOriginal, TEXTS, TEXT_LABELS, textsOf, textVersion, whyNoText, textsView, loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, captionSpans, clusterNumbers, selfName, cleanCuts, cutsOf, cutSeconds, isCut, HIGHLIGHT_KINDS, HIGHLIGHT_LABELS, highlightsOf, highlightLine, highlightList, highlightKey, allHighlights, canBeDone };

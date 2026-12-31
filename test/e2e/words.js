@@ -179,6 +179,60 @@ const meeting = {
     assert.equal(stored().length, 2);
     step('missing words are taken from a suggestion, heard again and corrected, and saved');
 
+    // Words that belong to nobody: they leave the transcript and stay here, faint.
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(400);
+    await page.click('#words-open');
+    await page.waitForSelector('.we-word');
+    await see('14 s');
+    await drag(await middle(word('Yes,')), await middle(word('ten.')));
+    await page.keyboard.press('Delete');
+    await page.waitForTimeout(400);
+    assert.equal(await page.locator('.we-count').textContent(), '4 words silenced, not saved');
+    assert.equal(await page.locator('.we-word.silent').count(), 4);
+    assert.equal(await page.locator('#we-silence').textContent(), 'Not silent');
+    await shot('words-silent');
+    await page.click('#we-save');
+    await page.waitForSelector('#word-editor', { state: 'detached' });
+    assert.doesNotMatch(await page.locator('#meet-text').textContent(), /twelve/);
+    assert.match(await page.locator('#meet-text').textContent(), /Did they win\?/);
+    await page.click('#words-open');
+    await page.waitForSelector('.we-word');
+    await see('14 s');
+    await word('twelve').dblclick();
+    await page.keyboard.press('2');
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('.we-word.silent').count(), 0, 'a speaker brings them back');
+    await page.keyboard.press('Control+z');
+    await page.click('#we-cancel');
+    await page.waitForSelector('#word-editor', { state: 'detached' });
+    await page.click('#trim-undo');
+    await page.waitForFunction(() => /twelve/.test(document.querySelector('#meet-text').textContent));
+
+    // A muted part, with its words.
+    const wave = await page.locator('canvas.wave').boundingBox();
+    const at = (s) => wave.x + (s / 40) * wave.width;
+    await page.keyboard.down('Alt');
+    await drag([at(13), wave.y + 50], [at(17), wave.y + 50]);
+    await page.keyboard.up('Alt');
+    await page.click('#mute-sel');
+    await page.waitForSelector('#mute-panel');
+    assert.ok(await page.locator('#mute-words').isChecked(), 'the words go too, unless the owner says no');
+    await shot('mute-panel');
+    await page.click('#mute-go');
+    await page.waitForSelector('#mute-panel', { state: 'detached' });
+    await page.waitForFunction(() => !/twelve/.test(document.querySelector('#meet-text').textContent));
+    assert.equal(await page.locator('#mute-sel').textContent(), 'Bring sound back');
+    await shot('mute-done');
+    await page.click('#mute-sel');
+    await page.waitForFunction(() => /twelve/.test(document.querySelector('#meet-text').textContent));
+    await page.locator('.speakers .sp-silence').first().click();
+    await page.waitForFunction(() => !/Did they win/.test(document.querySelector('#meet-text').textContent));
+    await page.click('#trim-undo');
+    await page.waitForFunction(() => /Did they win/.test(document.querySelector('#meet-text').textContent));
+    await page.keyboard.press('Escape');
+    step('words and sound are silenced, for a part or a whole speaker, and brought back');
+
     // From the menu of a line, then smaller and in the light.
     await page.locator('#l0').click({ button: 'right' });
     await page.locator('.menu:visible > [role^="menuitem"]', { hasText: 'More than one person speaks' }).click();

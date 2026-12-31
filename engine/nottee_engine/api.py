@@ -407,7 +407,7 @@ class Engine:
             # The owner said who speaks in a stretch: the voice samples follow.
             spec = {
                 "dir": str(self.inside_data(body["dir"])),
-                "to": int(body["to"]),
+                "to": None if body["to"] is None else int(body["to"]),
                 "spans": [{"start": float(s["start"]), "end": float(s["end"])} for s in body["spans"]],
                 "overlaps": body.get("overlaps") or [],
             }
@@ -449,6 +449,7 @@ class Engine:
                 "format": str(body["format"]),
                 "spans": body["spans"],
                 "clean": bool(body.get("clean")),
+                "mutes": body.get("mutes") or [],
             }
             answer = _own_process("nottee_engine.clip", [], "The export", json.dumps(spec))
             return {"seconds": answer["seconds"], "bytes": answer["bytes"]}

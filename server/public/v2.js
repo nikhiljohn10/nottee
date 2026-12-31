@@ -11,6 +11,7 @@ import * as meet from './meet.js';
 import * as find from './find.js';
 import * as colors from './colors.js';
 import * as split from './split.js';
+import * as mute from './mute.js';
 import * as editor from './words.js';
 import * as models from './models.js';
 
@@ -529,6 +530,23 @@ async function cleanAct(id, path) {
   } catch (err) { ctx.toast(err.message); }
 }
 
+// Everything one speaker says belongs to nobody: a television, a voice that is
+// not part of the meeting.
+async function silenceSpeaker(cluster) {
+  const { id, view } = reader;
+  const who = view.clusters.find((c) => c.id === cluster);
+  try {
+    const { lines } = await ctx.api(`/api/v2/meetings/${id}/words`);
+    const mine = lines.filter((l) => l.cluster === cluster && !l.silent && !l.own);
+    if (!mine.length) { ctx.toast('No line is left of this speaker.'); return; }
+    await ctx.api(`/api/v2/meetings/${id}/words`, { method: 'POST', body: { lines: mine.map((l) => ({ seq: l.seq, start: l.start, who: l.words.map(() => 'silent') })), added: [] } });
+    if (reader.id !== id) return;
+    didDeed();
+    await renderReader(id, null, true);
+    ctx.toast(`${who ? who.name : 'The speaker'} is silent: ${ctx.plural(mine.length, 'line')} left the transcript. “Edit transcript” still shows them.`, { text: 'Undo', run: undoDeed });
+  } catch (err) { ctx.toast(err.message); }
+}
+
 function buildReader(view) {
   const id = view.id;
   const state = (view.v2 && view.v2.state) || '';
@@ -615,6 +633,7 @@ function buildReader(view) {
   if (notes.childElementCount) below.push(notes);
   if (hasAudio) below.push(el('div', { class: 'wave-now', id: 'wave-now', 'aria-live': 'off' }));
   if (hasAudio && split.isOpen(id)) below.push(split.draw());
+  if (hasAudio && mute.isOpen(id)) below.push(mute.draw());
   if (view.clusters.length || lines.some((l) => l.track === 'mic')) below.push(speakerPanel(view));
   if (lines.length) below.push(analysisPanel(view));
   // The highlighted lines; filled by fillHighlights(), and hidden while there are none.
@@ -1660,6 +1679,7 @@ function wavePanel(view, seconds) {
       button('trim-cut', 'Cut selection', 'Trim the selected part out of the meeting (Delete key)', cutSelection),
       button('trim-keep', 'Keep only selection', 'Trim away everything before and after the selection', keepOnlySelection),
       button('trim-restore', 'Restore', 'Bring back what is cut inside the selection. Click a cut to select it.', restoreCut),
+      button('mute-sel', 'Mute…', 'The selected part is silent when it is played and exported; the time stays. What is muted comes back the same way.', mute.toggle),
       silence),
     el('span', { class: 'trim-group' },
       button('trim-undo', 'Undo', 'Undo (Ctrl+Z)', undoLast),
@@ -2036,6 +2056,10 @@ function updateTrimBar() {
   set('zoom-sel', !sel);
   for (const option of document.querySelectorAll('#export-audio option[value^="selection"]')) option.disabled = !sel;
   set('trim-cut', !sel);
+  set('mute-sel', spans.length !== 1);
+  const muteButton = document.getElementById('mute-sel');
+  if (muteButton) muteButton.textContent = spans.length === 1 && (reader.view.mutes || []).some((m) => m.end > spans[0].a + 0.01 && m.start < spans[0].b - 0.01) ? 'Bring sound back' : 'Mute…';
+  mute.follow(spans);
   set('trim-keep', !sel);
   set('trim-restore', !(sel ? reader.cuts.some((c) => spans.some((s) => c.end > s.a && c.start < s.b)) : cutAt(currentTime())));
   set('trim-undo', !reader.undo.length && !deedAt());
@@ -2248,7 +2272,11 @@ const currentTime = () => (master() ? master().currentTime : 0);
 function applyHear() {
   const alone = reader.solo && reader.speakers.find((s) => s.key === reader.solo);
   const hear = alone ? alone.track : reader.hear;
-  for (const [track, audio] of Object.entries(reader.audio)) audio.muted = hear !== 'both' && hear !== track;
+  const now = currentTime();
+  for (const [track, audio] of Object.entries(reader.audio)) {
+    const quiet = (hear !== 'both' && hear !== track) || mute.isMuted(track, now);
+    if (audio.muted !== quiet) audio.muted = quiet;
+  }
 }
 
 function applyRate() {
@@ -2393,6 +2421,7 @@ function tick(force) {
       }
     }
   }
+  applyHear(); // a muted part begins or ends
   const other = masterTrack() === 'system' ? reader.audio.mic : null;
   if (other && reader.playing && Math.abs(other.currentTime - now) > 0.12) other.currentTime = now;
   const label = document.getElementById('wave-time');
@@ -2569,6 +2598,7 @@ function drawWave(playhead = currentTime()) {
     }
     return columns;
   };
+  const quiet = (view.mutes || []).filter((m) => m.end > left && m.start < left + span).map((m) => ({ ...m, x0: xOf(m.start), x1: xOf(m.end) }));
   ['mic', 'system'].forEach((track, laneIndex) => {
     const data = peaks && peaks[track];
     if (!data || !data.length) return;
@@ -2579,11 +2609,25 @@ function drawWave(playhead = currentTime()) {
       const to = Math.max(from + 1, Math.floor((left + ((x + 1) / cssWidth) * span) * perSecond));
       let peak = 0;
       for (let i = from; i < to && i < data.length; i += 1) if (data[i] > peak) peak = data[i];
-      const height = Math.max(1, Math.sqrt(peak / 255) * (lane - 8));
-      g.fillStyle = colours[x] || muted;
+      const hushed = quiet.some((m) => (m.track === 'both' || m.track === track) && x >= m.x0 && x < m.x1);
+      const height = hushed ? 1 : Math.max(1, Math.sqrt(peak / 255) * (lane - 8));
+      g.fillStyle = (!hushed && colours[x]) || muted;
       g.fillRect(x, middle - height / 2, 1, height);
     }
   });
+
+  // Muted parts: flat, with a word in them where there is room.
+  for (const m of quiet) {
+    const top = RULER + (m.track === 'system' ? lane : 0);
+    const high = m.track === 'both' ? tracksHigh : lane;
+    const [x0, x1] = [Math.max(0, m.x0), Math.min(cssWidth, m.x1)];
+    g.fillStyle = faint;
+    g.globalAlpha = 0.12;
+    g.fillRect(x0, top, Math.max(1.5, x1 - x0), high);
+    g.globalAlpha = 1;
+    g.font = '600 11px "Segoe UI", system-ui, sans-serif';
+    if (x1 - x0 > g.measureText('muted').width + 10) g.fillText('muted', (x0 + x1) / 2 - g.measureText('muted').width / 2, top + high / 2 - 9);
+  }
 
   // Two voices at once on the others' track: a dark bar along the bottom of
   // that track.
@@ -3046,12 +3090,14 @@ function speakerPanel(view) {
   for (const cluster of view.clusters) {
     const first = view.lines.find((l) => l.cluster === cluster.id && l.track === 'system');
     const spoken = view.lines.filter((l) => l.cluster === cluster.id && l.track === 'system').reduce((sum, l) => sum + (l.end - l.start), 0);
+    if (!first && cluster.silent) continue; // "Edit transcript" still has them
     const editing = reader.editing && reader.editing.kind === 'name' && reader.editing.cluster === cluster.id;
     const row = el('li', { class: editing ? 'editing' : '', 'data-cluster': String(cluster.id) },
       el('span', { class: 'swatch', style: { '--c': clusterColor(view, cluster) } }),
       el('button', { class: 'sp-name linkish', type: 'button', title: 'Name this speaker', text: cluster.name, onclick: () => nameSpeaker(editing ? null : cluster.id) }),
       el('span', { class: 'sp-meta', text: `${duration(spoken || cluster.seconds)}${cluster.labelSource === 'auto' ? `, recognised by voice (${percent(cluster.confidence)})` : cluster.labelSource === 'caption' ? ', name from Meet, confirmed by you' : cluster.labelSource === 'manual' ? ', named by you' : ''}` }),
       first && master() && el('button', { class: 'linkish small', type: 'button', text: 'listen', onclick: () => seek(first.start, true) }),
+      first && view.whisper && el('button', { class: 'linkish small sp-silence', type: 'button', text: 'silence', title: 'Leave everything this speaker says out of the transcript: a television, a voice that is not part of the meeting. The sound stays, and Undo or “Edit transcript” brings it back.', onclick: () => silenceSpeaker(cluster.id) }),
     );
     // One-click answers: confirm or reject what nottee thinks.
     if (cluster.labelSource === 'auto') {
@@ -3540,6 +3586,7 @@ export const readerTools = {
     const first = reader.view.whisper && all.includes(reader.view.whisper.model) ? reader.view.whisper.model : (status && status.models && status.models.used) || 'medium';
     return [first, ...all.filter((m) => m !== first)].slice(0, 2);
   },
+  silenceSpeaker, changed: () => { didDeed(); return renderReader(reader.id, null, true); },
   clusterColor, undoDeed, playControls, sizeCanvas, rulerStep, fine, editWords, wordsSaved: () => { reader.editing = null; didDeed(); return renderReader(reader.id, null, true); },
   jumpToLine, pickText, editLine, reviewLine, markLine, noteLine, moveLine, nameSpeaker, speakerAct,
 };

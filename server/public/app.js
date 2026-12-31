@@ -19,6 +19,7 @@ import * as meet from './meet.js';
 import * as find from './find.js';
 import * as importer from './import.js';
 import * as split from './split.js';
+import * as mute from './mute.js';
 import * as words from './words.js';
 import { init as initMinutes, minutesSection } from './minutes.js';
 
@@ -1217,6 +1218,7 @@ menu.menuFor('.people .person', personMenu);
 menu.menuFor('.act-list > li', actionMenu);
 readerMenus.init(context, v2.readerTools);
 split.init(context, v2.readerTools);
+mute.init(context, v2.readerTools);
 words.init(context, v2.readerTools);
 // Another set of colours: the open meeting is drawn with it.
 let painted = colors.inUse();

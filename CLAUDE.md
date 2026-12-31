@@ -147,7 +147,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (118 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (120 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -636,6 +636,7 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
   ear on 11 seconds of it); whether it helps where nobody has an echo.
 - A transcription when the memory really runs out: real Whisper runs were broken off by a
   made-up error, because filling the owner's memory could end other programs.
+- Silence and Mute in the app's window and on a real recording with its sound.
 - The second pass on a real call, and how long it takes on the GTX 1080 Ti and without an
   NVIDIA card. It ran on copies of two podcasts; nobody has checked the added words by ear.
 - Edit transcript, and the lists of choices, in the app's window at another text size, and
@@ -954,6 +955,18 @@ could read it before.
   carries it over when the voices are sorted or the meeting is transcribed again.
   Never cut a line at a word without a length: Whisper gives many such words
   when it translates.
+- **Silence** (the owner asked for it on 1 January 2027). Words given to nobody are lines
+  with `silent`: they stay in the record, and `server/v2view.js` leaves them out of all
+  three texts, highlights and captions (`spoken()`, `silentCaptions()`). Whatever is made
+  to show or hand out a text must go through that file; Edit transcript (`words()` in
+  `give.js`) is the only place that shows them. The JSON download leaves them out too, a
+  backup does not. `meeting.silences` keeps the places on the recording's clock, so that a
+  new text is silent there (`applySilences()`). There is no track for silence: the owner
+  did not want one. A silent stretch is in no voice sample (`unlearn()`).
+- **Mute** is `meeting.mutes` (`start`, `end`, `track`, `words`), written only by `mute()` and
+  `unmute()` in `give.js`. The player and `clip.py` leave the sound out; no audio file is
+  changed, and Whisper still hears it. So never call it erased: the window says that the
+  recording still has it.
 - **Remove echo** (`server/clean.js`, `clean.py`; the owner asked for it on 1 January 2027)
   runs only when the owner presses the button. It never changes, moves or replaces the
   recording: `mic.clean.opus` and `system.clean.opus` lie beside it and

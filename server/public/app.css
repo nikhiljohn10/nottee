@@ -859,6 +859,10 @@ dialog.models h3 { margin: 1.6rem 0 0.4rem; }
 .we-gap:is(:hover, .on) { background: color-mix(in srgb, var(--action) 16%, transparent); border-color: var(--action); }
 .we-word:is(.found, .typed)::after { content: ""; position: absolute; inset: auto 6px 4px; border-bottom: 1.5px dotted currentColor; opacity: 0.7; pointer-events: none; }
 .we-word.typed::after { border-bottom-style: solid; }
+.we-word.silent { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
+.we-word.silent > span { text-decoration: line-through; opacity: 0.75; }
+.we-word.silent.on { background: color-mix(in srgb, var(--muted) 35%, transparent); color: var(--ink); }
+.mute-panel .check { margin: 0.6rem 0; }
 .we-word.born { animation: we-born 0.4s cubic-bezier(0.22, 1.18, 0.36, 1); }
 @keyframes we-born { from { opacity: 0; scale: 0.7; } }
 .we-add { margin-top: 0.6rem; padding: 0.75rem 0.9rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; animation: we-in 0.2s cubic-bezier(0.2, 0.8, 0.2, 1); }

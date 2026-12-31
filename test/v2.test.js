@@ -722,6 +722,53 @@ v2test('an action item is listed across meetings, ticked off, and stays done whe
   assert.deepEqual(await listed(), []);
 });
 
+v2test('silent words and muted sound are left out of everything that leaves nottee, and come back', async () => {
+  const id = '20261220-0855-aaa-aaaa-aaa-mut1';
+  const v = await runMeeting(id, { captions: false });
+  const before = stored(id);
+  const system = v.lines.filter((l) => l.track === 'system');
+  const secret = system[1];
+  const mark = 'Passwordlemon';
+  hub.store.mutate(id, (m) => { const s = m.segments.find((x) => x.id === secret.seq); s.text = `${mark} now`; s.words = [{ word: ` ${mark}`, start: s.start, end: (s.start + s.end) / 2 }, { word: ' now', start: (s.start + s.end) / 2, end: s.end }]; });
+  const everywhere = async () => {
+    const out = {};
+    for (const kind of ['md', 'txt', 'srt', 'json']) out[kind] = (await call('GET', `/api/meetings/${id}/export?format=${kind}`)).buffer.toString();
+    out.search = (await call('GET', `/api/meetings?q=${mark}`)).json.meetings.length ? mark : '';
+    out.page = JSON.stringify(await view(id));
+    out.file = fs.readFileSync(path.join(tmp, 'data', 'transcripts', stored(id).mdFile), 'utf8');
+    for (const version of ['final', 'transcribed']) out[version] = (await call('GET', `/api/meetings/${id}/text?version=${version}`)).buffer.toString();
+    return Object.entries(out).filter(([, text]) => text.includes(mark)).map(([name]) => name);
+  };
+  assert.ok((await everywhere()).length >= 7, 'it is there before');
+  const muted = await post(id, 'mute', { on: true, start: secret.start, end: secret.end, track: 'both', words: true });
+  assert.equal(muted.status, 200, JSON.stringify(muted.json));
+  assert.deepEqual(await everywhere(), []);
+  assert.ok(JSON.stringify(stored(id).segments).includes(mark), 'the record still has it');
+
+  // The export is silent there and nowhere else.
+  const clip = async (start, end) => {
+    const made = await post(id, 'clip', { what: 'selection', track: 'system', format: 'flac', spans: [{ start, end }] });
+    assert.equal(made.status, 200, JSON.stringify(made.json));
+    return (await call('GET', made.json.url)).buffer.length;
+  };
+  const length = secret.end - secret.start;
+  const [quiet, loud] = [await clip(secret.start + 0.05, secret.end - 0.05), await clip(system[0].start, system[0].start + Math.min(length, system[0].end - system[0].start) - 0.1)];
+  assert.ok(quiet < loud / 2, `${quiet} bytes of silence, ${loud} of sound`);
+
+  // A new text is silent there as well.
+  assert.equal((await post(id, 'transcribe', {})).status, 200);
+  await waitFor(async () => (await view(id)).v2.state === 'done', 'the second text');
+  assert.ok(!(await view(id)).lines.some((l) => l.track === 'system' && Math.abs(l.start - secret.start) < 0.3));
+  assert.equal((await post(id, 'mute', { on: false, start: secret.start, end: secret.end })).status, 200);
+  const back = await view(id);
+  assert.ok(back.lines.some((l) => l.track === 'system' && Math.abs(l.start - secret.start) < 0.3));
+  assert.deepEqual([back.mutes, stored(id).silences], [[], undefined]);
+  assert.equal((await post(id, 'undo')).status, 200);
+  assert.equal((await view(id)).mutes.length, 1, 'and Undo mutes it again');
+  assert.equal(before.segments.length, v.lines.length);
+  assert.equal((await call('DELETE', `/api/meetings/${id}`)).status, 200);
+});
+
 v2test('the echo is removed into a copy that is played and exported, and can be deleted again', async () => {
   const id = '20261220-0900-aaa-aaaa-aaa-cln1';
   const v = await runMeeting(id, { captions: false });

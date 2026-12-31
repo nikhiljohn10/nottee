@@ -50,6 +50,24 @@ def join(audio: np.ndarray, spans: list[dict], fade: int = FADE) -> np.ndarray:
     return np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
 
 
+def silence(audio: np.ndarray, mutes: list[dict], track: str, fade: int = FADE) -> np.ndarray:
+    """The parts the owner muted, without their sound; the time stays."""
+    mine = [m for m in mutes if m.get("track", "both") in ("both", track)]
+    if not mine:
+        return audio
+    audio = np.array(audio, dtype=np.float32)
+    for part in mine:
+        a = max(0, round(float(part["start"]) * TARGET_RATE))
+        b = min(len(audio), round(float(part["end"]) * TARGET_RATE))
+        if b <= a:
+            continue
+        audio[a:b] = 0
+        low, high = max(0, a - fade), min(len(audio), b + fade)
+        audio[low:a] *= np.linspace(1.0, 0.0, a - low, dtype=np.float32)
+        audio[b:high] *= np.linspace(0.0, 1.0, high - b, dtype=np.float32)
+    return audio
+
+
 def mix(tracks: list[np.ndarray]) -> np.ndarray:
     """The tracks on top of each other; all of it quieter when it would clip."""
     out = np.zeros(max(len(t) for t in tracks), dtype=np.float32)
@@ -88,10 +106,11 @@ def make(spec: dict) -> dict:
         copy = folder / f"{name}.clean.opus"
         return copy if spec.get("clean") and copy.is_file() and track_path(folder, name) else track_path(folder, name)
 
-    found = [path for path in (file_of(name) for name in wanted) if path]
+    found = [(name, path) for name, path in ((name, file_of(name)) for name in wanted) if path]
+    mutes = spec.get("mutes") or []
     if not found:
         raise ValueError("This meeting has no recording of that track.")
-    audio = mix([join(read_mono16k(path), spec["spans"]) for path in found])
+    audio = mix([join(silence(read_mono16k(path), mutes, name), spec["spans"]) for name, path in found])
     if not len(audio):
         raise ValueError("There is no sound in the chosen part.")
     out = Path(spec["out"])

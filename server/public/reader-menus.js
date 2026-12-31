@@ -8,6 +8,7 @@ import { menuFor } from './menu.js';
 import * as meet from './meet.js';
 import * as find from './find.js';
 import * as words from './words.js';
+import * as mute from './mute.js';
 
 let ctx;
 let r; // readerTools
@@ -66,6 +67,7 @@ function placeMenu(t) {
     { text: 'Select from the start to here', key: 'Shift+Home', run: () => r.selectSpan(0, t) },
     { text: 'Select from here to the end', key: 'Shift+End', run: () => r.selectSpan(t, r.totalSeconds()) },
     { text: 'Show the line in the text', off: line ? '' : 'Nobody speaks at this point.', run: () => r.jumpToLine(line.seq, true) },
+    mute.mutedAt(t) && { text: 'Bring the muted sound back', run: () => { const m = mute.mutedAt(t); if (m) mute.unmute(m.start, m.end); } },
     '-',
     { text: 'Split the meeting here…', off: r.view().noSplit, run: () => r.splitAt(t) },
     '-',
@@ -100,6 +102,7 @@ function selectionMenu(spans) {
     { text: 'Clear the selection', key: 'Esc', run: () => { r.clearSelection(); r.reader.edge = null; r.selectionChanged(); } },
     '-',
     has && { text: 'Bring back what is cut in it', run: r.restoreCut },
+    { text: spans.length === 1 && (r.view().mutes || []).some((m) => m.end > spans[0].a + 0.01 && m.start < spans[0].b - 0.01) ? 'Bring the muted sound back' : 'Mute it…', off: several, run: mute.toggle },
     { text: 'Keep only this', run: r.keepOnlySelection },
     { text: 'Cut it away', key: 'Delete', danger: true, run: r.cutSelection },
   ];
@@ -178,7 +181,8 @@ function speakerItems(who, line) {
     { text: 'Same person as', off: others.length ? '' : 'There is no other speaker to join with.', items: others.map((c) => ({ text: short(c.name, 40), run: () => {
       if (window.confirm(`Join “${cluster.name}” with “${c.name}”? All lines of both then belong to ${c.name}.`)) r.speakerAct(`${path}/merge`, { into: c.id }, 'Joined the two speakers.');
     } })) });
-  if (cluster.personId) items.push('-', { text: 'Remove the name', danger: true, run: () => r.speakerAct(`${path}/unname`, {}, 'Name removed.') });
+  items.push('-', { text: 'Silence this speaker', danger: true, run: () => r.silenceSpeaker(cluster.id) });
+  if (cluster.personId) items.push({ text: 'Remove the name', danger: true, run: () => r.speakerAct(`${path}/unname`, {}, 'Name removed.') });
   return items;
 }
 

@@ -36,7 +36,7 @@ function createUndo({ store, mutate, call, libraryRev, changed }) {
     return inTurn(async () => {
       const meeting = store.get(id) || {};
       const before = labelsOf(meeting);
-      if (cuts) before.whole = { segments: copy(meeting.segments), turns: copy(meeting.turns) };
+      if (cuts) before.whole = { segments: copy(meeting.segments), turns: copy(meeting.turns), silences: copy(meeting.silences), mutes: copy(meeting.mutes) };
       let kept = null;
       // An engine that cannot keep it does not stop the owner: only the undo is missing.
       if (dir) { try { kept = await call('POST', '/undo/keep', { dir }); } catch { kept = null; } }

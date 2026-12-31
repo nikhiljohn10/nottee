@@ -68,7 +68,7 @@ function takePart(meeting, parts, index, { id, withMinutes, samples = {}, tracks
   if (meeting.segments) out.segments = mine(meeting.segments).map((s) => ({ ...moved(s), words: (s.words || []).map(word) }));
   for (const key of ['original', 'highlights', 'reviewArchive']) if (meeting[key]) out[key] = mine(meeting[key]).map(moved);
   if (meeting.missed) out.missed = mine(meeting.missed).map((m) => ({ ...moved(m), options: (m.options || []).map((o) => ({ ...o, words: (o.words || []).map(word) })) }));
-  for (const key of ['turns', 'overlaps', 'cuts']) if (meeting[key]) out[key] = clipped(meeting[key]);
+  for (const key of ['turns', 'overlaps', 'cuts', 'mutes', 'silences']) if (meeting[key]) out[key] = clipped(meeting[key]);
   if (meeting.moments) out.moments = meeting.moments.filter((m) => ownerOf(parts, m.t, m.t) === index).map((m) => ({ ...m, t: shift(m.t) }));
 
   if (meeting.clusters) {

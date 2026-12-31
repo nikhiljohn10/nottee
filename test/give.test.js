@@ -3,7 +3,8 @@
 // turns. No engine and no hub; test/v2.test.js runs it with both.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { words, gaps, assign } = require('../server/give.js');
+const { words, gaps, assign, applySilences, mute, unmute } = require('../server/give.js');
+const v2view = require('../server/v2view.js');
 
 const spoken = (text, start, each) => text.split(' ').map((w, i) => ({ word: ` ${w}`, start: start + i * each, end: start + (i + 1) * each - 0.05 }));
 const group = (seconds, personId = null) => ({ seconds, samples: 1, personId, labelSource: null, confidence: 0, suggestion: null, rejected: [] });
@@ -90,4 +91,64 @@ test('added words become lines of their own, in their place', () => {
   for (const words of [[], [['', 1, 2]], [['a', 2, 1]], [['a', 'x', 2]], [['b', 3, 4], ['a', 1, 2]]]) assert.throws(() => assign(m, [], [{ who: 0, words }]), /cannot be stored/);
   assert.throws(() => assign(m, [], [{ who: null, words: [['a', 1, 2]] }]), /No such speaker/);
   assert.equal(JSON.stringify(m), before);
+});
+
+const texts = (m) => v2view.lines(m).map((l) => l.text);
+
+test('words given to nobody leave every text, stay in the record, and come back', () => {
+  const m = { ...meeting(), whisper: { model: 'medium', task: 'translate' }, startedAt: '2026-12-20T10:00:00.000Z', highlights: [{ track: 'system', start: 9, end: 10.45, kind: 'star' }] };
+  assign(m, [{ seq: 0, start: 3, who: who(9, [3, 7, 'silent']) }, { seq: 1, start: 5, who: ['silent'] }, { seq: 2, start: 9, who: who(3, [0, 3, 'silent']) }]);
+  assert.deepEqual(texts(m), ['Did they win?', 'And you?']);
+  assert.deepEqual(m.segments.filter((s) => s.silent).map((s) => s.text), ['Yes 48 to 10.', 'Mine', 'That is right.']);
+  assert.equal(m.silences.length, 3);
+  assert.ok(!m.turns.some((t) => t.cluster === 1 || t.cluster == null), 'nobody speaks there');
+  assert.deepEqual(v2view.highlightList(m, v2view.lines(m)), []);
+  assert.doesNotMatch(JSON.stringify([v2view.asCaptionShape(m, {}).entries, v2view.textVersion(m, 'transcribed').entries]), /48|Mine|right/);
+  const all = words(m);
+  assert.deepEqual(all.filter((l) => l.silent).length, 3, 'the editor still has them');
+
+  // Given back to whoever it was, and to somebody else.
+  const line = (text) => all.find((l) => l.words[0][0] === text);
+  assign(m, [{ seq: line('Yes').seq, start: line('Yes').start, who: who(4, [0, 4, 1]) }, { seq: line('Mine').seq, start: 5, who: ['said'] }, { seq: line('That').seq, start: 9, who: who(3, [0, 3, 'said']) }]);
+  assert.deepEqual(texts(m), ['Did they win?', 'Yes 48 to 10.', 'Mine', 'And you?', 'That is right.']);
+  assert.equal(m.silences, undefined);
+  assert.ok(m.turns.some((t) => t.cluster === 1 && t.start === 9), JSON.stringify(m.turns));
+  assert.throws(() => assign(m, [{ seq: m.segments.find((s) => s.track === 'mic').id, start: 5, who: [1] }]), /have changed/, 'your own words are always yours');
+});
+
+test('a new text is silent where the old one was', () => {
+  const m = meeting();
+  m.silences = [{ start: 4.5, end: 6.45, track: 'system' }];
+  applySilences(m);
+  assert.deepEqual(m.segments.filter((s) => s.silent).map((s) => s.text), ['Yes 48 to 10.']);
+  assert.deepEqual(m.silences, [{ start: 4.5, end: 6.45, track: 'system' }], 'the places do not grow');
+  const once = JSON.stringify(m);
+  applySilences(m);
+  assert.equal(JSON.stringify(m), once);
+  m.silences = [];
+  applySilences(m);
+  assert.ok(!m.segments.some((s) => s.silent), 'and not where it is not any more');
+});
+
+test('a muted part takes its words along when that is wanted, and gives them back', () => {
+  const m = { ...meeting(), audio: { durationMs: 20000 } };
+  mute(m, { start: 4.5, end: 6.5, track: 'both', words: false });
+  assert.deepEqual([m.mutes.length, m.silences, m.segments.length], [1, undefined, 3]);
+  mute(m, { start: 4.5, end: 6.5, track: 'both', words: true });
+  assert.equal(m.mutes.length, 1, 'not twice');
+  assert.deepEqual(m.segments.filter((s) => s.silent).map((s) => s.text), ['Yes 48 to 10.', 'Mine']);
+  unmute(m, { start: 5, end: 5.2 });
+  assert.deepEqual([m.mutes, m.silences, m.segments.filter((s) => s.silent).length], [undefined, undefined, 0]);
+  assert.throws(() => unmute(m, { start: 5, end: 6 }), /Nothing is muted/);
+  assert.throws(() => mute(m, { start: 5, end: 5, track: 'both' }), /Select a part/);
+  assert.throws(() => mute(m, { start: 5, end: 6, track: 'x' }), /Choose/);
+});
+
+test('Meet\'s captions of a muted part go too', () => {
+  const at = (s) => new Date(Date.parse('2026-12-20T10:00:00.000Z') + s * 1000).toISOString();
+  const entry = (seq, s, text) => ({ seq, speaker: 'Dana', text, at: at(s), end: at(s + 2) });
+  const m = { ...meeting(), whisper: { model: 'medium', task: 'translate' }, startedAt: at(0), audio: { startedAt: at(0), durationMs: 40000 }, entries: [entry(0, 6, 'my password is lemon'), entry(1, 30, 'see you tomorrow')] };
+  mute(m, { start: 5, end: 7.5, track: 'both', words: true });
+  assert.deepEqual([...v2view.silentCaptions(m)], [0]);
+  assert.deepEqual(v2view.textVersion(m, 'captions').entries.map((e) => e.seq), [1]);
 });

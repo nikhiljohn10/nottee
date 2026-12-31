@@ -3,7 +3,7 @@ that meeting's speakers follow.
 
     python -m nottee_engine.teach   (what to do comes as JSON on standard input)
 
-    {"dir": audio folder, "to": speaker group, "spans": [{"start", "end"}],
+    {"dir": audio folder, "to": speaker group or null for nobody, "spans": [{"start", "end"}],
      "overlaps": [{"start", "end"}]}
 
 The stretch gives a sample to the speaker it belongs to, unless it is too short
@@ -43,7 +43,7 @@ def without(span: tuple[float, float], others: list[dict]) -> list[tuple[float, 
 def teach(audio: np.ndarray, samples: dict[int, list[dict]], spec: dict, embed) -> dict[int, list[dict]]:
     """The samples of every speaker after the owner's word. `samples` is
     { group: [{start, end, embedding, given?}] }."""
-    to = int(spec["to"])
+    to = None if spec["to"] is None else int(spec["to"])
     spans = [{"start": float(s["start"]), "end": float(s["end"])} for s in spec["spans"]]
 
     def hear(start: float, end: float) -> np.ndarray | None:
@@ -64,6 +64,8 @@ def teach(audio: np.ndarray, samples: dict[int, list[dict]], spec: dict, embed) 
             elif not any(s["start"] <= sample["start"] and s["end"] >= sample["end"] for s in spans):
                 kept.append(sample)
         out[group] = kept
+    if to is None:
+        return {group: items for group, items in out.items() if items}
 
     own = out.get(to, [])
     alone = [part for s in spans for part in without((s["start"], s["end"]), spec.get("overlaps") or [])]
@@ -118,7 +120,7 @@ def make(spec: dict) -> dict:
     changed = [k for k in {*before, *after} if places.get(k) != [(s["start"], s["end"]) for s in after.get(k, [])]]
     if changed:
         save(folder, after)
-    to = int(spec["to"])
+    to = spec["to"]
     had = set(places.get(to, []))
     return {
         "ok": True,

@@ -1863,6 +1863,30 @@ class Teaching(unittest.TestCase):
         self.assertEqual(sorted(out[0]), [(0, 4), (6, 10), (20, 25)])
         self.assertEqual(sorted(out[1]), [(4, 6), (30, 35)])
 
+    def test_a_stretch_that_is_nobodys_leaves_every_sample(self):
+        from nottee_engine.teach import teach
+
+        samples = {
+            0: [{"start": 0.0, "end": 10.0, "embedding": np.zeros(4)}],
+            1: [{"start": 4.0, "end": 6.0, "embedding": np.zeros(4)}],
+        }
+        out = teach(self.audio, samples, {"to": None, "spans": [{"start": 4, "end": 6}]}, self.embed)
+        self.assertEqual(
+            {k: [(s["start"], s["end"]) for s in v] for k, v in out.items()}, {0: [(0.0, 4.0), (6.0, 10.0)]}
+        )
+
+    def test_a_muted_part_has_no_sound_in_an_export_and_the_rest_is_as_it_was(self):
+        from nottee_engine import clip
+
+        audio = np.ones(TARGET_RATE * 4, dtype=np.float32)
+        out = clip.silence(
+            audio, [{"start": 1, "end": 2, "track": "both"}, {"start": 3, "end": 3.5, "track": "mic"}], "system"
+        )
+        self.assertEqual(len(out), len(audio))
+        self.assertEqual(float(np.abs(out[TARGET_RATE : 2 * TARGET_RATE]).max()), 0.0)
+        self.assertEqual(float(out[int(3.2 * TARGET_RATE)]), 1.0, "the other track is muted there")
+        self.assertEqual(float(audio.min()), 1.0, "the recording is not touched")
+
     def test_a_short_stretch_teaches_nothing_unless_nothing_is_known(self):
         self.assertEqual(self.run_teach({1: [(30, 35)]}, [(4, 4.8)]), {1: [(30, 35)]})
         self.assertEqual(self.run_teach({0: [(20, 25)]}, [(4, 4.8)])[1], [(4, 4.8)])

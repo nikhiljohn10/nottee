@@ -35,6 +35,13 @@ with what was measured and verified, are under "As built" in
   speaker's number. Move as much as you like and press **Save** once: the lines
   are cut accordingly. It is under the waveform and in the right-click menus, and
   Undo takes all of it back.
+- **Silence words.** In "Edit transcript", select words and press **Silence** (or
+  Delete): they belong to nobody and leave the transcript, the search, every export,
+  Google Drive and Claude. They stay in their place, faint and crossed out, and can be
+  given back. **silence** next to a speaker does it for everything that speaker says.
+- **Mute a part of the sound.** Select it on the waveform and press **Mute…**: it is
+  silent when you play or export it, and the time stays. Its words leave the transcript
+  too, unless you say no. The recording itself is not changed.
 - **Remove echo.** A button on a recorded meeting makes a second copy of its sound for
   listening: without the echo of your loudspeakers in your own track, and with less of
   the rooms the others sit in. The recording is never changed. "Without echo" and

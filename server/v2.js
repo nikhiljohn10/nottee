@@ -726,7 +726,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const given = {
       turns: (meeting.turns || []).map((t) => ({ start: t.start, end: t.end, cut: Boolean(t.cut) })),
       lines: (meeting.segments || []).filter((s) => s.track === 'system')
-        .map((s) => ({ old: s.id, start: s.start, end: s.end, text: s.text, words: s.words || [], whole: s.whole, second: s.second, checked: Boolean(s.review || s.moved || s.added) })),
+        .map((s) => ({ old: s.id, start: s.start, end: s.end, text: s.text, words: s.words || [], whole: s.whole, second: s.second, checked: Boolean(s.review || s.moved || s.added || s.silent) })),
     };
     const file = path.join(audioDir(id), LINES_FILE);
     fs.writeFileSync(file, JSON.stringify(given));
@@ -772,6 +772,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         if (s.checked && old.has(s.old)) {
           if (old.get(s.old).review) line.review = old.get(s.old).review;
           if (old.get(s.old).added) line.added = true;
+          if (old.get(s.old).silent) line.silent = true;
           old.delete(s.old);
         }
         return line;
@@ -1111,6 +1112,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       const list = versions.relist(m, stays ? shown : null, key);
       if (list.length) m.versions = list;
       else delete m.versions;
+      giving.applySilences(m);
       const taken = before ? carriedNames(before, m) : [];
       putNames(m, taken);
       left = dropped.filter((d) => !taken.some((t) => t.personId === d.personId));
@@ -1154,6 +1156,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         }
         // Names given meanwhile in the text that leaves, once.
         const from = Array.isArray(version.namesFrom) ? version.namesFrom : [];
+        giving.applySilences(m);
         const old = keyOf(now.whisper);
         if (!from.includes(old)) putNames(m, carriedNames(now, m).filter((c) => people.has(c.personId)));
         m.matchedRev = -1;
@@ -1534,7 +1537,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     const clip = { id, file, name: `${format.fileBaseName(meeting, what === 'selection' ? ' (selection)' : parts.length === 1 && parts[0].end - parts[0].start > total - 0.1 ? '' : ' (trimmed)')}.${kind}`, timer: null };
     clips.set(token, clip); // before the engine runs, so a sweep leaves the file alone
     try {
-      const made = await call('POST', '/clip', { dir: audioDir(id), out: file, spans: parts, track, format: kind, clean: Boolean(clean && meeting.audio.clean) }, CLIP_TIMEOUT_MS);
+      const made = await call('POST', '/clip', { dir: audioDir(id), out: file, spans: parts, track, format: kind, clean: Boolean(clean && meeting.audio.clean), mutes: meeting.mutes || [] }, CLIP_TIMEOUT_MS);
       // Deleted meanwhile: its sound goes with it.
       if (!store.get(id)) throw fail(404, 'Meeting not found');
       clip.timer = setTimeout(() => dropClip(token), 15 * 60000);
@@ -1591,6 +1594,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   function reviewCounts(meeting) {
     const counts = { total: 0, checked: 0, whisper: 0, captions: 0, edited: 0 };
     for (const seg of meeting.segments || []) {
+      if (seg.silent) continue;
       counts.total += 1;
       if (!seg.review) continue;
       counts.checked += 1;
@@ -1736,6 +1740,32 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (jobs.has(m.id) || (m.v2 && m.v2.state !== 'done')) return 'Wait until the transcription has finished.';
     return '';
   }
+  // The sound of a stretch, muted or back; see mute() in give.js.
+  async function setMute(id, { start, end, track, words, on }) {
+    const meeting = store.get(id);
+    if (!meeting) throw fail(404, 'Meeting not found');
+    if (!meeting.audio || !(meeting.audio.mic || meeting.audio.system) || meeting.audio.deletedAt || recording.id === id) throw fail(409, 'This meeting has no finished recording.');
+    const text = v2view.hasTranscript(meeting);
+    const why = text && whyNoWords(meeting);
+    if (why) throw fail(409, why);
+    const before = JSON.stringify(meeting.silences || []);
+    mutate(id, (m) => {
+      if (on === false) giving.unmute(m, { start, end });
+      else giving.mute(m, { start, end, track, words: Boolean(words) });
+    });
+    const now = store.get(id);
+    if (text && JSON.stringify(now.silences || []) !== before) {
+      await unlearn(id, (now.silences || []).filter((s) => s.track !== 'mic'));
+      onTranscribed(id);
+    }
+    return { mutes: now.mutes || [] };
+  }
+
+  // A silent stretch is nobody's voice: it leaves the samples.
+  async function unlearn(id, spans) {
+    if (spans.length) await learn(id, null, spans.map(({ start, end }) => ({ start, end })));
+  }
+
   async function assignWords(id, changes, added) {
     let done;
     mutate(id, (m) => {
@@ -1746,6 +1776,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     for (const cluster of new Set(done.spans.map((s) => s.cluster))) {
       learned += await learn(id, cluster, done.spans.filter((s) => s.cluster === cluster).map(({ start, end }) => ({ start, end })));
     }
+    await unlearn(id, done.quiet);
     onTranscribed(id);
     return { moved: done.moved, added: done.added, created: done.created, learned };
   }
@@ -1942,6 +1973,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   }
 
   function meetingView(meeting) {
+    const hiddenCaptions = v2view.silentCaptions(meeting);
     const config = getConfig();
     const library = v2view.loadPeople(store.dataDir);
     const numbers = v2view.clusterNumbers(meeting);
@@ -1961,6 +1993,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         confidence: who ? c.confidence : 0,
         suggestion: offered ? { personId: offered.id, name: offered.name, score: c.suggestion.score } : null,
         captionHint: c.captionHint || '',
+        // Nothing is left of them in the transcript: the owner gave it to nobody.
+        silent: (meeting.segments || []).some((s) => s.silent && String(s.cluster) === key) && !(meeting.segments || []).some((s) => !s.silent && s.track === 'system' && String(s.cluster) === key),
         seconds: c.seconds || 0,
         samples: c.samples || 0,
       };
@@ -1994,12 +2028,13 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       selfName: v2view.selfName(meeting, config.myName || ''),
       lines,
       clusters,
-      original: meeting.original || [],
+      original: v2view.spokenOriginal(meeting),
+      mutes: meeting.mutes || [],
       // Until the Whisper transcript exists, Meet's captions are the live view.
       captions: v2view.hasTranscript(meeting) ? [] : (meeting.entries || []).filter((e) => String(e.text || '').trim()).slice(-400)
         .map((e) => ({ seq: e.seq, at: e.at, speaker: format.speakerName(meeting, e.speaker, config.myName || ''), text: e.text })),
       // Once it exists: every caption on the recording's clock, and the line it goes with.
-      captionLines: !v2view.hasTranscript(meeting) ? [] : v2view.alignCaptions(meeting, config.myName || '')
+      captionLines: !v2view.hasTranscript(meeting) ? [] : v2view.alignCaptions(meeting, config.myName || '').filter((c) => !hiddenCaptions.has(c.seq))
         .map((c) => ({ seq: c.seq, start: c.start, end: c.end, self: c.self, line: c.line, text: c.text, speaker: format.speakerName(meeting, c.speaker, config.myName || ''), cut: v2view.isCut(v2view.cutsOf(meeting), c.start, c.end) })),
       review: reviewCounts(meeting),
       texts: v2view.textsView(meeting),
@@ -2555,6 +2590,12 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
           await undo.labels(id, step('joining two speakers'), () => mergeClusters(id, key, String(b.into)));
           return send(res, 200, { ok: true });
         }
+      }
+      if (parts[2] === 'mute' && method === 'POST') {
+        const b = await body();
+        const answer = await undo.labels(id, { what: b.on === false ? 'the sound that came back' : 'the muted part', redo: { path: 'mute', body: b }, dir: canLearn(id) ? audioDir(id) : undefined, cuts: true },
+          () => setMute(id, { start: Number(b.start), end: Number(b.end), track: String(b.track || 'both'), words: b.words, on: b.on }));
+        return send(res, 200, { ok: true, ...answer });
       }
       if (parts[2] === 'listen' && method === 'POST') {
         const b = await body();
