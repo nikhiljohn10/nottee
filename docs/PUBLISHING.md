@@ -4,9 +4,10 @@ How to get the browser extension into the Chrome Web Store and signed by
 Mozilla, so a browser installs it with one click instead of "Load unpacked".
 Written on 24 December 2026 from the stores' own documentation (links at the
 end). The accounts, the fee and the submit buttons are the owner's. State on
-28 December 2026: submitted to addons.mozilla.org as a public listing, waiting
-for Mozilla; **live in the Chrome Web Store** with version 1.4.2
-(<https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk>). The sections below are the plan as it was written.
+31 December 2026: **live in all three stores** with version 1.4.2:
+<https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk>,
+<https://microsoftedge.microsoft.com/addons/detail/obooobmhjaajmhdkjkeagghkmfmphbdp> and
+<https://addons.mozilla.org/firefox/addon/nottee/>. The sections below are the plan as it was written.
 
 ## What publishing gives
 
@@ -163,12 +164,10 @@ nottee 1.8.1 or newer is needed, because the connector lets in only the id in
 `connector/firefox.json`; name that version in the notes to the reviewer.
 
 **Submitted to addons.mozilla.org by the owner on 27 December 2026,** as a
-public listing. Not published yet: Mozilla sends an email, within 24 hours or
-later when a person reviews it. Its address is
-<https://addons.mozilla.org/firefox/addon/nottee/>, which nottee, the README,
-the guide and the website name since 1.9.0, with a note that Mozilla is still
-reviewing it. Once it is out, take that note away (README, the guide, the
-website's front page, `addExtension()` in `server/public/app.js`).
+public listing, and live since 31 December 2026 or earlier. Its address is
+<https://addons.mozilla.org/firefox/addon/nottee/>. nottee names
+the addresses of all three stores in `STORES` in `server/public/app.js`; they are
+also in the README, the guide and on the website's front page.
 
 ## Microsoft Edge Add-ons
 
@@ -176,9 +175,10 @@ Written on 28 December 2026 from Microsoft's pages (links at the end). The owner
 made the draft that day; its id is `obooobmhjaajmhdkjkeagghkmfmphbdp` ("CRX ID" on the
 page "Extension overview"), and nottee takes it since 2.0.1. Publish the draft
 only after nottee 2.0.1 is out (it is, since 28 December 2026).
-**Submitted by the owner on 28 December 2026** (version 1.4.2), in review.
-Never delete the item: a new one could get another id. Once it is live, name its
-address in the README, the guide and nottee, and try it with an installed nottee. The package is the one for the Chrome Web Store,
+**Submitted by the owner on 28 December 2026** (version 1.4.2), live since
+31 December 2026 or earlier.
+Never delete the item: a new one could get another id. Still to do: try it with an
+installed nottee. The package is the one for the Chrome Web Store,
 `extension\dist\nottee-chromium-<version>.zip`.
 
 **The order matters.** Edge starts nottee's connector only for an extension

@@ -496,21 +496,24 @@ async function renameSpeaker(id, meeting, voice) {
 /* ---------- the parts of Settings that change by themselves ---------- */
 
 const GUIDE = 'https://nottee.nikz.in/guide/index.html#extension';
-const FOR_FIREFOX = 'https://addons.mozilla.org/firefox/addon/nottee/';
+const STORES = [
+  ['Chrome or Brave', 'https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk'],
+  ['Edge', 'https://microsoftedge.microsoft.com/addons/detail/obooobmhjaajmhdkjkeagghkmfmphbdp'],
+  ['Firefox', 'https://addons.mozilla.org/firefox/addon/nottee/'],
+];
 
-// How to get the extension into a browser: Firefox has it on Mozilla's site.
-// For the others the guide shows the steps, and the button opens the folder
-// those steps ask for.
+// How to get the extension into a browser: each has it in its own store. The
+// guide shows the steps, also for loading it by hand from the folder.
 // The edition from the Microsoft Store: browsers cannot find its connector, so
 // they are connected with a code.
 const fromStore = () => Boolean(state.paths && state.paths.store);
 const addExtension = () => h('div', {}, h('div', { class: 'formrow' },
-  h('a', { class: 'btn', href: FOR_FIREFOX, target: '_blank', rel: 'noopener', text: 'Get it for Firefox' }),
-  h('a', { class: 'btn', href: GUIDE, target: '_blank', rel: 'noopener', text: 'Add it to Chrome, Edge or Brave' }),
+  ...STORES.map(([name, href]) => h('a', { class: 'btn', href, target: '_blank', rel: 'noopener', text: `Add it to ${name}` })),
+  h('a', { class: 'btn', href: GUIDE, target: '_blank', rel: 'noopener', text: 'Show the steps' }),
   !fromStore() && h('button', { class: 'btn', type: 'button', text: 'Open the extension folder', onclick: async () => {
     try { await api('/api/open-folder', { method: 'POST', body: { what: 'extension' } }); } catch (err) { toast(err.message); }
   } })),
-  h('p', { class: 'hint', text: 'Open the Firefox page in Firefox. If Mozilla does not show it yet, it is still being reviewed.' }));
+  h('p', { class: 'hint', text: 'Each opens in your usual browser. To add it to another one, open the page there.' }));
 
 const finishNow = () => v2.finishCard({ // v2 hook
   connected: (state.paired || []).length > 0,
@@ -575,6 +578,7 @@ function redrawSettings() {
   fill('devices-box', v2.deviceControls); // v2 hook
   fill('browsers-box', browsersBody);
   fill('engine-box', v2.engineControls); // v2 hook
+  fill('models-box', v2.modelsLine); // v2 hook
   updates.redraw();
   markTabs();
 }

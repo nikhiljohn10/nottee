@@ -1125,6 +1125,19 @@ v2test('a line the owner gave to somebody stays theirs when the voices are sorte
   assert.equal((await post(id, 'transcribe', {})).status, 200);
   await ended();
   holds('transcribed again');
+
+  // Another model cuts the text elsewhere: the line that lies inside the old
+  // one is meant, and one that is gone is named.
+  hub.store.mutate(id, (m) => {
+    const line = at(m, wrong);
+    line.start -= 1.5;
+    line.end += 1.5;
+    m.segments.push({ id: 999, track: 'system', start: 500, end: 502, text: 'gone', words: [], cluster: line.cluster, moved: true });
+  });
+  assert.equal((await post(id, 'transcribe', {})).status, 200);
+  await ended();
+  holds('cut elsewhere');
+  assert.ok(stored(id).v2.notes.some((n) => /^1 line you had given to a speaker could not be found/.test(n)), JSON.stringify(stored(id).v2.notes));
 });
 
 v2test('a broken engine does not break caption capture', async () => {

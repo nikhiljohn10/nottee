@@ -17,6 +17,7 @@ const { spawn } = require('node:child_process');
 const configFile = require('./config');
 const { createLog } = require('./log');
 const { createImport } = require('./import.js');
+const { createModels } = require('./models.js');
 const { createUndo } = require('./undo.js');
 const { createSplit } = require('./split.js');
 const v2view = require('./v2view');
@@ -73,6 +74,12 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   // The edition from the Store keeps all of it in the folder it names.
   const stateDir = process.env.NOTTEE_ENGINE_HOME || engineState(path.dirname(setupScript));
   const python = process.env.NOTTEE_ENGINE_PYTHON || path.join(stateDir, '.venv', 'Scripts', 'python.exe');
+  const modelStore = createModels({
+    root, home: configFile.HOME, python, preflight: path.join(path.dirname(setupScript), 'preflight.py'),
+    chosen: () => engineConfig().model,
+    choose: (id) => saveConfig({ ...getConfig(), engine: { ...engineConfig(), model: id } }),
+    why: () => working(), broadcast, log: (line) => setupLog.write(line),
+  });
   const setupMarker = path.join(stateDir, 'setup.unfinished');
   const unfinished = () => fs.existsSync(setupMarker);
   const UNFINISHED = 'The setup of the recording engine is not finished. Continue it in Settings.';
@@ -626,7 +633,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       language: typeof options.language === 'string' && /^(auto|[a-z]{2,3})$/.test(options.language) ? options.language : (meeting.whisperOptions && meeting.whisperOptions.language) || cfg.language,
       task: TASKS.has(options.task) ? options.task : (meeting.whisperOptions && meeting.whisperOptions.task) || cfg.task,
       keepOriginal: typeof options.keepOriginal === 'boolean' ? options.keepOriginal : Boolean(cfg.keepOriginal),
-      model: cfg.model,
+      model: modelStore.usable(modelStore.has(options.model) ? options.model : cfg.model),
       computeType: cfg.computeType,
       hints: hintsFor(meeting),
       speakers: meeting.speakerCount || undefined,
@@ -721,11 +728,11 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         .sort((a, b) => a.start - b.start || (a.track < b.track ? -1 : 1))
         .map((s, i) => ({ ...s, id: i }));
       setGroups(m, result);
-      keepMoved(m, were);
+      const about = keepMoved(m, were);
       if (count) m.speakerCount = count;
       else delete m.speakerCount;
       m.matchedRev = v2view.loadPeople(store.dataDir).rev;
-      m.v2 = { ...m.v2, state: 'done', error: '', notes: ((m.v2 && m.v2.notes) || []).filter((n) => n !== NAMES_CLEARED) };
+      m.v2 = { ...m.v2, state: 'done', error: '', notes: ((m.v2 && m.v2.notes) || []).filter((n) => n !== NAMES_CLEARED).concat(about) };
       delete m.v2.sorting;
       delete m.v2.labelledAt;
       if (dropped.length) m.v2.notes.push(NAMES_CLEARED);
@@ -747,11 +754,12 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   // A line the owner gave to somebody stays theirs when the speakers are made
   // anew. The groups have other numbers then: an old group is the new one that
-  // holds most of its lines, by time. `were` are the lines from before.
+  // holds most of its lines, by time. `were` are the lines from before. Returns
+  // what the owner has to know about it, for the notes on the meeting.
   function keepMoved(m, were) {
     const system = (list) => list.filter((s) => s.track === 'system' && s.cluster != null);
     const given = system(were).filter((s) => s.moved);
-    if (!given.length) return;
+    if (!given.length) return [];
     const now = system(m.segments);
     const shared = (a, b) => Math.min(a.end, b.end) - Math.max(a.start, b.start);
     const becameOf = (cluster) => {
@@ -765,16 +773,31 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     };
     const became = new Map([...new Set(given.map((s) => s.cluster))].map((c) => [c, becameOf(c)]));
     const kept = new Set();
+    let lost = 0;
+    const give = (seg, to) => {
+      kept.add(seg);
+      seg.cluster = to;
+      seg.moved = true;
+      delete seg.unsure;
+    };
+    const waiting = [];
     for (const old of given) {
       const to = became.get(old.cluster);
       const near = (s) => Math.abs(s.start - old.start) + Math.abs(s.end - old.end);
       const heir = m.segments.filter((s) => s.track === 'system' && !kept.has(s) && near(s) <= 1).sort((a, b) => near(a) - near(b))[0];
-      if (to == null || !heir) continue;
-      kept.add(heir);
-      heir.cluster = to;
-      heir.moved = true;
-      delete heir.unsure;
+      if (to == null) lost += 1;
+      else if (heir) give(heir, to);
+      else waiting.push([old, to]);
     }
+    // Another text (another model, another language) has its lines in other
+    // places: then the lines that lie mostly inside the old one are meant.
+    for (const [old, to] of waiting) {
+      const inside = m.segments.filter((s) => s.track === 'system' && !kept.has(s) && s.end > s.start && shared(old, s) >= 0.6 * (s.end - s.start));
+      for (const seg of inside) give(seg, to);
+      // An old line without a length (Whisper gives such) says nothing about a place.
+      if (!inside.length && old.end - old.start >= 0.3) lost += 1;
+    }
+    return lost ? [`${lost} ${lost === 1 ? 'line' : 'lines'} you had given to a speaker could not be found again in the new text. Look through the short lines once more.`] : [];
   }
 
   const NAMES_CLEARED = 'The speakers were split anew, so the names you had confirmed in this meeting were cleared. Name them again to keep their voices.';
@@ -879,10 +902,10 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       m.transcriptSource = 'whisper';
       m.matchedRev = rev;
       setGroups(m, result);   // after the lines and `whisper`: it reads them
-      keepMoved(m, were);
+      const about = keepMoved(m, were);
       placeMoments(m);
       if (result.durationMs && m.audio) m.audio.durationMs = result.durationMs;
-      m.v2 = { state: 'done', error: '', notes: (result.whisper && result.whisper.notes) || [] };
+      m.v2 = { state: 'done', error: '', notes: [...((result.whisper && result.whisper.notes) || []), ...about] };
       if (dropped.length) m.v2.notes = [...m.v2.notes, NAMES_CLEARED];
     });
     takeBackSamples(id, dropped);
@@ -1573,6 +1596,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       // What the app does while a recording runs (Settings, Appearance).
       window: { recording: look.recording, markKey: look.markKey },
       monitor: monitor.on ? recording.status : null,
+      models: modelStore.view(),
       jobs: [...jobs].map(([id, job]) => ({ id, state: job.state, progress: job.progress, step: job.step, stalledS: job.stalledS || 0 })),
       settings: engineConfig(),
     };
@@ -1678,7 +1702,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (RETENTION.has(patch.retention)) e.retention = patch.retention;
     if (typeof patch.micDevice === 'string') e.micDevice = patch.micDevice.slice(0, 200);
     if (typeof patch.systemDevice === 'string') e.systemDevice = patch.systemDevice.slice(0, 200);
-    if (['medium', 'large-v3'].includes(patch.model)) e.model = patch.model;
+    if (modelStore.has(patch.model)) e.model = patch.model;
     if (['int8', 'float32'].includes(patch.computeType)) e.computeType = patch.computeType;
     saveConfig(next);
   }
@@ -1852,6 +1876,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   async function startSetup({ models, mirror }) {
     if (setupRun.running) throw fail(409, 'The setup is already running.');
+    if (modelStore.busy()) throw fail(409, 'A model is being downloaded. Start the setup when that has finished.');
     if (recording.id || recording.starting) throw fail(409, 'A meeting is being recorded. Start the setup when it has ended.');
     if ([...jobs.values()].some((j) => j.state === 'running' || j.state === 'queued')) throw fail(409, 'A meeting is being transcribed. Start the setup when that has finished.');
     if (!fs.existsSync(setupScript)) throw fail(500, `The setup file is missing: ${setupScript}`);
@@ -1939,6 +1964,15 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       return send(res, 200, { ok: true, ...statusView().setup });
     }
     if (parts[0] === 'setup' && parts[1] === 'stop' && method === 'POST') return send(res, 200, { ok: true, stopped: stopSetup() });
+    if (parts[0] === 'models' && method === 'POST') {
+      const input = await body();
+      // The window shows the size before it sends `agreed`.
+      if (parts[1] === 'download' && input.agreed !== true) throw fail(400, 'A larger model is a download of about 3 GB. Confirm that first.');
+      const does = { download: modelStore.download, use: modelStore.use, remove: modelStore.remove, stop: modelStore.stop }[parts[1]];
+      if (!does) throw fail(404, 'Not found');
+      does(String(input.id || ''));
+      return send(res, 200, { ok: true, models: modelStore.view() });
+    }
     if (parts[0] === 'engine' && parts[1] === 'start' && method === 'POST') {
       engine.restarts = 0;
       await startEngine();
@@ -2116,7 +2150,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         const b = await body();
         // Restart: end the run in progress first, then start from the beginning.
         if (b.restart === true) await stopTranscription(id, { quiet: true });
-        const info = await queueTranscription(id, { language: b.language, task: b.task, keepOriginal: b.keepOriginal });
+        const info = await queueTranscription(id, { language: b.language, task: b.task, keepOriginal: b.keepOriginal, model: b.model });
         return send(res, 200, { ok: true, job: info });
       }
       if (parts[2] === 'speakers' && method === 'POST') {
@@ -2235,6 +2269,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   async function close() {
     closed = true;
     stopSetup();
+    modelStore.stop();
     clearInterval(retentionTimer);
     clearInterval(pollTimer);
     for (const timer of settleTimers.values()) clearTimeout(timer);
@@ -2246,7 +2281,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
 
   // Why the data folder should be left alone right now, or ''. Backup and
   // restore ask before they run.
-  function busy() {
+  function working() {
     if (recording.id || recording.starting) return 'A meeting is being recorded.';
     if (testing) return 'A test recording is running.';
     if (splits.running()) return 'A recording is being split.';
@@ -2255,6 +2290,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     if (setupRun.running) return 'The recording engine is being set up.';
     return '';
   }
+  const busy = () => working() || modelStore.busy();
 
   function engineInfo() {
     return { installed: installed(), state: engine.state, version: (engine.health && engine.health.version) || '', models: (engine.health && engine.health.models) || null };

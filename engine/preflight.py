@@ -38,6 +38,7 @@ import threading
 import time
 import traceback
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 ENGINE_DIR = Path(__file__).resolve().parent
@@ -97,6 +98,35 @@ WHISPER = {
     "model_bin_size": 1_527_906_378,
     "model_bin_sha256": "9b45e1009dcc4ab601eff815b61d80e60ce3fd8c74c1a14f4a282258286b51ae",
 }
+# Larger ones, only when the owner chooses them in the Models window. Sizes and
+# checksums were read from Hugging Face on 30 December 2026.
+MORE_WHISPER = {
+    "large-v2": {
+        "name": "Whisper large-v2, multilingual (Systran/faster-whisper-large-v2)",
+        "repo": "Systran/faster-whisper-large-v2",
+        "revision": "f0fe81560cb8b68660e564f55dd99207059c092e",
+        "dir": MODELS_DIR / "faster-whisper-large-v2",
+        "files": ["config.json", "model.bin", "tokenizer.json", "vocabulary.txt"],
+        "size": 3_089_578_858,
+        "model_bin_size": 3_086_912_962,
+        "model_bin_sha256": "bf2a9746382e1aa7ffff6b3a0d137ed9edbd9670c3b87e5d35f5e85e70d0333a",
+    },
+    "large-v3": {
+        "name": "Whisper large-v3, multilingual (Systran/faster-whisper-large-v3)",
+        "repo": "Systran/faster-whisper-large-v3",
+        "revision": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+        "dir": MODELS_DIR / "faster-whisper-large-v3",
+        "files": ["config.json", "model.bin", "preprocessor_config.json", "tokenizer.json", "vocabulary.json"],
+        "size": 3_090_835_702,
+        "model_bin_size": 3_087_284_237,
+        "model_bin_sha256": "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1",
+    },
+}
+# Lies in a model's folder from the start of its download until its checksum was
+# right. server/models.js does not take a model for there while it exists.
+UNFINISHED = "download.unfinished"
+HUGGING_FACE = "https://huggingface.co/"
+MODEL_CONNECTIONS = 8
 SEGMENTATION = {
     "name": "Speaker splitting (sherpa-onnx-pyannote-segmentation-3-0)",
     "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
@@ -986,12 +1016,13 @@ def tracks_on_disk() -> dict:
 # ---------------------------------------------------------------------------
 
 
-def whisper_present() -> bool:
-    model_bin = WHISPER["dir"] / "model.bin"
+def whisper_present(spec: dict = WHISPER) -> bool:
+    model_bin = spec["dir"] / "model.bin"
     return (
         model_bin.is_file()
-        and model_bin.stat().st_size == WHISPER["model_bin_size"]
-        and all((WHISPER["dir"] / f).is_file() for f in WHISPER["files"])
+        and model_bin.stat().st_size == spec["model_bin_size"]
+        and all((spec["dir"] / f).is_file() for f in spec["files"])
+        and not (spec["dir"] / UNFINISHED).exists()
     )
 
 
@@ -1064,38 +1095,60 @@ def download_segmentation() -> None:
         archive.unlink(missing_ok=True)
 
 
-def download_whisper() -> None:
-    os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
-    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
-    from huggingface_hub import snapshot_download
+def download_whisper(spec: dict = WHISPER) -> None:
+    """In pieces, several at a time, each kept on the disk (see fetch_wheels.py),
+    so that a download that was paused or cut off goes on where it was. The
+    library of Hugging Face keeps nothing of a file it did not finish (seen on
+    31 December 2026)."""
+    import fetch_wheels as fetch
 
-    WHISPER["dir"].mkdir(parents=True, exist_ok=True)
-    snapshot_download(
-        repo_id=WHISPER["repo"],
-        revision=WHISPER["revision"],
-        local_dir=str(WHISPER["dir"]),
-        allow_patterns=WHISPER["files"],
-        tqdm_class=ModelMeter.tqdm_class(),
-    )
-    model_bin = WHISPER["dir"] / "model.bin"
-    if not model_bin.is_file() or model_bin.stat().st_size != WHISPER["model_bin_size"]:
-        raise RuntimeError("model.bin is missing or has the wrong size after the download")
-    say("    checking the checksum of model.bin ...")
-    if sha256_of(model_bin) != WHISPER["model_bin_sha256"]:
-        # Not left on disk: a file of the right size counts as the model.
-        model_bin.unlink(missing_ok=True)
-        raise RuntimeError("the checksum of model.bin does not match; the file was removed")
+    urllib.request.install_opener(urllib.request.build_opener(urllib.request.HTTPSHandler(context=tls_context())))
+    folder = spec["dir"]
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / UNFINISHED).touch()
+    # Left behind by the library that downloaded models before version 2.1.
+    shutil.rmtree(folder / ".cache", ignore_errors=True)
+    tail = f"{spec['repo']}/resolve/{spec['revision']}/"
+    for name in spec["files"]:
+        if name == "model.bin" or (folder / name).is_file():
+            continue
+        part = folder / (name + ".part")
+        with fetch.open_url(HUGGING_FACE + tail + name) as answer:
+            part.write_bytes(answer.read())
+        part.replace(folder / name)
+    model_bin = folder / "model.bin"
+    if model_bin.is_file() and sha256_of(model_bin) != spec["model_bin_sha256"]:
+        model_bin.unlink()
+    if not model_bin.is_file():
+        item = {
+            "name": "model.bin",
+            "tail": tail + "model.bin",
+            "size": spec["model_bin_size"],
+            "sha256": spec["model_bin_sha256"],
+        }
+        stop = threading.Event()
+        with ThreadPoolExecutor(max_workers=MODEL_CONNECTIONS) as pool:
+            jobs = [
+                pool.submit(
+                    fetch.fetch_piece, item, number, start, length, folder, [HUGGING_FACE], fetch.Meter(0), stop
+                )
+                for number, (start, length) in enumerate(fetch.pieces_of(item))
+            ]
+            try:
+                for job in as_completed(jobs):
+                    job.result()
+            except BaseException:
+                stop.set()
+                pool.shutdown(cancel_futures=True)
+                raise
+        fetch.join(item, folder)  # checks the size and the SHA-256
+    (folder / UNFINISHED).unlink(missing_ok=True)
 
 
 class ModelMeter:
     """While models are downloaded, prints "MODELS <bytes done> <bytes in all>"
     once a second. The nottee window makes its progress bar from these lines.
-    They come from the library that downloads Whisper (see tqdm_class), which
-    writes the large file to disk only near the end, and for the other models
-    from the size on disk."""
-
-    # What the library reports for the download under way, by kind of bar.
-    reported: dict[str, int] = {}
+    They come from the size on disk."""
 
     def __init__(self, missing: list[dict]):
         self.total = sum(spec["size"] for spec in missing)
@@ -1105,30 +1158,6 @@ class ModelMeter:
         self.limit = 0
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
-
-    @classmethod
-    def tqdm_class(cls) -> type:
-        """A progress bar for huggingface_hub that draws nothing and notes how
-        many bytes are there. The library keeps one bar for the bytes that
-        arrive and one for the bytes written."""
-        from tqdm import tqdm
-
-        meter = cls
-
-        class Quiet(tqdm):
-            def __init__(self, *args: object, **kwargs: object):
-                kwargs["file"] = io.StringIO()
-                kwargs.pop("name", None)
-                self.kind = str(kwargs.get("desc")) if kwargs.get("unit") == "B" else ""
-                super().__init__(*args, **kwargs)
-
-            def update(self, n: float | None = 1) -> bool | None:
-                shown = super().update(n)
-                if self.kind:
-                    meter.reported[self.kind] = int(self.n)
-                return shown
-
-        return Quiet
 
     @staticmethod
     def _bytes(folder: Path) -> int:
@@ -1146,7 +1175,6 @@ class ModelMeter:
         # A download that was cut off carries on: its bytes count as done.
         self.before = 0 if "dir" in spec else self._bytes(self.folder)
         self.limit = spec["size"]
-        self.reported.clear()
 
     def end(self, spec: dict) -> None:
         self.folder = None
@@ -1157,7 +1185,7 @@ class ModelMeter:
         now = 0
         if folder:
             on_disk = self._bytes(folder) - self.before if folder.is_dir() else 0
-            now = max(0, min(self.limit, max([on_disk, *self.reported.values()])))
+            now = max(0, min(self.limit, on_disk))
         print(f"MODELS {self.finished + now} {self.total}", flush=True)
 
     def _run(self) -> None:
@@ -1205,7 +1233,7 @@ def stage_models(report: Report, assume_yes: bool, want_whisper: bool, want_spea
             free = None
         say("They come from huggingface.co (Whisper) and github.com (speaker models).")
         say("-" * 70)
-        if free is not None and free < total * 1.2:
+        if free is not None and free < total * 2.1:  # the pieces and the whole file, for a moment
             answer = "no"
             say("Not enough free disk space. Nothing was downloaded.")
         elif assume_yes:
@@ -2051,6 +2079,36 @@ def download_models(assume_yes: bool) -> int:
     return 1 if failed or assume_yes else 0
 
 
+def download_one(model: str) -> int:
+    """Used by the Models window: one of the larger Whisper models. The owner
+    has seen its size and agreed. What arrived before a stop is kept."""
+    setup_console()
+    spec = MORE_WHISPER[model]
+    if whisper_present(spec):
+        return 0
+    try:
+        MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(MODELS_DIR).free < spec["size"] * 2.1:  # the pieces and the whole file, for a moment
+            say(
+                f"STOPPED: There is not enough free disk space. {human_size(int(spec['size'] * 2.1))} are needed while it is put together, half of that afterwards."
+            )
+            return 1
+        with ModelMeter([spec]) as meter:
+            meter.begin(spec)
+            download_whisper(spec)
+            meter.end(spec)
+    except Exception as error:
+        say(f"{type(error).__name__}: {error}")
+        checked = "published checksum" in str(error)
+        say(
+            "STOPPED: The file that arrived was damaged and has been removed."
+            if checked
+            else "STOPPED: The download was interrupted. Check the internet connection and the free disk space."
+        )
+        return 1
+    return 0
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="preflight", description="nottee v2 pre-flight: audio capture, Whisper on the GPU, speaker models."
@@ -2076,6 +2134,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--download-models", action="store_true", help="only show and download missing models (used by setup.cmd)"
     )
+    parser.add_argument(
+        "--download-model", choices=sorted(MORE_WHISPER), help="download one larger Whisper model (used by the window)"
+    )
     parser.add_argument("--self-test", action="store_true", help="test the parts that need no audio device or GPU")
     parser.add_argument("--stage", help=argparse.SUPPRESS)
     parser.add_argument("--compute-type", help=argparse.SUPPRESS)
@@ -2095,6 +2156,8 @@ def main(argv: list[str] | None = None) -> int:
         return check_install()
     if args.download_models:
         return download_models(args.yes)
+    if args.download_model:
+        return download_one(args.download_model)
     if args.self_test:
         setup_console()
         return self_test()

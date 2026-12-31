@@ -53,6 +53,7 @@ engine\.venv\Scripts\python.exe -m unittest test.v2.engine_test   # engine unit 
   `NOTTEE_ENGINE_PYTHON` at a file that does not exist (`test/hub.test.js`
   and the e2e runner do). Without that, a hub started by a test would start
   the real engine with the real models.
+- `NOTTEE_MODEL_CMD` (a script for Node.js) replaces the download of a larger model.
 - `NOTTEE_SETUP_CMD` replaces `engine\setup.cmd` for the setup the window
   starts. `test/hub.test.js` sets it, so a test never installs anything.
 - v2 tests use `NOTTEE_ENGINE_PORT`, `NOTTEE_FAKE_AUDIO` (a folder with
@@ -109,6 +110,8 @@ server/undo.js      undo for names and lines, in memory; the voices' part is kee
                     put_back() in people.py
 server/import.js    a sound file becomes a meeting; importer.py in the engine decodes it
 server/split.js     one recording becomes several meetings, and back; what a push does afterwards
+server/models.js    the models: which are here, the download of a larger one, the choice;
+                    its window is server/public/models.js
 server/zip.js       a ZIP file from a few texts (several meetings exported at once)
 server/public/split.js   the panel for splitting a recording
 server/public/find.js, import.js   "Find in this meeting"; the page for importing a file
@@ -136,7 +139,7 @@ engine/             setup.cmd, preflight.cmd, preflight.py, fetch_wheels.py
                     requirements-gpu.txt (NVIDIA runtime wheels)
 engine/.venv/, engine/preflight-out/, engine/preflight-report.md   gitignored
 test/v2.test.js     hub + real engine process on fake devices, stand-in models
-test/engine.test.js runs test/v2/engine_test.py (93 Python unit tests)
+test/engine.test.js runs test/v2/engine_test.py (95 Python unit tests)
 test/v2/real-e2e.js the real-model run behind npm run test:v2-real
 data/audio/<id>/    mic.flac, system.flac (or .opus), peaks.json, clusters.npz,
                     transcribe.log (error output of the last transcription run)
@@ -643,14 +646,14 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
 - The engine really updated after an update of nottee (stand-in setup only).
 - The store's copy of the Chrome extension in Brave (the copy loaded by hand is
   connected there), and in any browser on a real call.
-- The Firefox extension from addons.mozilla.org: submitted on 27 December 2026
-  (1.4.2), waiting for Mozilla. Then: install it from there in Firefox and
-  connect it to an installed nottee 1.8.1.
-- The Edge extension from Microsoft Edge Add-ons: submitted on 28 December 2026
-  (1.4.2), in review. Then: install it in Edge and connect it to nottee 2.0.1.
-- The Microsoft Store edition: submitted on 28 December 2026 (package 2.0.0), in
-  certification. A real call, real sound and the microphone in the package, and
-  a PC without NVIDIA, before the owner presses "Publish now". See `docs/STORE.md`.
+- The Firefox extension from addons.mozilla.org (1.4.2, live on 31 December 2026):
+  install it from there in Firefox and connect it to an installed nottee.
+- The Edge extension from Microsoft Edge Add-ons (1.4.2, live on 31 December 2026):
+  install it in Edge and connect it to an installed nottee.
+- The Microsoft Store edition (package 2.0.0, live on 31 December 2026): installed
+  from the Store itself; a real call, real sound and the microphone in it; a PC
+  without NVIDIA. See `docs/STORE.md`.
+- A larger Whisper model on the GTX 1080 Ti and on a PC without NVIDIA.
 - A real Google Drive upload (only the local stand-in).
 - `start-nottee.cmd` on Windows.
 - Nottee starting at a real login (the menu item was switched on and off).
@@ -771,8 +774,9 @@ could read it before.
 - **Progress.** Everything that takes a while uses `bar.js`, with a number only
   when the number is real (`moving: true` otherwise), and is in the side bar
   too. `fetch_wheels.py` prints `PROGRESS` and `preflight.py` prints `MODELS`
-  lines for it. Whisper's bytes come from huggingface_hub's progress class:
-  the file grows on disk only near the end.
+  lines for it. Whisper's `model.bin` is downloaded in pieces that are kept, with
+  the functions of `fetch_wheels.py`: huggingface_hub keeps nothing of a file it
+  did not finish.
 - **Recording parts.** `merge_parts()` in `recorder.py` removes nothing
   before its replacement is on disk, and stops the join of a track whose
   part cannot be read. The hub collects a recording that was not closed
@@ -927,6 +931,14 @@ could read it before.
   carries it over when the voices are sorted or the meeting is transcribed again.
   Never cut a line at a word without a length: Whisper gives many such words
   when it translates.
+- **The choice of a model** is `config.engine.model`; `server/models.js` lists,
+  downloads, chooses and removes. Only a Whisper model can be chosen. The voice
+  model is fixed: with another one every stored voiceprint would be worthless.
+  Models are listed in `dependencies.json` (`id`, `purpose`, `optional`) with a copy
+  in `engine/preflight.py`. `download.unfinished` in a model's folder means that
+  its checksum was not right yet: never use such a model. `medium` stays, and
+  `usable()` falls back to it. What the Models window says about speed, memory
+  and quality was measured: change it only with a measurement.
 - **"How many people spoke?"** is `meeting.speakerCount` (people on the
   computer's sound, without the owner), written only by `sortVoices()` in
   `server/v2.js`. It runs `regroup.py` as a job of the engine, without Whisper.

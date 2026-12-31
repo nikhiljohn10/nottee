@@ -11,6 +11,7 @@ import * as meet from './meet.js';
 import * as find from './find.js';
 import * as colors from './colors.js';
 import * as split from './split.js';
+import * as models from './models.js';
 
 const LANGUAGES = [['auto', 'Detect automatically (mixed languages)'], ['en', 'English'], ['ml', 'Malayalam'], ['hi', 'Hindi'], ['ta', 'Tamil'], ['ar', 'Arabic'], ['fr', 'French'], ['de', 'German'], ['es', 'Spanish']];
 const RETENTION = [
@@ -61,6 +62,7 @@ export function init(context) {
   // The waveform is drawn with the page's colours: draw it again when the
   // theme changes.
   window.addEventListener('nottee-look', () => drawWave());
+  models.init(context, () => status, refresh);
 }
 
 // Called by app.js whenever it reloads its settings.
@@ -245,8 +247,16 @@ export function onEvent(event) {
     if (status && status.setup) status.setup.progress = event.progress;
     setup.reached = event.progress.fraction;
     moveBars('setup', event.progress);
+  } else if (event.type === 'v2:model-progress') {
+    if (status && status.models && status.models.download) status.models.download.progress = event.progress;
+    showWork('model', event.progress);
+    moveBars('model', event.progress);
   } else if (event.type === 'v2:status') {
-    refresh().then(() => ctx.redrawSettings());
+    refresh().then(() => {
+      if (!status || !status.models || !status.models.download) endWork('model');
+      models.redraw();
+      ctx.redrawSettings();
+    });
   }
 }
 
@@ -1029,19 +1039,23 @@ function transcribeForm(view) {
   const task = el('select', { id: 're-task' },
     el('option', { value: 'translate', text: 'Everything in English', selected: options.task === 'translate' }),
     el('option', { value: 'transcribe', text: 'As spoken, in the original languages', selected: options.task === 'transcribe' }));
+  // Only a computer with more than one model has something to choose.
+  const here = ((status && status.models && status.models.list) || []).filter((m) => m.there);
+  const model = here.length > 1 && el('select', { id: 're-model' }, here.map((m) => el('option', { value: m.id, text: `Whisper ${m.id}`, selected: m.id === status.models.used })));
   return el('form', { class: 'panel', onsubmit: async (event) => {
     event.preventDefault();
     try {
-      await ctx.api(`/api/v2/meetings/${view.id}/transcribe`, { method: 'POST', body: { language: language.value, task: task.value } });
+      await ctx.api(`/api/v2/meetings/${view.id}/transcribe`, { method: 'POST', body: { language: language.value, task: task.value, model: model ? model.value : undefined } });
       reader.editing = null;
       ctx.toast('Transcribing again. Speaker names of this meeting are set anew.');
       await renderReader(view.id, null, true);
     } catch (err) { ctx.toast(err.message); }
   } },
     el('h2', { text: 'Transcribe again' }),
-    el('p', { class: 'hint', text: 'Runs Whisper on the recording once more. The speakers of this meeting are worked out anew, so names you gave here have to be confirmed again; people you already named are recognised by voice.' }),
+    el('p', { class: 'hint', text: 'Runs Whisper on the recording once more. The speakers of this meeting are worked out anew, so names you gave here have to be confirmed again; people you already named are recognised by voice. Lines you gave to a speaker stay theirs where the new text has a line in the same place; another model often has not.' }),
     el('div', { class: 'field' }, el('label', { for: 're-language', text: 'Language spoken' }), language),
     el('div', { class: 'field' }, el('label', { for: 're-task', text: 'Write the transcript' }), task),
+    model && el('div', { class: 'field' }, el('label', { for: 're-model', text: 'Model, for this meeting' }), model),
     el('div', { class: 'formrow' }, el('button', { class: 'btn primary', type: 'submit', text: 'Transcribe again' }), el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { reader.editing = null; renderReader(view.id, null, true); } })),
   );
 }
@@ -3237,10 +3251,21 @@ export function engineControls() {
   return out;
 }
 
+// Which model writes the transcripts, and the way to the others.
+export function modelsLine() {
+  if (!status || !status.models || !status.engine.installed) return [];
+  const { used, chosen, download } = status.models;
+  return [el('h3', { text: 'Models' }),
+    el('p', { class: 'seen', text: `Whisper ${used} writes your transcripts.${used !== chosen ? ` You chose ${chosen}, but it is not on this computer.` : ''}` }),
+    download && makeBar('model', download.progress),
+    el('div', { class: 'formrow' }, el('button', { class: 'btn', type: 'button', id: 'open-models', text: 'Choose models…', onclick: () => models.open() }))].filter(Boolean);
+}
+
 export function engineSection() {
   return el('section', { 'aria-labelledby': 'engine-h' }, el('h2', { id: 'engine-h', text: 'Recording engine' }),
     el('p', { text: 'It records your calls and writes the transcripts, on this computer.' }),
-    el('div', { id: 'engine-box' }, engineControls()));
+    el('div', { id: 'engine-box' }, engineControls()),
+    el('div', { id: 'models-box' }, modelsLine()));
 }
 
 // "Finish setting up nottee": what is still to do before a meeting can be

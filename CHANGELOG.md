@@ -17,6 +17,13 @@ with what was measured and verified, are under "As built" in
   in well under a minute for a recording of ten minutes. nottee does not
   transcribe again, and the words, your checks and your highlights stay. Names
   you gave in that meeting are cleared, and nottee asks before that.
+- **Choose the model that writes your transcripts.** Settings, Engine and updates,
+  **Choose models** shows what each model does, its size, its speed and the memory
+  it needs. Whisper large-v2 and large-v3 (3.1 GB each) are downloaded only when
+  you press the button; a download can be paused, and a model removed again.
+  "Transcribe again" offers the models you have, for that meeting only.
+- Buttons for the extension in the stores of Chrome, Edge and Firefox, now that all
+  three have it.
 - **"Speaker not sure".** nottee marks short lines that could be somebody else's.
   **Listen to the next**, under the speakers, plays them one by one; answer
   **right** or **not them** on the line.
@@ -31,8 +38,11 @@ with what was measured and verified, are under "As built" in
   the wrong place when Whisper gives no times for its words. On two podcasts that
   the owner corrected by hand, words with the right person rose from 87% to 90%
   and from 86% to 92%.
+- The download of the speech model goes on where it was after a pause or a lost
+  connection. Before, it began again.
 - A line you gave to another speaker stays theirs when the voices are sorted
-  again or the meeting is transcribed again.
+  again or the meeting is transcribed again. If the new text has no line in that
+  place, nottee says how many it could not find.
 
 ## 2.0.1 - 2026-12-28
 

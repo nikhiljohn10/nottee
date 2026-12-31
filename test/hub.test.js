@@ -83,6 +83,8 @@ test.before(async () => {
     NOTTEE_ENGINE_PYTHON: path.join(tmp, 'no-engine', 'python.exe'),
     NOTTEE_ENGINE_PORT: '4395',
     NOTTEE_SETUP_CMD: path.join(tmp, 'folder with space', 'fake setup.cmd'),
+    NOTTEE_MODEL_CMD: path.join(tmp, 'fake-download.js'),
+    NOTTEE_MODELS_DIR: path.join(tmp, 'models'),
     NOTTEE_GOOGLE_AUTH_URL: `http://127.0.0.1:${gPort}/auth`,
     NOTTEE_GOOGLE_TOKEN_URL: `http://127.0.0.1:${gPort}/token`,
     NOTTEE_GOOGLE_DRIVE_URL: `http://127.0.0.1:${gPort}/drive`,
@@ -388,6 +390,75 @@ test('a browser extension may hand over a meeting and nothing else', async () =>
     assert.equal(res.status, 403, `${method} ${route} must be closed to extensions`);
   }
   assert.equal((await call('GET', '/api/meetings/extonly00001')).status, 200, 'the meeting is still there');
+});
+
+// The Models window. A stand-in downloads: it writes what the real one would,
+// 4 bytes long.
+test('a larger model is downloaded, chosen and removed only as the owner says', async () => {
+  const dir = path.join(tmp, 'models');
+  const at = (id, name) => path.join(dir, `faster-whisper-${id}`, name);
+  const put = (id) => { fs.mkdirSync(path.join(dir, `faster-whisper-${id}`), { recursive: true }); for (const name of ['model.bin', 'config.json']) fs.writeFileSync(at(id, name), 'here'); };
+  put('medium');
+  const mode = path.join(tmp, 'model-mode.txt');
+  fs.writeFileSync(path.join(tmp, 'fake-download.js'), `
+    const fs = require('fs'), path = require('path');
+    const mode = fs.readFileSync(${JSON.stringify(mode)}, 'utf8');
+    const dir = path.join(process.env.NOTTEE_MODELS_DIR, 'faster-whisper-' + process.argv[3]);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'download.unfinished'), '');
+    for (const name of ['model.bin', 'config.json']) fs.writeFileSync(path.join(dir, name), 'here');
+    console.log('MODELS 1545417851 3090835702');
+    if (mode === 'wait') setTimeout(() => {}, 30000);
+    else if (mode === 'fail') { console.log('STOPPED: There is not enough free disk space.'); process.exit(1); }
+    else fs.rmSync(path.join(dir, 'download.unfinished'));
+  `);
+  const models = async () => (await call('GET', '/api/v2/status')).json.models;
+  const one = async (id) => (await models()).list.find((m) => m.id === id);
+  const act = (what, id, more = {}) => call('POST', `/api/v2/models/${what}`, { id, ...more });
+  const until = async (check) => { for (let i = 0; i < 100; i += 1) { const m = await models(); if (check(m)) return m; await new Promise((r) => setTimeout(r, 50)); } throw new Error('the download did not get there'); };
+
+  let now = await models();
+  assert.deepEqual([now.chosen, now.used, now.list.map((m) => m.id).join()], ['medium', 'medium', 'medium,large-v2,large-v3']);
+  assert.equal((await act('download', 'large-v3')).status, 400, 'nothing is downloaded before the owner agreed');
+  assert.equal((await act('download', '../people', { agreed: true })).status, 404);
+  assert.equal((await act('download', 'medium', { agreed: true })).status, 400);
+  assert.equal((await act('use', 'large-v3')).status, 409, 'a model that is not here cannot be chosen');
+
+  // Stopped half-way: what is there does not count as the model.
+  fs.writeFileSync(mode, 'wait');
+  assert.equal((await act('download', 'large-v3', { agreed: true })).status, 200);
+  now = await until((m) => m.download && !m.download.progress.moving);
+  assert.equal(now.download.progress.text, 'Downloading Whisper large-v3: 1.55 GB of 3.09 GB');
+  assert.equal((await act('download', 'large-v2', { agreed: true })).status, 409, 'one at a time');
+  assert.equal((await call('POST', '/api/v2/setup/start', { agreed: true, models: true })).status, 409);
+  assert.equal((await act('stop', 'large-v3')).status, 200);
+  now = await until((m) => !m.download);
+  assert.equal(now.error, null, 'a stop is no error');
+  assert.deepEqual([(await one('large-v3')).there, (await one('large-v3')).begun], [false, true]);
+  assert.equal((await act('use', 'large-v3')).status, 409);
+
+  fs.writeFileSync(mode, 'fail');
+  await act('download', 'large-v3', { agreed: true });
+  now = await until((m) => m.error);
+  assert.deepEqual(now.error, { id: 'large-v3', text: 'There is not enough free disk space.' });
+
+  fs.writeFileSync(mode, '');
+  await act('download', 'large-v3', { agreed: true });
+  await until((m) => m.list.find((x) => x.id === 'large-v3').there);
+  assert.equal((await models()).used, 'medium', 'a download alone changes nothing');
+  assert.equal((await act('use', 'large-v3')).status, 200);
+  assert.equal((await models()).used, 'large-v3');
+
+  // The folder is gone (a restored setting, another PC): medium writes on.
+  fs.renameSync(at('large-v3', '.'), path.join(dir, 'away'));
+  now = await models();
+  assert.deepEqual([now.chosen, now.used], ['large-v3', 'medium']);
+  fs.renameSync(path.join(dir, 'away'), path.join(dir, 'faster-whisper-large-v3'));
+
+  assert.equal((await act('remove', 'medium')).status, 400, 'the one every engine has stays');
+  assert.equal((await act('remove', 'large-v3')).status, 200);
+  now = await models();
+  assert.deepEqual([now.chosen, fs.existsSync(path.join(dir, 'faster-whisper-large-v3')), fs.existsSync(at('medium', 'model.bin'))], ['medium', false, true]);
 });
 
 // The engine setup, started from Settings. A stand-in for engine\setup.cmd:
@@ -1032,6 +1103,11 @@ test('dependencies.json, the public list of what nottee downloads, says what the
   for (const model of [embedding, splitting]) {
     assert.ok(preflight.replace(/"\s*\n\s*"/g, '').includes(model.source), model.source);
     assert.ok(preflight.includes(String(model.bytes).replace(/\B(?=(\d{3})+(?!\d))/g, '_')), `${model.name}: size`);
+  }
+  for (const model of list.models.filter((m) => m.optional)) {
+    const own = preflight.slice(preflight.indexOf(`    "${model.id}": {`), preflight.indexOf('    },', preflight.indexOf(`    "${model.id}": {`)));
+    const spelled = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '_');
+    for (const fact of [model.revision, model.sha256, model.source.replace('https://huggingface.co/', ''), `"size": ${spelled(model.bytes)}`]) assert.ok(own.includes(fact), `${model.id}: ${fact}`);
   }
   const driver = list.programs.find((p) => p.id === 'nvidia').minimum.split('.').map(Number);
   assert.ok(preflight.includes(`MIN_DRIVER = (${driver[0]}, ${driver[1]})`));

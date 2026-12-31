@@ -76,6 +76,9 @@
       <p><strong>Windows will warn you.</strong> The installer is not code-signed, so a downloaded copy gets the blue "Windows protected your PC" box. Choose <em>More info</em>, then <em>Run anyway</em>. To check that the file is the one built from the public source, compare its SHA-256 with <code>SHA256SUMS.txt</code> on the Releases page, or run <code>gh attestation verify nottee-setup-&lt;version&gt;.exe --repo nikhiljohn10/nottee</code>.</p>
     </div>
 
+    <h3>From the Microsoft Store</h3>
+    <p><a href="https://apps.microsoft.com/detail/9MX8C4Q7RPVR">nottee in the Microsoft Store</a> is the same program in a package that Microsoft signs, so Windows shows no warning. It brings its own Node.js and Python, and the Store updates it. A browser is connected there with a code (Settings, Connections, <strong>Show a code</strong>) instead of one click, and a new version arrives some days later. Install one of the two, not both.</p>
+
     <h3>Without the installer</h3>
     <p>nottee also runs straight from its source folder. You need Node.js 20 or newer; there is nothing to <code>npm install</code>.</p>
 <pre><code>git clone https://github.com/nikhiljohn10/nottee.git
@@ -87,7 +90,7 @@ npm start</code></pre>
     <p>The extension tells nottee when a Google Meet starts and ends, and hands over the captions Meet shows.</p>
 
     <h3>Chrome, Edge and Brave</h3>
-    <p>Open nottee in the <a href="https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk">Chrome Web Store</a> and press <strong>Add to Chrome</strong>. Edge first asks whether to allow extensions from other stores. nottee then asks whether to connect the browser.</p>
+    <p>In Chrome and Brave, open nottee in the <a href="https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk">Chrome Web Store</a> and press <strong>Add to Chrome</strong>. In Edge, open it in <a href="https://microsoftedge.microsoft.com/addons/detail/obooobmhjaajmhdkjkeagghkmfmphbdp">Microsoft Edge Add-ons</a> and press <strong>Get</strong>. nottee then asks whether to connect the browser.</p>
     <p>To load it by hand instead, for example from the source folder:</p>
     <ol>
       <li>Open <code>chrome://extensions</code> (Edge: <code>edge://extensions</code>, Brave: <code>brave://extensions</code>).</li>
@@ -98,7 +101,7 @@ npm start</code></pre>
 
     <h3>Firefox</h3>
     <p>Open <a href="https://addons.mozilla.org/firefox/addon/nottee/">nottee on addons.mozilla.org</a> in Firefox and press <strong>Add to Firefox</strong>. nottee then asks whether to connect it.</p>
-    <p>Mozilla reviews the extension first. It was submitted on 27 December 2026. While the page is not shown yet, load it by hand:</p>
+    <p>To load it by hand instead:</p>
     <ol>
       <li>Open <code>about:debugging#/runtime/this-firefox</code>.</li>
       <li>Press <strong>Load Temporary Add-on</strong> and pick <code>extension\firefox\manifest.json</code>.</li>

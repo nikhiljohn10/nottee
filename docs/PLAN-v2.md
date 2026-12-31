@@ -526,6 +526,28 @@ sure; 8 and 2 of the wrong ones are among the marked. Making the voice profiles
 from the owner's corrections changed nothing. Limits: the values were chosen on
 these lines, and a line the owner did not move is taken as right.
 
+### Added on 31 December 2026: Whisper models compared, and a choice
+
+Medium, large-v2 and large-v3 (Systran's copies for faster-whisper) ran with
+nottee's own settings (translate, int8) on four podcasts, 26 minutes in all, on an
+NVIDIA RTX 3070.
+
+| | medium | large-v2 | large-v3 |
+| --- | --- | --- | --- |
+| Times faster than the recording | 19.5 | 14.6 | 14.1 |
+| Graphics memory it added | 1.8 GB | 2.2 GB | 2.4 GB |
+| Seconds of sound without text, all four | 256 | 228 | 187 |
+| Words without a length, the two Malayalam ones | 25% and 44% | 18% and 34% | 17% and 29% |
+
+Who said what did not differ clearly. In English the texts are about 90% alike, in
+one Malayalam recording only half, so the owner judges pieces without knowing the
+model; the result is open. Until then `medium` stays the standard and none is
+called the best. Not measured: the GTX 1080 Ti, and a PC without NVIDIA.
+
+The owner chooses in the Models window (`server/models.js`,
+`server/public/models.js`). Large-v3-turbo is not offered: it was not made for
+translating, which is what nottee does by default.
+
 ### Added on 23 December 2026: trimming in a waveform editor
 
 The owner asked for a way to trim a recording: the wait at the start, the end,

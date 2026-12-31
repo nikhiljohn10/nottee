@@ -141,6 +141,7 @@
 
   "models": [
     {
+      "id": "medium", "purpose": "text",
       "name": "Whisper medium, multilingual",
       "usedFor": "Turns speech into text.",
       "source": "https://huggingface.co/Systran/faster-whisper-medium",
@@ -150,6 +151,7 @@
       "checksumNote": "The checksum is of model.bin (1,527,906,378 bytes)."
     },
     {
+      "id": "voices", "purpose": "voices",
       "name": "Voice embedding (wespeaker_en_voxceleb_resnet34_LM)",
       "usedFor": "Recognises a person by voice.",
       "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
@@ -158,6 +160,7 @@
       "sha256": "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b"
     },
     {
+      "id": "turns", "purpose": "turns",
       "name": "Speaker splitting (sherpa-onnx-pyannote-segmentation-3-0)",
       "usedFor": "Finds out who spoke when.",
       "source": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
@@ -165,6 +168,30 @@
       "bytes": 6958444,
       "sha256": "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488",
       "checksumNote": "GitHub publishes no checksum for this file. This one was computed on 25 December 2026 from a download whose model was the same, byte for byte, as the one nottee had used since 20 December."
+    },
+    {
+      "id": "large-v2",
+      "purpose": "text",
+      "optional": true,
+      "name": "Whisper large-v2, multilingual",
+      "usedFor": "Turns speech into text. Only when you choose it in the Models window.",
+      "source": "https://huggingface.co/Systran/faster-whisper-large-v2",
+      "revision": "f0fe81560cb8b68660e564f55dd99207059c092e",
+      "bytes": 3089578858,
+      "sha256": "bf2a9746382e1aa7ffff6b3a0d137ed9edbd9670c3b87e5d35f5e85e70d0333a",
+      "checksumNote": "The checksum is of model.bin (3,086,912,962 bytes)."
+    },
+    {
+      "id": "large-v3",
+      "purpose": "text",
+      "optional": true,
+      "name": "Whisper large-v3, multilingual",
+      "usedFor": "Turns speech into text. Only when you choose it in the Models window.",
+      "source": "https://huggingface.co/Systran/faster-whisper-large-v3",
+      "revision": "edaa852ec7e145841d8ffdb056a99866b5f0a478",
+      "bytes": 3090835702,
+      "sha256": "69f74147e3334731bc3a76048724833325d2ec74642fb52620eda87352e3d4f1",
+      "checksumNote": "The checksum is of model.bin (3,087,284,237 bytes)."
     }
   ],
 

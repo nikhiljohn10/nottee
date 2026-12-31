@@ -1213,6 +1213,91 @@ class VoiceGroupTests(unittest.TestCase):
         self.assertEqual(sum(t["end"] - t["start"] for t in out), 16.5)
 
 
+class ModelDownloadTests(unittest.TestCase):
+    """The download of a model goes on where it was cut off (preflight.py)."""
+
+    def setUp(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        import fetch_wheels
+
+        self.folder = Path(tempfile.mkdtemp(prefix="nottee-model-"))
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.model = os.urandom(1000) * 40
+        self.sent, self.allowed = [], 10**9
+        test = self
+
+        class Server(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                if self.path.endswith("config.json"):
+                    body, status = b"{}", 200
+                else:
+                    first, last = (int(x) for x in self.headers["Range"].removeprefix("bytes=").split("-"))
+                    if test.allowed <= 0:
+                        self.send_error(503)
+                        return
+                    body, status = test.model[first : last + 1], 206
+                    test.allowed -= 1
+                    test.sent.append((first, len(body)))
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        for target, name, value in (
+            (fetch_wheels, "PIECE", 4000),
+            (fetch_wheels, "TRIES", 1),
+            (preflight, "MODEL_CONNECTIONS", 1),
+            (preflight, "HUGGING_FACE", f"http://127.0.0.1:{server.server_port}/"),
+        ):
+            patch = mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def spec(self, **more):
+        import hashlib
+
+        return {
+            "repo": "some/model",
+            "revision": "abc",
+            "dir": self.folder / "faster-whisper-x",
+            "files": ["config.json", "model.bin"],
+            "size": len(self.model) + 2,
+            "model_bin_size": len(self.model),
+            "model_bin_sha256": hashlib.sha256(self.model).hexdigest(),
+            **more,
+        }
+
+    def test_a_download_that_was_cut_off_goes_on(self):
+        spec = self.spec()
+        self.allowed = 4
+        with self.assertRaises(RuntimeError):
+            preflight.download_whisper(spec)
+        self.assertFalse(preflight.whisper_present(spec))
+        self.assertTrue((spec["dir"] / preflight.UNFINISHED).exists())
+        self.assertEqual(len(self.sent), 4)
+        self.allowed = 10**9
+        preflight.download_whisper(spec)
+        self.assertEqual(sorted(self.sent), [(i * 4000, 4000) for i in range(10)], "no piece came twice")
+        self.assertEqual((spec["dir"] / "model.bin").read_bytes(), self.model)
+        self.assertEqual(sorted(p.name for p in spec["dir"].iterdir()), ["config.json", "model.bin"])
+        self.assertTrue(preflight.whisper_present(spec))
+
+    def test_a_file_with_another_checksum_is_thrown_away(self):
+        spec = self.spec(model_bin_sha256="0" * 64)
+        with self.assertRaisesRegex(RuntimeError, "published checksum"):
+            preflight.download_whisper(spec)
+        self.assertFalse((spec["dir"] / "model.bin").exists())
+        self.assertFalse(preflight.whisper_present(spec))
+
+
 class PlacingTests(unittest.TestCase):
     """Short lines go to the voice they sound like (placing.py). The sound here
     is a number for each person, and the "embedding" reads it back."""
@@ -1712,15 +1797,12 @@ class SetupModelsTests(unittest.TestCase):
             with mock.patch("builtins.print", lambda text, **_: lines.append(text)):
                 meter.begin(whisper)
                 meter._show()
-                # The library reports bytes before they are on disk, and can
-                # name more than the model has.
-                bar = preflight.ModelMeter.tqdm_class()(total=0, unit="B", desc="Downloading bytes", name="x")
-                bar.update(400)
+                # The pieces are on the disk, and for a moment the whole file too.
+                (folder / "whisper").mkdir()
+                (folder / "whisper" / "model.bin.part.0").write_bytes(b"x" * 400)
                 meter._show()
-                bar.update(4000)
+                (folder / "whisper" / "model.bin.part").write_bytes(b"x" * 900)
                 meter._show()
-                files = preflight.ModelMeter.tqdm_class()(total=4, desc="Fetching files")
-                files.update(1)
                 meter.end(whisper)
                 meter.begin(speaker)
                 (folder / "speaker" / "a.onnx.part").write_bytes(b"x" * 20)

@@ -1,9 +1,8 @@
 # nottee in the Microsoft Store
 
-State on 28 December 2026: **submitted by the owner, in certification** (package
-2.0.0, Store ID 9MX8C4Q7RPVR). Microsoft names a few hours to three business
-days. After that it is published only when the owner presses "Publish now". A
-trial package runs on the second PC. The installer on GitHub stays as it is;
+State on 31 December 2026: **live** (package 2.0.0, Store ID 9MX8C4Q7RPVR), at
+<https://apps.microsoft.com/detail/9MX8C4Q7RPVR>. A new version needs a new
+package and a new submission by the owner. A trial package runs on the second PC. The installer on GitHub stays as it is;
 this is a second edition.
 
 ## Why a package (MSIX)

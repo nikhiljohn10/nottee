@@ -18,7 +18,10 @@ and learns who is speaking by voice. No bot joins the call.
 [![MIT licence](https://img.shields.io/github/license/nikhiljohn10/nottee?label=licence&color=C2327A&labelColor=1B2233)](LICENSE)
 
 **[Download for Windows](https://github.com/nikhiljohn10/nottee/releases/latest)** &nbsp;·&nbsp;
+[Microsoft Store](https://apps.microsoft.com/detail/9MX8C4Q7RPVR) &nbsp;·&nbsp;
 [Add to Chrome](https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk) &nbsp;·&nbsp;
+[Edge](https://microsoftedge.microsoft.com/addons/detail/obooobmhjaajmhdkjkeagghkmfmphbdp) &nbsp;·&nbsp;
+[Firefox](https://addons.mozilla.org/firefox/addon/nottee/) &nbsp;·&nbsp;
 [Website](https://nottee.nikz.in/) &nbsp;·&nbsp;
 [Guide](https://nottee.nikz.in/guide/) &nbsp;·&nbsp;
 [Changelog](CHANGELOG.md)
@@ -116,8 +119,12 @@ Whisper runs on the processor and is much slower.
    needs" shows what is missing on the PC and installs what you tick. The installer is not
    signed, so Windows shows a blue warning: choose **More info**, then **Run
    anyway**. [How to check the file first](https://nottee.nikz.in/guide/index.html#warning).
-2. **Add the extension.** In Chrome and Brave press **Add to Chrome** in the
-   [Chrome Web Store](https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk). Edge and Firefox are [below](#the-browser-extension).
+   Or install it from the [Microsoft Store](https://apps.microsoft.com/detail/9MX8C4Q7RPVR), without that
+   warning: see [the two editions](#the-microsoft-store-edition).
+2. **Add the extension** from your browser's own store:
+   [Chrome and Brave](https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk),
+   [Edge](https://microsoftedge.microsoft.com/addons/detail/obooobmhjaajmhdkjkeagghkmfmphbdp) or
+   [Firefox](https://addons.mozilla.org/firefox/addon/nottee/).
 3. **Connect the browser**, once. nottee asks "Connect Chrome to nottee?": press
    **Connect**. Until then nothing from that browser is recorded.
 4. **Set up recording**, once. Press **Install engine** on the first page or in
@@ -143,6 +150,13 @@ More about the installer, updates and removing nottee is under
 
 </details>
 
+### The Microsoft Store edition
+
+The same nottee in a package that Microsoft signs, so Windows shows no warning. It
+brings its own Node.js and Python, and the Store updates it. Two things differ: a
+browser is connected with a code instead of one click (Settings, Connections), and
+a new version arrives there some days later than here.
+
 ### Run it from the source
 
 You need [Node.js](https://nodejs.org) 20 or newer. There is nothing to `npm install`.
@@ -164,11 +178,11 @@ nottee button in the browser's toolbar and paste it under "Pairing code".
 | Browser | How |
 | --- | --- |
 | **Chrome, Brave** | **Add to Chrome** in the [Chrome Web Store](https://chromewebstore.google.com/detail/blobjoldhbdfnabdhljghmmimnhnkglk). |
-| **Edge** | The same page, after Edge's own "Allow extensions from other stores". |
-| **Firefox** | [Mozilla's site](https://addons.mozilla.org/firefox/addon/nottee/), as soon as Mozilla has reviewed it (submitted on 27 December 2026). Until then load it by hand, see below. |
+| **Edge** | **Get** in [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/obooobmhjaajmhdkjkeagghkmfmphbdp). |
+| **Firefox** | [Mozilla's site](https://addons.mozilla.org/firefox/addon/nottee/): **Add to Firefox**. |
 
 <details>
-<summary><b>Load it by hand</b> (for development, or while a store does not have it)</summary>
+<summary><b>Load it by hand</b> (for development)</summary>
 
 **Chrome, Edge and Brave**
 

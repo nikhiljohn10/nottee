@@ -256,7 +256,7 @@ def fetch_piece(
     stop: threading.Event,
 ) -> None:
     path = piece_path(folder, item, number)
-    tail = item["url"].split("/packages/", 1)[1]
+    tail = item.get("tail") or item["url"].split("/packages/", 1)[1]
     problem: Exception | None = None
     for attempt in range(1, TRIES + 1):
         if stop.is_set():
@@ -307,7 +307,7 @@ def join(item: dict, folder: Path) -> None:
         for number in range(count):
             piece_path(folder, item, number).unlink(missing_ok=True)
         raise RuntimeError(
-            f"{item['name']} does not match the checksum pypi.org gives for it and was thrown away. Start the setup again."
+            f"{item['name']} does not match its published checksum and was thrown away. Start the download again."
         )
     whole.replace(folder / item["name"])
     for number in range(count):
