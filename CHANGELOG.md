@@ -9,6 +9,19 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
+## 2.2.0 - 2027-01-01
+
+### Added
+- **Connect an AI app with one click.** Settings, Connections, **AI apps** shows
+  which of Claude, Claude Code, Codex, VS Code, Cursor and LM Studio are on this
+  computer, each with a button that connects it to your transcripts. nottee asks
+  first, and most of these apps ask once more themselves. For any other app the
+  block to copy is under **Another app**.
+- A draft of minutes names the app that wrote it. It always said Claude before.
+- **Every build has its own number.** Settings, Engine and updates shows it next to
+  the version, so that two copies of the same version can be told apart. The log
+  and the properties of the installer's file have it too.
+
 ## 2.1.0 - 2027-01-01
 
 ### Added

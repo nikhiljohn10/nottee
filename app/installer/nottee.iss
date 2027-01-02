@@ -1,6 +1,7 @@
 ; The nottee installer (Inno Setup 6). Built by app\build-installer.cmd, which
 ; makes deps.generated.iss from dependencies.json and passes the version:
-;   ISCC /DAppVersion=<x.y.z> nottee.iss
+;   ISCC /DAppVersion=<x.y.z> /DAppBuild=<number> nottee.iss
+; The build number is in the properties of the installer's file ("Product version").
 ;
 ; What it installs: the Windows app, the hub, the MCP server, the two browser
 ; extensions, the engine's source and its setup script.
@@ -31,6 +32,9 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+#ifndef AppBuild
+  #error Give the build its number: scripts\build-number.js makes it
+#endif
 #ifdef TestBuild
   #define AppName "nottee test"
   #define AppId "{{7C0E4D0B-6E0B-4B66-9C55-1E0B7B3C9A02}"
@@ -48,6 +52,7 @@ AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 VersionInfoVersion={#AppVersion}
+VersionInfoProductTextVersion={#AppVersion} build {#AppBuild}
 VersionInfoDescription={#AppName} setup
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}

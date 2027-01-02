@@ -96,7 +96,7 @@ flowchart LR
   end
   E --> H
   H -.->|only if you connect it| G["Google Drive"]
-  F -.->|only if you add it| C["Claude, through MCP"]
+  F -.->|only if you add it| C["Claude or another AI app, through MCP"]
 ```
 
 The extension tells nottee when a meeting starts and ends and hands over the
@@ -145,7 +145,7 @@ More about the installer, updates and removing nottee is under
 <summary><b>On this page</b></summary>
 
 - [Install](#install), [from the source](#run-it-from-the-source), [the browser extension](#the-browser-extension)
-- [Where the transcripts go](#where-the-transcripts-go) and [Claude](#claude)
+- [Where the transcripts go](#where-the-transcripts-go) and [Claude and other AI apps](#claude-and-other-ai-apps)
 - [The window](#the-web-gui)
 - [Backup and restore](#backup-and-restore)
 - [The Windows app](#the-windows-app) and [its installer](#the-installer)
@@ -224,27 +224,33 @@ without Mozilla's page, either
 | **This computer** | Always. `data/transcripts/<date> <time> <title>.md`, plus the raw record in `data/meetings/*.json`. Change the folder in Settings. |
 | **Google Drive, the easy way** | In Settings, under Files and backup, set "Also copy finished transcripts to" to a folder inside Google Drive for desktop (for example `G:\My Drive\nottee`). Drive syncs it like any other file. Works the same with OneDrive or Dropbox. |
 | **Google Drive, via the API** | In Settings, under Connections, press **Set up Google Drive**: paste the client ID and secret of your own Google Cloud OAuth client (type "Desktop app", Drive API enabled), then Connect. nottee uploads each finished meeting as a Markdown file or a Google Doc. It asks only for the `drive.file` scope, so it can see nothing in your Drive except the files it created. |
-| **Claude** | Add the MCP server (below), or let Claude read the Drive folder through its Google Drive connector. |
+| **Claude, other AI apps** | Connect them in Settings, Connections, AI apps (below), or let Claude read the Drive folder through its Google Drive connector. |
 
-### Claude
+### Claude and other AI apps
 
 nottee ships a small MCP server with five tools: `list_meetings`,
 `search_transcripts`, `get_transcript`, `list_highlights` and
 `save_minutes_draft`. `get_transcript` gives the final text of a meeting;
 with `version` it gives the `transcribed` text or the `captions` instead, or
-says why the meeting does not have it. In the Claude desktop app open
-Settings → Developer → Edit Config and add (in nottee, Settings, Connections, **Set up Claude**
-shows this block with your real paths filled in):
+says why the meeting does not have it.
+
+In nottee open Settings, Connections, **AI apps**, and press the button of the
+app. Claude, VS Code, Cursor and LM Studio then open and ask whether to add
+nottee. Claude Code and Codex are set up by their own command after you said yes
+in nottee; start them again afterwards. For any other app, **Another app** shows
+the block to copy, with your real paths filled in:
 
 ```json
 {
   "mcpServers": {
-    "nottee": { "command": "node", "args": ["X:\\me\\Code\\nottee\\mcp\\server.js"] }
+    "nottee": { "command": "C:\\path\\to\\node.exe", "args": ["C:\\path\\to\\nottee\\mcp\\server.js"] }
   }
 }
 ```
 
-Restart Claude, then ask things like "what did we decide about the budget in
+What an app reads is sent to the company whose AI it uses.
+
+Then ask things like "what did we decide about the budget in
 yesterday's meeting?". The MCP server reads the files directly, so the hub does
 not have to be running. Only handing in a draft of minutes needs it.
 
@@ -373,7 +379,7 @@ and tick it again. Without the app, a shortcut to `start-nottee.cmd` in the
 
 ### The installer
 
-`app\installer\out\nottee-setup-2.1.0.exe` installs nottee like any other
+`app\installer\out\nottee-setup-2.2.0.exe` installs nottee like any other
 Windows program: the app, the hub, both browser extensions and the engine's
 source. It brings no Node.js of its own: it uses the one on the PC and
 installs or updates it when you tick that (see the next point). Build it
@@ -729,6 +735,8 @@ Not tested yet, so treat as unknown until you have tried it:
   simulated meetings. Silence and Mute on simulated meetings only.
 - The right-click menus, find, import and splitting on a real meeting, and the
   strip on a real call.
+- Connecting Claude, VS Code, Cursor and LM Studio with the new buttons, up to
+  the answer to a question about a meeting.
 - Malayalam in real meetings, and how good its English translation is.
 - Recognition of real people across real meetings, and long meetings (clock
   drift between the two tracks over hours).

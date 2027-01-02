@@ -16,6 +16,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+const buildNumber = require('./build-number');
+
 const ROOT = path.resolve(__dirname, '..');
 const at = (...parts) => path.join(ROOT, ...parts);
 const trial = process.argv.includes('--trial');
@@ -109,6 +111,8 @@ if (!trial) {
   }
 }
 copy(at('app', 'store', 'images'), 'images');
+// A number of its own: copied over the one of the installer's build.
+const build = buildNumber.write(layout);
 // The name of the folder for the owner's meetings, in their profile.
 fs.writeFileSync(path.join(layout, 'nottee.store'), trial ? 'nottee-store-trial\n' : 'nottee\n');
 
@@ -132,4 +136,4 @@ run(makepri, ['new', '/pr', images, '/cf', priconfig, '/mn', path.join(images, '
 
 const file = path.join(out, `nottee-${version}${trial ? '-trial' : ''}.msix`);
 run(tool('makeappx.exe'), ['pack', '/d', layout, '/p', file, '/o', '/h', 'SHA256']);
-console.log(`${path.relative(ROOT, file)}  ${Math.round(fs.statSync(file).size / 1048576)} MB`);
+console.log(`${path.relative(ROOT, file)}  ${Math.round(fs.statSync(file).size / 1048576)} MB, build ${build.number}`);

@@ -73,7 +73,7 @@ function body() {
   const button = (text, onclick, primary) => h('button', { class: primary ? 'btn primary' : 'btn', type: 'button', text, onclick });
   const status = (text, ok) => h('p', { class: ok ? 'seen ok' : 'seen', text });
   const check = () => button('Check update', async () => { checking = true; redraw(); await ask('check'); checking = false; renderLine(); redraw(); });
-  const out = [h('p', { class: 'version', text: `nottee ${u.current}` })];
+  const out = [h('p', { class: 'version' }, `nottee ${u.current} `, h('span', { class: 'build', text: (ctx.state.status || {}).buildText || '' }))];
   if (u.store) return [...out, status('This nottee comes from the Microsoft Store, which also updates it.')];
   if (u.last && !u.last.ok) out.push(h('p', { class: 'banner warn', text: `The update to ${u.last.version} did not finish. ${u.last.text}` }));
   if (checking) out.push(makeBar('checking', { text: 'Asking GitHub for the newest version', moving: true }));

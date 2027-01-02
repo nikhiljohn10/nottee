@@ -92,14 +92,21 @@
       <p><strong>Only the Markdown transcript is ever uploaded.</strong> Recordings and voiceprints are not. The upload has been tested against a local stand-in for Google, not against the real Drive yet.</p>
     </div>
 
-    <h2 id="claude">Claude</h2>
-    <p>nottee ships a small MCP server with five tools: <code>list_meetings</code>, <code>search_transcripts</code>, <code>get_transcript</code>, <code>list_highlights</code> and <code>save_minutes_draft</code>. Claude reads the final text of a meeting; ask for the transcribed text or the captions when you want to compare. In the Claude desktop app open Settings, Developer, Edit Config and add the block that nottee's Settings page shows with your real path filled in:</p>
+    <h2 id="claude">Claude and other AI apps</h2>
+    <p>nottee ships a small MCP server with five tools: <code>list_meetings</code>, <code>search_transcripts</code>, <code>get_transcript</code>, <code>list_highlights</code> and <code>save_minutes_draft</code>. An AI app that is connected reads the final text of a meeting; ask for the transcribed text or the captions when you want to compare.</p>
+    <p>In nottee open Settings, Connections, <strong>AI apps</strong>. Each app found on your computer has a button:</p>
+    <ul>
+      <li><strong>Claude, VS Code, Cursor and LM Studio</strong> open and ask whether to add nottee. Say yes there.</li>
+      <li><strong>Claude Code and Codex</strong> are set up by their own command, after you said yes in nottee. Start them again afterwards.</li>
+      <li><strong>Another app</strong> shows a block with your real path to copy into that app's MCP settings. It looks like this:</li>
+    </ul>
 <pre><code>{
   "mcpServers": {
-    "nottee": { "command": "node", "args": ["C:\\path\\to\\nottee\\mcp\\server.js"] }
+    "nottee": { "command": "C:\\path\\to\\node.exe", "args": ["C:\\path\\to\\nottee\\mcp\\server.js"] }
   }
 }</code></pre>
-    <p>Restart Claude, then ask things like "what did we decide about the budget in yesterday's meeting?". The server reads the files directly, so nottee does not have to be running. Only handing in a draft of <a href="meetings.html#minutes">minutes</a> needs nottee to run. What Claude reads is sent to Anthropic like anything else in that conversation.</p>
+    <p>To disconnect an app, remove nottee in that app's own settings.</p>
+    <p>Then ask things like "what did we decide about the budget in yesterday's meeting?". The server reads the files directly, so nottee does not have to be running. Only handing in a draft of <a href="meetings.html#minutes">minutes</a> needs nottee to run. What the app reads is sent to the company whose AI it uses, like anything else in that conversation: to Anthropic for Claude.</p>
 
     <h2 id="backup">Backup and restore</h2>
     <p>Settings, Files and backup, has a section <strong>Backup and restore</strong>. Enter a folder, best on another drive. Nothing is backed up or restored by itself: it happens only when you press a button.</p>

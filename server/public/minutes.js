@@ -96,7 +96,7 @@ function body(id, data, title, draw) {
       el('small', { text: 'Markdown: # for a heading, - for a list, **bold**.' })));
   } else {
     if (draft) {
-      kids.push(el('p', { class: 'min-note', text: `Draft${draft.from === 'claude' ? ' by Claude' : ''}${draft.edited && draft.from === 'claude' ? ', edited by you' : ''}, ${when(draft.at)}. Check it against the transcript. It is not in the transcript file until you approve it.${minutes ? ' Approving it replaces the minutes below.' : ''}` }),
+      kids.push(el('p', { class: 'min-note', text: `Draft${draft.from === 'claude' ? ` by ${draft.by || 'Claude'}` : ''}${draft.edited && draft.from === 'claude' ? ', edited by you' : ''}, ${when(draft.at)}. Check it against the transcript. It is not in the transcript file until you approve it.${minutes ? ' Approving it replaces the minutes below.' : ''}` }),
         asPage(draft.text),
         el('div', { class: 'min-row' },
           button('Approve', () => store('', draft.text, 'Minutes approved. They are in the transcript file now.'), 'btn small primary'),

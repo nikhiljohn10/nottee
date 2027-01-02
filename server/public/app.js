@@ -8,6 +8,7 @@
 import * as v2 from './v2.js';
 import * as actions from './actions.js';
 import * as connect from './connect.js';
+import * as aiApps from './ai-apps.js';
 import * as updates from './updates.js';
 import { makeBar, showWork, endWork } from './bar.js';
 import { drawn } from './frame.js';
@@ -579,6 +580,7 @@ function redrawSettings() {
   fill('finish-box', finishNow);
   fill('devices-box', v2.deviceControls); // v2 hook
   fill('browsers-box', browsersBody);
+  fill('ai-box', aiApps.body);
   fill('engine-box', v2.engineControls); // v2 hook
   fill('models-box', v2.modelsLine); // v2 hook
   updates.redraw();
@@ -762,7 +764,7 @@ function renderSettings(saved) {
 
   const folded = (title, ...body) => h('details', { class: 'fold' }, h('summary', { class: 'btn', text: title }), h('div', {}, body));
   const panel = (id, ...body) => h('section', { id: `panel-${id}`, class: 'tab-panel', role: 'tabpanel', 'aria-labelledby': `tab-${id}`, hidden: true }, body);
-  const snippet = JSON.stringify({ mcpServers: { nottee: p.store ? { command: p.store, args: ['--mcp'] } : { command: p.node || 'node', args: [p.mcp || 'mcp/server.js'] } } }, null, 2);
+  const snippet = JSON.stringify({ mcpServers: { nottee: p.mcpServer } }, null, 2);
   const before = main.querySelector('[data-page="settings"]');
   const open = before ? openParts(before) : [];
   main.replaceChildren(h('div', { class: 'page doc', 'data-page': 'settings', oninput: markTabs, onchange: markTabs },
@@ -780,10 +782,11 @@ function renderSettings(saved) {
       h('h2', { text: 'Google Drive' }),
       h('p', { class: d.connected ? 'seen ok' : 'seen', text: d.connected ? 'Connected. Finished transcripts are uploaded to your Drive.' : 'Not connected. Optional: a copy folder under “Files and backup” is easier if you use Google Drive for desktop.' }),
       folded(d.connected ? 'Change Google Drive' : 'Set up Google Drive', driveForm),
-      h('h2', { text: 'Claude' }),
-      h('p', { class: 'seen', text: 'Optional. Lets Claude list, search and read your transcripts.' }),
-      folded('Set up Claude',
-        h('p', { text: 'In the Claude desktop app open Settings, Developer, Edit Config, add this block to claude_desktop_config.json, then restart Claude:' }),
+      h('h2', { text: 'AI apps' }),
+      h('p', { class: 'seen', text: 'Optional. Lets Claude or another AI app list, search and read your transcripts, and draft minutes. What an app reads is sent to the company whose AI it uses.' }),
+      h('div', { id: 'ai-box' }, aiApps.body()),
+      folded('Another app',
+        h('p', { text: 'For any other app that can use a local MCP server: add this block to its MCP settings, then restart the app.' }),
         h('pre', { text: snippet }),
         h('div', { class: 'formrow' }, h('button', { class: 'btn', type: 'button', text: 'Copy config', onclick: async () => { try { await navigator.clipboard.writeText(snippet); toast('Copied config'); } catch { toast('Select the text and copy it by hand.'); } } })))),
     panel('files', h('h2', { text: 'Files' }), filesForm, backupSection()),
@@ -801,6 +804,7 @@ function renderSettings(saved) {
   }
   showTab(tab);
   markTabs();
+  if (!before) aiApps.look();
   // What the backup folder holds is read on its own, so the page shows up at once.
   if (!backupUi.info && !backupUi.loading) refreshBackup();
 }
@@ -1234,6 +1238,7 @@ find.init(context);
 importer.init(context);
 menu.menuFor('input, textarea, [contenteditable]', (node) => (menu.isTextField(node) ? menu.textFieldMenu(node, toast) : null));
 menu.menuFor('body', (node, event) => generalMenu(event.target instanceof Element ? event.target : node));
+aiApps.init({ h, api, toast, redrawSettings });
 v2.init({ minutesSection, h, api, toast, state, main, plural, clock, highlight, editableTitle, meetingActions, rerenderSettings: (saved) => { if (showing('settings')) renderSettings(saved); }, redrawSettings });
 
 (async function start() {

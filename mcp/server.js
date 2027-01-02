@@ -92,6 +92,13 @@ const TOOLS = [
   },
 ];
 
+// The app that started this server, as it calls itself. Shown with a draft.
+let client = '';
+function clientName(info) {
+  const name = String((info && (info.title || info.name)) || '').trim();
+  return /claude/i.test(name) ? 'Claude' : /codex/i.test(name) ? 'Codex' : name.slice(0, 40);
+}
+
 // Ask the running hub to do something. It is asked first to prove that it
 // holds the same key (as the app does), so a program that took its port gets
 // neither the key nor the text.
@@ -185,7 +192,7 @@ function callTool(name, args = {}) {
     const id = String(args.id || '').trim();
     if (!Store.validId(id) || !store.get(id)) throw new Error(`No meeting with id "${id}". Call list_meetings to see the available ids.`);
     if (typeof args.minutes !== 'string' || !args.minutes.trim()) throw new Error('Give the text of the minutes.');
-    return askHub('PUT', `/api/meetings/${id}/minutes/draft`, { text: args.minutes, from: 'claude' })
+    return askHub('PUT', `/api/meetings/${id}/minutes/draft`, { text: args.minutes, from: 'claude', by: client })
       .then(() => 'The draft is saved. It is waiting in nottee, on the page of that meeting, for the user to edit and approve.');
   }
   throw Object.assign(new Error(`Unknown tool: ${name}`), { code: -32602 });
@@ -202,6 +209,7 @@ function handle(message) {
   switch (method) {
     case 'initialize': {
       const asked = params.protocolVersion;
+      client = clientName(params.clientInfo);
       return reply({
         protocolVersion: SUPPORTED.includes(asked) ? asked : SUPPORTED[0],
         capabilities: { tools: {} },

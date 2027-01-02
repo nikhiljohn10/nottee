@@ -48,9 +48,17 @@ if errorlevel 1 exit /b 1
 call "%~dp0build.cmd"
 if errorlevel 1 exit /b 1
 
+rem Each build gets its own number (Settings, Engine and updates shows it).
+set "BUILD="
+for /f "delims=" %%B in ('node "%~dp0..\scripts\build-number.js" "%~dp0dist"') do set "BUILD=%%B"
+if not defined BUILD (
+  echo Could not make the build number.
+  exit /b 1
+)
+
 set "EXTRA="
 if /i "%~1"=="test" set "EXTRA=/DTestBuild"
-"%ISCC%" /Qp %EXTRA% "/DAppVersion=%VERSION%" "%~dp0installer\nottee.iss"
+"%ISCC%" /Qp %EXTRA% "/DAppVersion=%VERSION%" "/DAppBuild=%BUILD%" "%~dp0installer\nottee.iss"
 if errorlevel 1 exit /b 1
 echo.
-echo Built: %~dp0installer\out
+echo Built: %~dp0installer\out (version %VERSION%, build %BUILD%)

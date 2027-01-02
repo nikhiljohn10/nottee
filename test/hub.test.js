@@ -79,6 +79,7 @@ test.before(async () => {
     NOTTEE_PORT: String(PORT),
     NOTTEE_DATA_DIR: path.join(tmp, 'data'),
     NOTTEE_CONFIG: path.join(tmp, 'config.json'),
+    NOTTEE_AI_DRY: path.join(tmp, 'ai-dry.txt'),
     // No recording engine in these tests: the hub must work without one.
     NOTTEE_ENGINE_PYTHON: path.join(tmp, 'no-engine', 'python.exe'),
     NOTTEE_ENGINE_PORT: '4395',
@@ -1270,6 +1271,33 @@ test('a hub started by the Windows app (--managed) leaves when the app closes it
   assert.equal(code, 0, 'the hub leaves by itself once the input is closed');
 });
 
+test('each build has its own number, and a number of another version is not used', () => {
+  const { make } = require('../scripts/build-number');
+  const { readBuild, buildText, buildDetails } = require('../server/build');
+  const at = new Date('2027-01-02T04:45:59Z');
+  const own = make(at, {});
+  assert.deepEqual([own.number, own.kind, own.version], ['20270102.0445', 'test', require('../package.json').version]);
+  assert.equal(make(at, { GITHUB_ACTIONS: 'true', GITHUB_REF_TYPE: 'tag' }).kind, 'release');
+  assert.equal(make(at, { GITHUB_ACTIONS: 'true', GITHUB_REF_TYPE: 'branch' }).kind, 'test');
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nottee-build-'));
+  const put = (file, value) => { fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), value); };
+  try {
+    assert.equal(readBuild(root, '2.2.0'), null);
+    assert.equal(buildText(null), 'run from its source');
+    const build = { version: '2.2.0', number: '20270102.0445', kind: 'test', commit: 'cd76bbe', changed: true };
+    put('build.json', JSON.stringify(build));   // the Store's place
+    assert.equal(buildDetails(readBuild(root, '2.2.0')), 'test build 20270102.0445 (cd76bbe with changes)');
+    assert.equal(readBuild(root, '2.3.0'), null, 'left by another version');
+    put('app/build.json', JSON.stringify({ ...build, kind: 'release', number: '20270103.0900', changed: false }));   // the installer's place
+    assert.equal(buildDetails(readBuild(root, '2.2.0')), 'build 20270103.0900 (cd76bbe)');
+    put('app/build.json', JSON.stringify({ ...build, number: '<b>1</b>', commit: 7 }));
+    assert.equal(readBuild(root, '2.2.0').number, '20270102.0445', 'a number that is none is passed over');
+    put('build.json', 'not json');
+    assert.equal(readBuild(root, '2.2.0'), null);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test('the release text comes from the changelog, and only for the version in the files', () => {
   const version = require('../package.json').version;
   const text = releaseNotes.notes('v' + version);
@@ -1277,6 +1305,20 @@ test('the release text comes from the changelog, and only for the version in the
   assert.doesNotMatch(text, /^## /m);
   assert.throws(() => releaseNotes.notes(version), /not a version tag/);
   assert.throws(() => releaseNotes.notes('v0.0.1'), /package\.json says/);
+});
+
+/* ---------- AI apps ---------- */
+
+test('an AI app is connected only with the key and after a yes', async () => {
+  const dry = path.join(tmp, 'ai-dry.txt');
+  assert.equal((await call('POST', '/api/ai-apps/vscode', {})).status, 400);
+  assert.equal((await call('GET', '/api/ai-apps', undefined, { 'X-Nottee-Key': 'wrong' })).status, 401);
+  assert.equal(fs.existsSync(dry), false, 'nothing was started');
+  const list = await call('GET', '/api/ai-apps');
+  assert.equal(list.json.apps.length, 6);
+  if (process.platform !== 'win32') return;
+  assert.equal((await call('POST', '/api/ai-apps/vscode', { agreed: true })).status, 200);
+  assert.match(fs.readFileSync(dry, 'utf8'), /vscode:mcp/);
 });
 
 /* ---------- minutes ---------- */
@@ -1305,6 +1347,8 @@ test('minutes: Claude hands in a draft, only the owner approves it, and only app
   const [saved] = await mcpCalls([['save_minutes_draft', { id, minutes: '# Summary\r\nThe launch moves to April.\n\n## Transcript\n- **Alice**: tell sales' }]]);
   assert.equal(saved.isError, false, saved.text);
   assert.equal((await meeting()).minutesDraft.from, 'claude');
+  await call('PUT', `/api/meetings/${id}/minutes/draft`, { text: 'x', from: 'claude', by: 'Cur\u0000sor' });
+  assert.equal((await meeting()).minutesDraft.by, 'Cursor');
   assert.equal((await summary()).minutesState, 'draft');
   assert.equal((await summary()).minutes, 30, 'the length of the meeting is still there');
   assert.doesNotMatch(await markdown(), /## Minutes|tell sales/);

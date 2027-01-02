@@ -118,6 +118,8 @@ server/clean.js     "Remove echo": the copies for listening; clean.py in the eng
 server/versions.js  one transcript for each model: the files of those not shown, the change
 server/models.js    the models: which are here, the download of a larger one, the choice;
                     its window is server/public/models.js
+server/ai-apps.js   connects the MCP server to the AI apps on this PC; its part of Settings is
+                    server/public/ai-apps.js
 server/zip.js       a ZIP file from a few texts (several meetings exported at once)
 server/public/split.js   the panel for splitting a recording
 server/public/find.js, import.js   "Find in this meeting"; the page for importing a file
@@ -174,6 +176,9 @@ scripts/make-installer-deps.js   makes app/installer/deps.generated.iss from it
 scripts/build-extension.js, pack-extension.js   behind build:ext and pack:ext
 scripts/test.js     behind npm test: runs every test/*.test.js
 scripts/make-loading-gif.js   draws the loading animation of the app's splash screen
+scripts/build-number.js  the number of a build (UTC time), written to build.json by the installer's and the
+                    Store's build; server/build.js reads it. A build not made by GitHub from a
+                    tag is a "test build". nottee run from its source has no number
 scripts/build-store.js   builds the package for the Microsoft Store (docs/STORE.md)
 scripts/release-notes.js   checks a release tag against the files; the release text
 eslint.config.js, ruff.toml, .editorconfig, .github/workflows/ci.yml   lint settings and CI
@@ -427,6 +432,15 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
 
 ### MCP server
 - stdout carries only JSON-RPC, one message per line. Logs go to stderr.
+- **AI apps** (`server/ai-apps.js`, the owner asked for it on 1 January 2027). Each app is
+  connected in the way it offers itself: a bundle (`.mcpb`) that Claude opens, a link for
+  VS Code, Cursor and LM Studio, the app's own command for Claude Code and Codex. nottee
+  never writes into another program's settings; it reads them only to say "connected".
+  Nothing is started without `agreed: true`, which the page sends after asking. The
+  bundle holds only a starter with the path of nottee's own server, so an update of
+  nottee needs no new one. Arguments for a `.cmd` file go through `throughCmd()`.
+  `NOTTEE_AI_DRY=<file>` writes down what would be started and starts nothing: every test
+  that presses these buttons sets it.
 - It answers the `initialize` handshake and returns "method not found" for
   `server/discover`, which tells newer clients to fall back. Keep that.
 
@@ -675,10 +689,14 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
   install it from there in Firefox and connect it to an installed nottee.
 - The Edge extension from Microsoft Edge Add-ons (1.4.2, live on 31 December 2026):
   install it in Edge and connect it to an installed nottee.
-- The Microsoft Store edition (package 2.0.0, live on 31 December 2026; 2.1.0 submitted
-  by the owner on 1 January 2027, not yet known to be live): installed
+- The Microsoft Store edition (live since 31 December 2026; package 2.1.0
+  live on 1 January 2027): installed
   from the Store itself; a real call, real sound and the microphone in it; a PC
   without NVIDIA. See `docs/STORE.md`.
+- The one-click buttons for AI apps in the apps themselves: Claude's installation window
+  with nottee's bundle, VS Code's question, Cursor, LM Studio, and the Store edition's
+  server behind any of them. The commands of Claude Code and Codex were run with
+  settings folders of their own, and added nottee.
 - A larger Whisper model on the GTX 1080 Ti and on a PC without NVIDIA.
 - A real Google Drive upload (only the local stand-in).
 - `start-nottee.cmd` on Windows.

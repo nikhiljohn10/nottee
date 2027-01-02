@@ -20,9 +20,12 @@ const { createV2 } = require('./v2');
 const backup = require('./backup');
 const minutes = require('./minutes');
 const v2view = require('./v2view');
+const { createAiApps } = require('./ai-apps');
+const { readBuild, buildText, buildDetails } = require('./build');
 const { createUpdates, MODES, UPDATE_EXIT } = require('./updates');
 
 const VERSION = require('../package.json').version;
+const BUILD = readBuild(configFile.ROOT, VERSION);
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_BODY = 25 * 1024 * 1024;
 // What may come in through the one route that is open to browser extensions.
@@ -501,6 +504,8 @@ function createHub() {
       ok: true,
       name: 'nottee',
       version: VERSION,
+      build: BUILD ? BUILD.number : '',
+      buildText: buildText(BUILD),
       meetings: store.index.size,
       live: store.list().filter((m) => m.status === 'live').length,
       extensions: Object.fromEntries(clients),
@@ -612,6 +617,16 @@ function createHub() {
       store.rebuildAll();
     }
   }
+
+  // The Store edition's folder changes its name with every update: an AI app
+  // starts the name Windows keeps for the app instead.
+  const storeApp = configFile.STORE ? path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'nottee.exe') : '';
+  const mcpServer = storeApp ? { command: storeApp, args: ['--mcp'] }
+    : { command: process.execPath, args: [path.join(configFile.ROOT, 'mcp', 'server.js')] };
+  const aiApps = createAiApps({
+    server: mcpServer, version: VERSION,
+    folder: path.join(path.dirname(configFile.keyFilePath(config.port)), 'connect'),
+  });
 
   function openFolder(dir) {
     const [cmd, args] = process.platform === 'win32' ? ['explorer.exe', [dir]]
@@ -817,6 +832,12 @@ function createHub() {
       }
     }
 
+    // The AI apps on this computer, and connecting one of them to the MCP server.
+    if (parts[0] === 'ai-apps' && !parts[1] && method === 'GET') return send(res, 200, await aiApps.view());
+    if (parts[0] === 'ai-apps' && parts[1] && !parts[2] && method === 'POST') {
+      return send(res, 200, await aiApps.connect(parts[1], (await readJson(req)).agreed));
+    }
+
     if (parts[0] === 'backup' && !parts[1] && method === 'GET') return send(res, 200, backupView());
     if (parts[0] === 'backup' && (parts[1] === 'check' || parts[1] === 'run') && method === 'POST') {
       const input = await readJson(req);
@@ -845,9 +866,8 @@ function createHub() {
           firefoxManifest: path.join(root, 'extension', 'firefox', 'manifest.json'),
           mcp: path.join(root, 'mcp', 'server.js'),
           node: process.execPath,
-          // The Store edition's folder changes its name with every update:
-          // Claude starts the name Windows keeps for the app instead.
-          store: configFile.STORE ? path.join(process.env.LOCALAPPDATA || '', 'Microsoft', 'WindowsApps', 'nottee.exe') : '',
+          store: storeApp,
+          mcpServer,
         },
       });
     }
@@ -1037,7 +1057,7 @@ if (require.main === module) {
     process.stdin.resume();
   }
   hub.server.listen(port, '127.0.0.1', () => {
-    console.log(`nottee ${VERSION} is running.`);
+    console.log(`nottee ${VERSION}, ${buildDetails(BUILD)}, is running.`);
     console.log(`  Web GUI:      ${address}`);
     console.log(`  Transcripts:  ${hub.store.transcriptsDir}`);
     if (!process.argv.includes('--managed')) console.log('Leave this window open while you are in meetings. Press Ctrl+C to stop.');
