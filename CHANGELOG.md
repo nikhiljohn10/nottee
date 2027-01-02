@@ -20,7 +20,8 @@ with what was measured and verified, are under "As built" in
 - A draft of minutes names the app that wrote it. It always said Claude before.
 - **Every build has its own number.** Settings, Engine and updates shows it next to
   the version, so that two copies of the same version can be told apart. The log
-  and the properties of the installer's file have it too.
+  and the properties of the installer's file have it too. A test build is offered
+  the published version with the same number as an update.
 
 ## 2.1.0 - 2027-01-01
 

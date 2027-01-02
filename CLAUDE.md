@@ -335,6 +335,8 @@ app/build-installer.cmd, app/.tools/ (a local Inno Setup, gitignored)
   website say so: keep them true.
 - **Never install without the owner's click**, and not while anything is
   recorded, transcribed, set up or backed up (`busy` in `server/index.js`).
+- A test build (`trial`) is also offered the published version with its own number
+  (`wanted()` in `server/updates.js`); a published build never is.
 - The addresses are built from the version number, never taken from GitHub's
   answer. The installer is used only when its size and SHA-256 are those the
   release names; `server/update-run.js` hashes it again right before it runs. It

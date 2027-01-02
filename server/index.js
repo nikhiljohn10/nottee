@@ -301,6 +301,7 @@ function createHub() {
     root: configFile.ROOT,
     managed: process.argv.includes('--managed'),
     store: configFile.STORE,
+    trial: Boolean(BUILD) && BUILD.kind === 'test',
     busy: () => {
       const reason = v2.busy() || (backupJob.running ? 'A backup or a restore is running.' : '')
         || (store.list().some((m) => m.status === 'live') ? 'A meeting is going on.' : '');

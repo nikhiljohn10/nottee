@@ -1509,6 +1509,27 @@ test('a newer version: asked for only as chosen, downloaded only from the projec
     await stage('ready');
     assert.ok(fs.readFileSync(target).equals(file), 'it was downloaded again');
 
+    // A test build is replaced by the published version with the same number, a published one is not.
+    const same = (trial) => createUpdates({ getConfig: () => ({ updates: { mode: 'install' } }), current: '99.1.2', dir, root, managed: true, trial });
+    const tried = same(true);
+    assert.ok(fs.existsSync(target), 'its installer is kept');
+    await tried.check();
+    await until(async () => tried.ready() === '99.1.2');
+    assert.equal(tried.view().available.replacesTest, true);
+    const end = path.join(dir, 'last.json');
+    fs.writeFileSync(end, JSON.stringify({ version: '99.1.2', from: '99.1.2', text: 'The installer stopped.' }));
+    assert.deepEqual([tried.view().last.ok, tried.view().last.text], [false, 'The installer stopped.']);
+    fs.writeFileSync(end, JSON.stringify({ version: '99.1.2', from: '99.1.1', text: '' }));
+    assert.equal(tried.view().last.ok, true, 'an update from another version went through');
+    tried.stop();
+    fs.writeFileSync(end, JSON.stringify({ version: '99.1.2', from: '99.1.2', text: '' }));
+    const published = same(false);
+    await published.check();
+    assert.deepEqual([published.view().available, published.ready(), published.view().last.ok], [null, '', true]);
+    assert.ok(!fs.existsSync(target), 'it has done its work');
+    published.stop();
+    fs.rmSync(end);
+
     // How an update ended is said once, and the engine follows once.
     const result = path.join(dir, 'last.json');
     fs.writeFileSync(result, JSON.stringify({ version: '1.8.1', text: '' }));

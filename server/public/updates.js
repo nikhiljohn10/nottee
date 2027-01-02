@@ -81,6 +81,7 @@ function body() {
   else if (a && a.stage === 'downloading') out.push(makeBar('update', barState(a)));
   else if (a) {
     const news = outside(a.url, 'What is new');
+    if (a.replacesTest) out.push(status(`You have a test build. The published version ${a.version} can take its place.`));
     if (a.stage === 'ready') out.push(h('p', { class: 'seen ok' }, `Version ${a.version} is ready to install. `, news), h('div', { class: 'formrow' }, button('Update now', () => install(a.version), true)));
     else if (!u.canInstall) out.push(h('p', { class: 'seen' }, `Version ${a.version} is out. `, news), h('div', { class: 'formrow' }, outside(a.url, 'Download it', 'btn primary')));
     else if (a.stage === 'failed') out.push(h('p', { class: 'banner warn', text: `Version ${a.version} could not be downloaded: ${a.error}.` }), h('div', { class: 'formrow' }, button('Try again', async () => { await ask('download'); redraw(); }, true)));

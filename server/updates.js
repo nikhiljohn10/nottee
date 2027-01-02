@@ -52,9 +52,11 @@ function hashFile(file) {
 
 // `dir` is where installers are kept. `root` is the program folder, `managed`
 // whether the Windows app runs this hub: only then can an update be installed
-// from here. `busy` returns why nottee must not be restarted now, or ''.
-function createUpdates({ getConfig, current, dir, root, managed = false, store = false, busy = () => '', onChange = () => {} }) {
+// from here. `trial`: this is a test build (build.js), which the published
+// version with the same number replaces. `busy` returns why nottee must not be restarted now, or ''.
+function createUpdates({ getConfig, current, dir, root, managed = false, store = false, trial = false, busy = () => '', onChange = () => {} }) {
   const state = { latest: '', checkedAt: '', error: '', asset: null, stage: '', percent: 0, downloadError: '' };
+  const wanted = (version) => newer(version, current) || (trial && (parse(version) || []).join('.') === current);
   let timer = null;
   let running = null;
   let fetching = null;
@@ -91,7 +93,7 @@ function createUpdates({ getConfig, current, dir, root, managed = false, store =
     }
     state.checkedAt = new Date().toISOString();
     onChange();
-    if (!state.error && enabled() && newer(state.latest, current) && mode() === 'install' && installed()) download();
+    if (!state.error && enabled() && wanted(state.latest) && mode() === 'install' && installed()) download();
   }
 
   function check() {
@@ -126,7 +128,7 @@ function createUpdates({ getConfig, current, dir, root, managed = false, store =
 
   // "Download update" and "Try again": the owner's click, also with 'tell'.
   function fetchNow() {
-    if (!installed() || !enabled() || !newer(state.latest, current)) throw Object.assign(new Error('There is nothing to download.'), { status: 409 });
+    if (!installed() || !enabled() || !wanted(state.latest)) throw Object.assign(new Error('There is nothing to download.'), { status: 409 });
     download();
   }
 
@@ -183,7 +185,7 @@ function createUpdates({ getConfig, current, dir, root, managed = false, store =
   async function install() {
     const no = (text) => Object.assign(new Error(text), { status: 409 });
     if (!installed()) throw no('This copy of nottee was not installed with the installer, or its app does not run. Download the new version by hand.');
-    if (state.stage !== 'ready' || !newer(state.latest, current)) throw no('No update is ready.');
+    if (state.stage !== 'ready' || !wanted(state.latest)) throw no('No update is ready.');
     const reason = busy();
     if (reason) throw no(reason);
     const file = target();
@@ -213,7 +215,8 @@ function createUpdates({ getConfig, current, dir, root, managed = false, store =
     try {
       const r = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
       if (!parse(r.version)) return null;
-      const ok = parse(r.version).join('.') === current;
+      // A test build that was to be replaced by its own version and is still here: it was not.
+      const ok = parse(r.version).join('.') === current && !(trial && r.from === current);
       return { version: parse(r.version).join('.'), ok, at: String(r.at || ''), text: ok ? '' : String(r.text || '').slice(0, 300) };
     } catch { return null; }
   }
@@ -224,7 +227,7 @@ function createUpdates({ getConfig, current, dir, root, managed = false, store =
     try { names = fs.readdirSync(dir); } catch { return; }
     for (const name of names) {
       const m = /^nottee-setup-(\d+\.\d+\.\d+)\.exe(\.part)?$/.exec(name);
-      if (m && (m[2] || !newer(m[1], current))) { try { fs.rmSync(path.join(dir, name)); } catch { /* still in use: next time */ } }
+      if (m && (m[2] || !wanted(m[1]))) { try { fs.rmSync(path.join(dir, name)); } catch { /* still in use: next time */ } }
     }
   }
 
@@ -250,10 +253,10 @@ function createUpdates({ getConfig, current, dir, root, managed = false, store =
     // Windows asks for administrator rights at an update of such an install.
     everyone: fs.existsSync(path.join(root, 'engine', 'per-user')),
     last: last(),
-    available: enabled() && newer(state.latest, current)
-      ? { version: state.latest, url: `${PAGE}v${state.latest}`, stage: state.stage, percent: state.percent, error: state.downloadError } : null,
+    available: enabled() && wanted(state.latest)
+      ? { version: state.latest, replacesTest: state.latest === current, url: `${PAGE}v${state.latest}`, stage: state.stage, percent: state.percent, error: state.downloadError } : null,
   });
-  const ready = () => (enabled() && state.stage === 'ready' && newer(state.latest, current) ? state.latest : '');
+  const ready = () => (enabled() && state.stage === 'ready' && wanted(state.latest) ? state.latest : '');
   // True once, at the first start after an update that went through.
   function takeFollowUp() {
     const r = last();
