@@ -10,7 +10,7 @@ It also runs for one part that the owner selected:
 
     python -m nottee_engine.second   (what to do comes as JSON on standard input)
 
-    {"dir": audio folder, "start": s, "end": s, "model", "task", "language", "hints"}
+    {"dir": audio folder, "track": "system" or "mic", "start": s, "end": s, "model", "task", "language", "hints"}
 """
 
 from __future__ import annotations
@@ -26,12 +26,14 @@ import numpy as np
 
 from .audio_io import read_mono16k, track_path
 from .common import TARGET_RATE, log
+from .echo import remove_echo
 from .transcriber import Transcriber, respell
 
 LEAST_S = 0.7  # a shorter part without words is not worth a look
 BESIDE_S = 0.25  # this near to a word counts as said by it
 EDGE_S = 0.2  # a part alone is heard with this much more at both ends
 AROUND_S = 4.0  # and the second time with this much
+ECHO_S = 120.0  # so much at both ends is enough to find the echo in the microphone
 MOST = 400  # parts in one recording; the longest ones come first
 
 # Measured on 31 December 2026 on the 70 skipped parts of three podcasts (English and
@@ -127,15 +129,33 @@ def run(audio: np.ndarray, turns: list[dict], lines: list[dict], hear, hints: st
     return added, missed
 
 
-def make(spec: dict) -> dict:
-    path = track_path(Path(spec["dir"]), "system")
+def without_echo(audio: np.ndarray, folder: Path, start: float, end: float) -> np.ndarray:
+    """The microphone without the loudspeakers near one part, as the
+    transcription hears it (pipeline.py)."""
+    path = track_path(folder, "system")
     if path is None:
-        raise ValueError("This meeting has no recording of the computer's sound.")
+        return audio
+    low = int(max(0.0, start - ECHO_S) * TARGET_RATE)
+    high = int((end + ECHO_S) * TARGET_RATE)
+    audio = audio.copy()
+    cleaned, _ = remove_echo(audio[low:high], read_mono16k(path)[low:high])
+    audio[low : low + len(cleaned)] = cleaned
+    return audio
+
+
+def make(spec: dict) -> dict:
+    mine = spec.get("track") == "mic"
+    path = track_path(Path(spec["dir"]), "mic" if mine else "system")
+    if path is None:
+        what = "your microphone" if mine else "the computer's sound"
+        raise ValueError(f"This meeting has no recording of {what}.")
     audio = read_mono16k(path)
     start = max(0.0, float(spec["start"]))
     end = min(len(audio) / TARGET_RATE, float(spec["end"]))
     if end - start < 0.2:
         raise ValueError("Select a longer part.")
+    if mine:
+        audio = without_echo(audio, Path(spec["dir"]), start, end)
     whisper = Transcriber(str(spec.get("model") or "medium"), str(spec.get("computeType") or "int8"))
     language = None if spec.get("language") in (None, "", "auto") else str(spec["language"])
     task = "transcribe" if spec.get("task") == "transcribe" else "translate"

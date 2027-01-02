@@ -136,7 +136,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   function denormalize(m) {
     if (!Array.isArray(m.segments)) return;
     for (const seg of m.segments) {
-      if (seg.track === 'mic') { seg.personId = null; seg.labelSource = 'self'; seg.confidence = 1; continue; }
+      if (v2view.isMine(seg)) { seg.personId = null; seg.labelSource = 'self'; seg.confidence = 1; continue; }
       const c = seg.cluster == null ? null : (m.clusters || {})[String(seg.cluster)];
       seg.personId = (c && c.personId) || null;
       seg.confidence = c && c.personId ? (c.confidence == null ? 1 : c.confidence) : 0;
@@ -653,11 +653,12 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   // One part that the owner selected, heard again by one model. Nothing is
   // stored: the window shows the answers, and the owner says what is right.
   let listening = false;
-  async function listenAgain(id, { start, end, model }) {
+  async function listenAgain(id, { start, end, model, track = 'system' }) {
     await ready();
     const meeting = store.get(id);
     if (!meeting) throw fail(404, 'Meeting not found');
-    if (!meeting.audio || !meeting.audio.system || meeting.audio.deletedAt) throw fail(409, 'There is no recording of the computer\'s sound to listen to.');
+    if (track !== 'mic' && track !== 'system') throw fail(400, 'Choose "mic" or "system".');
+    if (!meeting.audio || !meeting.audio[track] || meeting.audio.deletedAt) throw fail(409, track === 'mic' ? 'There is no recording of your microphone to listen to.' : 'There is no recording of the computer\'s sound to listen to.');
     if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end - start < 0.2) throw fail(400, 'Select a longer part.');
     if (end - start > MOST_LISTEN_S) throw fail(400, `Select at most ${MOST_LISTEN_S} seconds.`);
     if (recording.id || jobs.size) throw fail(409, 'Wait until the recording or the transcription has finished: both need the graphics card.');
@@ -667,7 +668,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     listening = true;
     try {
       const answer = await call('POST', '/listen', {
-        dir: audioDir(id), start, end, model: use, computeType: engineConfig().computeType, hints: hintsFor(meeting),
+        dir: audioDir(id), start, end, track, model: use, computeType: engineConfig().computeType, hints: hintsFor(meeting),
         task: (meeting.whisper && meeting.whisper.task) || engineConfig().task, language: (meeting.whisper && meeting.whisper.language) || engineConfig().language,
       });
       return { model: use, options: answer.options, sure: answer.sure };
@@ -786,11 +787,14 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         else (m.reviewArchive = m.reviewArchive || []).push({ track: 'system', start: late.start, end: late.end, ...late.review });
       }
       const were = m.segments;
-      m.segments = [...were.filter((s) => s.track !== 'system'), ...lines]
+      groupsBefore.set(were, m.clusters || {});
+      // The microphone's lines name groups of before: keepMoved() finds the new ones.
+      m.segments = [...were.filter((s) => s.track !== 'system').map((s) => ({ ...s, cluster: null })), ...lines]
         .sort((a, b) => a.start - b.start || (a.track < b.track ? -1 : 1))
         .map((s, i) => ({ ...s, id: i }));
       setGroups(m, result);
       const about = keepMoved(m, were);
+      dropEmpty(m);
       if (count) m.speakerCount = count;
       else delete m.speakerCount;
       m.matchedRev = v2view.loadPeople(store.dataDir).rev;
@@ -829,22 +833,62 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     return best ? best[0] : null;
   }
 
+  const groupsBefore = new WeakMap();   // lines from before -> their speaker groups
+  // The same for a line: who says it now, 'self' for the owner, or null when nobody
+  // can tell. Somebody who only speaks at the owner's microphone has no voice on
+  // the computer's sound, so no new group can be theirs: they are taken along.
+  const becoming = new WeakMap();      // ... and what was found out about them
+  function becameIn(m, were) {
+    if (becoming.has(were)) return becoming.get(were);
+    const old = groupsBefore.get(were) || {};
+    const now = m.segments.filter((s) => s.track === 'system' && !s.added);
+    const known = new Map();
+    const found = (line) => {
+      if (v2view.isMine(line)) return 'self';
+      if (line.cluster == null) return null;
+      if (!known.has(line.cluster)) {
+        let to = becameOf(were, now, line.cluster);
+        if (to == null && were.some((s) => s.cluster === line.cluster) && !were.some((s) => s.cluster === line.cluster && s.track === 'system' && !s.added)) {
+          to = giving.nextGroup(m);
+          const was = old[String(line.cluster)];
+          m.clusters[String(to)] = { ...giving.newGroup(m, 0), ...(was && confirmed(was) ? { personId: was.personId, labelSource: was.labelSource, confidence: 1 } : {}) };
+        }
+        known.set(line.cluster, to);
+      }
+      return known.get(line.cluster);
+    };
+    becoming.set(were, found);
+    return found;
+  }
+
+  // Somebody who was taken along, and whose lines are not in the new text.
+  function dropEmpty(m) {
+    for (const [key, c] of Object.entries(m.clusters || {})) {
+      if (!c.samples && !c.seconds && !m.segments.some((s) => String(s.cluster) === key)) delete m.clusters[key];
+    }
+  }
+
   // Lines the owner added (give.js) belong to the recording: they go into a new
   // text too, unless that one has words of its own there. Then the owner's go to
   // the archive. Returns how many did.
   function keepAdded(m, were) {
     let covered = 0;
-    const system = m.segments.filter((s) => s.track === 'system');
+    const became = becameIn(m, were);
     for (const old of were.filter((s) => s.added)) {
+      const here = m.segments.filter((s) => s.track === old.track && !s.added);
       if (m.segments.some((s) => s.added && Math.abs(s.start - old.start) < 0.05 && s.text === old.text)) continue;
       let inside = 0;
-      for (const seg of system) for (const w of seg.words && seg.words.length ? seg.words : [seg]) inside += Math.max(0, Math.min(w.end, old.end) - Math.max(w.start, old.start));
+      for (const seg of here) for (const w of seg.words && seg.words.length ? seg.words : [seg]) inside += Math.max(0, Math.min(w.end, old.end) - Math.max(w.start, old.start));
       if (inside >= (old.end - old.start) / 2) {
         covered += 1;
-        (m.reviewArchive = m.reviewArchive || []).push({ track: 'system', start: old.start, end: old.end, choice: 'added', text: old.text, at: new Date().toISOString() });
+        (m.reviewArchive = m.reviewArchive || []).push({ track: old.track, start: old.start, end: old.end, choice: 'added', text: old.text, at: new Date().toISOString() });
         continue;
       }
-      m.segments.push({ ...old, personId: null, confidence: 0, labelSource: null, cluster: becameOf(were, system, old.cluster) });
+      const line = { ...old, personId: null, confidence: 0, labelSource: null };
+      const to = became(old);
+      if (to !== null) giving.giveLine(line, to);
+      else line.cluster = null;
+      m.segments.push(line);
     }
     m.segments = m.segments.sort((a, b) => a.start - b.start || (a.track < b.track ? -1 : 1)).map((s, i) => ({ ...s, id: i }));
     return covered;
@@ -855,25 +899,23 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   // holds most of its lines, by time. `were` are the lines from before. Returns
   // what the owner has to know about it, for the notes on the meeting.
   function keepMoved(m, were) {
-    const system = (list) => list.filter((s) => s.track === 'system' && s.cluster != null);
-    const given = system(were).filter((s) => s.moved);
+    const given = were.filter((s) => s.moved && (s.mine || s.cluster != null));
     if (!given.length) return [];
-    const now = system(m.segments);
+    const became = becameIn(m, were);
     const shared = (a, b) => Math.min(a.end, b.end) - Math.max(a.start, b.start);
-    const became = new Map([...new Set(given.map((s) => s.cluster))].map((c) => [c, becameOf(were, now, c)]));
     const kept = new Set();
     let lost = 0;
     const give = (seg, to) => {
       kept.add(seg);
-      seg.cluster = to;
+      giving.giveLine(seg, to);
       seg.moved = true;
       delete seg.unsure;
     };
     const waiting = [];
     for (const old of given) {
-      const to = became.get(old.cluster);
+      const to = became(old);
       const near = (s) => Math.abs(s.start - old.start) + Math.abs(s.end - old.end);
-      const heir = m.segments.filter((s) => s.track === 'system' && !kept.has(s) && near(s) <= 1).sort((a, b) => near(a) - near(b))[0];
+      const heir = m.segments.filter((s) => s.track === old.track && !kept.has(s) && near(s) <= 1).sort((a, b) => near(a) - near(b))[0];
       if (to == null) lost += 1;
       else if (heir) give(heir, to);
       else waiting.push([old, to]);
@@ -881,7 +923,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
     // Another text (another model, another language) has its lines in other
     // places: then the lines that lie mostly inside the old one are meant.
     for (const [old, to] of waiting) {
-      const inside = m.segments.filter((s) => s.track === 'system' && !kept.has(s) && s.end > s.start && shared(old, s) >= 0.6 * (s.end - s.start));
+      const inside = m.segments.filter((s) => s.track === old.track && !kept.has(s) && s.end > s.start && shared(old, s) >= 0.6 * (s.end - s.start));
       for (const seg of inside) give(seg, to);
       // An old line without a length (Whisper gives such) says nothing about a place.
       if (!inside.length && old.end - old.start >= 0.3) lost += 1;
@@ -1080,6 +1122,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       // What stays with a text that is kept needs no archive.
       const were = m.segments || [];
       const earlier = (replaced && replaced.segments) || [];
+      groupsBefore.set(were, m.clusters || {});
+      groupsBefore.set(earlier, (replaced && replaced.clusters) || {});
       const sameTask = !m.whisper || !result.whisper || m.whisper.task === result.whisper.task;
       const checked = [...earlier.map((s) => [s, true, true]), ...were.map((s) => [s, sameTask, !stays])].filter(([s]) => s.review);
       m.segments = result.segments.map((s) => ({
@@ -1109,6 +1153,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       setGroups(m, result);   // after the lines and `whisper`: it reads them
       const covered = keepAdded(m, earlier) + keepAdded(m, were);
       const lostLines = keepMoved(m, earlier.some((s) => s.moved) ? earlier : were);
+      dropEmpty(m);
       if (covered) lostLines.push(`${covered === 1 ? 'A line you had added was' : `${covered} lines you had added were`} left out, because the new text has words of its own there.`);
       const list = versions.relist(m, stays ? shown : null, key);
       if (list.length) m.versions = list;
@@ -1116,7 +1161,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       giving.applySilences(m);
       const taken = before ? carriedNames(before, m) : [];
       putNames(m, taken);
-      left = dropped.filter((d) => !taken.some((t) => t.personId === d.personId));
+      left = dropped.filter((d) => !confirmedIn(m).some((t) => t.personId === d.personId));
       placeMoments(m);
       if (result.durationMs && m.audio) m.audio.durationMs = result.durationMs;
       m.v2 = { state: 'done', error: '', notes: [...((result.whisper && result.whisper.notes) || []), ...lostLines] };
@@ -1713,26 +1758,28 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
   async function moveSegment(id, segmentId, target) {
     const meeting = store.get(id);
     if (!meeting) throw fail(404, 'Meeting not found');
-    const line = (meeting.segments || []).find((s) => s.id === segmentId && s.track === 'system');
-    if (!line) throw fail(404, 'No such line on the computer-sound track');
-    const from = line.cluster;
+    const line = (meeting.segments || []).find((s) => s.id === segmentId);
+    if (!line) throw fail(404, 'No such line');
+    const from = v2view.isMine(line) ? 'self' : line.cluster;
     let created = null;
     mutate(id, (m) => {
       const seg = m.segments.find((s) => s.id === segmentId);
       if (target === 'new') {
         const next = giving.nextGroup(m);
-        m.clusters[String(next)] = giving.newGroup(m, seg.end - seg.start);
-        seg.cluster = next;
+        m.clusters[String(next)] = giving.newGroup(m, seg.track === 'system' ? seg.end - seg.start : 0);
+        giving.giveLine(seg, next);
         created = next;
-      } else {
+      } else if (target === 'self') giving.giveLine(seg, 'self');
+      else {
         if (!m.clusters[String(target)]) throw fail(404, 'No such speaker in this meeting');
-        seg.cluster = Number(target);
+        giving.giveLine(seg, Number(target));
       }
       seg.moved = true; // put here (or left here) by hand, not by the speaker splitting
       delete seg.unsure;
     });
-    const to = created == null ? Number(target) : created;
-    if (to !== from) await learn(id, to, [{ start: line.start, end: line.end }]);
+    const to = created == null ? (target === 'self' ? target : Number(target)) : created;
+    // Words from the owner's microphone teach no voice: see assign() in give.js.
+    if (to !== from && line.track === 'system') await learn(id, to === 'self' ? null : to, [{ start: line.start, end: line.end }]);
     return created;
   }
 
@@ -1996,7 +2043,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
         suggestion: offered ? { personId: offered.id, name: offered.name, score: c.suggestion.score } : null,
         captionHint: c.captionHint || '',
         // Nothing is left of them in the transcript: the owner gave it to nobody.
-        silent: (meeting.segments || []).some((s) => s.silent && String(s.cluster) === key) && !(meeting.segments || []).some((s) => !s.silent && s.track === 'system' && String(s.cluster) === key),
+        silent: (meeting.segments || []).some((s) => s.silent && String(s.cluster) === key) && !(meeting.segments || []).some((s) => !s.silent && String(s.cluster) === key),
         seconds: c.seconds || 0,
         samples: c.samples || 0,
       };
@@ -2601,7 +2648,7 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       }
       if (parts[2] === 'listen' && method === 'POST') {
         const b = await body();
-        return send(res, 200, await listenAgain(id, { start: Number(b.start), end: Number(b.end), model: b.model }));
+        return send(res, 200, await listenAgain(id, { start: Number(b.start), end: Number(b.end), model: b.model, track: b.track }));
       }
       // The words with their times, and who says them after the owner moved some.
       if (parts[2] === 'words' && parts.length === 3) {
@@ -2631,8 +2678,8 @@ function createV2({ getConfig, saveConfig, store, broadcast, send, readJson, onT
       }
       if (parts[2] === 'segments' && parts[4] === 'move' && method === 'POST') {
         const b = await body();
-        if (b.cluster !== 'new' && !/^\d{1,4}$/.test(String(b.cluster))) throw fail(400, 'Not a speaker group.');
-        const created = await undo.labels(id, { what: 'moving a line', redo: { path: `segments/${parts[3]}/move`, body: b }, dir: canLearn(id) ? audioDir(id) : undefined }, () => moveSegment(id, Number(parts[3]), b.cluster === 'new' ? 'new' : String(b.cluster)));
+        if (!['new', 'self'].includes(b.cluster) && !/^\d{1,4}$/.test(String(b.cluster))) throw fail(400, 'Not a speaker group.');
+        const created = await undo.labels(id, { what: 'moving a line', redo: { path: `segments/${parts[3]}/move`, body: b }, dir: canLearn(id) ? audioDir(id) : undefined }, () => moveSegment(id, Number(parts[3]), String(b.cluster)));
         return send(res, 200, { ok: true, cluster: created });
       }
     }

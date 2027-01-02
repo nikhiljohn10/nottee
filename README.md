@@ -584,7 +584,9 @@ of capture, Whisper and the speaker models and writes
   under the waveform opens the recording zoomed in, with every word under its
   sound and one track for each speaker. Drag across words, then up or down to
   whoever said them, or press the speaker's number. A click on a name plays
-  that speaker alone. One **Save** stores it all, and Undo takes it back.
+  that speaker alone. One **Save** stores it all, and Undo takes it back. The
+  words of your own microphone can be given to somebody who sat next to you, and
+  words on the others' track can be made yours.
 - **Missing words:** where somebody speaks and Whisper wrote nothing, nottee
   listens twice more and adds the words only when both times say nearly the
   same (marked "second pass"). On by default with an NVIDIA card. In Edit

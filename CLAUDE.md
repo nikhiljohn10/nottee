@@ -655,6 +655,9 @@ Windows 11 and an RTX 3070, where versions 1.7.0 and 1.8.0 were installed on
 - Silence and Mute in the app's window and on a real recording with its sound.
 - The second pass on a real call, and how long it takes on the GTX 1080 Ti and without an
   NVIDIA card. It ran on copies of two podcasts; nobody has checked the added words by ear.
+- Words of the microphone given to somebody else, in the app's window and with a guest who
+  really spoke into it. Tried in a browser on made-up meetings and on a copy of the 39-minute
+  meeting, whose microphone holds the owner and echo only as far as is known.
 - Edit transcript, and the lists of choices, in the app's window at another text size, and
   Edit transcript on a real recording with its sound: tried in a browser only, on made-up
   meetings and with the word times of two podcasts.
@@ -1013,6 +1016,16 @@ could read it before.
   not saved is kept while another page is open. `measure()` keeps a word at its sound:
   its values were measured on two podcasts, change them only with a measurement. Only
   the words in view are elements; keep it so (a meeting has more than 10,000).
+- **Where a word was recorded and who said it are two things** (the owner asked for it on
+  2 January 2027). `segment.track` never changes. A line of the microphone with a `cluster`
+  is somebody else's; a line of the computer's sound with `mine` is the owner's. Ask
+  `isMine()` in `server/v2view.js` (`line.mine` on the page), never `track === 'mic'`, for
+  "is this the owner". The track decides what is played, muted, heard again and matched with
+  captions. Turns and voice samples belong to the computer's sound: words from the
+  microphone change neither (`follow()` in `give.js`), and words that become the owner's
+  leave the samples. Somebody heard at the microphone only has a group without samples;
+  `becameIn()` in `server/v2.js` takes them along, with their name, when the groups are made
+  anew. "Listen again" on the microphone removes the echo first, as the transcription does.
 - **The second pass** (`second.py`, the owner asked for it on 31 December 2026). A part
   where somebody speaks and no word is near is heard alone and with 4 seconds around
   it. Only what both say nearly the same is added (`segment.second`); the rest is

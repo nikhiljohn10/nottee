@@ -23,7 +23,7 @@ const who = (n, ...parts) => { const out = new Array(n).fill(null); for (const [
 
 test('the window gets every line with its words', () => {
   const all = words(meeting());
-  assert.deepEqual(all.map((l) => [l.seq, l.own, l.cluster, l.words.length]), [[0, false, 0, 9], [1, true, null, 1], [2, false, 1, 3]]);
+  assert.deepEqual(all.map((l) => [l.seq, l.own, l.mine, l.cluster, l.words.length]), [[0, false, false, 0, 9], [1, true, true, null, 1], [2, false, false, 1, 3]]);
   assert.deepEqual(all[0].words[3], ['Yes', 4.5, 4.95]);
 });
 
@@ -58,7 +58,8 @@ test('what cannot be done changes nothing', () => {
   refuse([{ seq: 0, start: 3, who: who(9, [0, 1, 0]) }], /Nothing was changed/);
   refuse([{ seq: 0, start: 3, who: who(8, [0, 1, 1]) }], /have changed/);
   refuse([{ seq: 0, start: 3.5, who: who(9, [0, 1, 1]) }], /have changed/);
-  refuse([{ seq: 1, start: 5, who: [1] }], /have changed/);
+  refuse([{ seq: 1, start: 5, who: ['self'] }], /Nothing was changed/);
+  refuse([{ seq: 1, start: 5, who: [7] }], /No such speaker/);
   refuse([{ seq: 0, start: 3, who: who(9, [0, 1, 7]) }], /No such speaker/);
   refuse([{ seq: 0, start: 3, who: who(9, [0, 1, 'new:x']) }], /No such speaker/);
   assert.equal(JSON.stringify(m), before);
@@ -113,7 +114,52 @@ test('words given to nobody leave every text, stay in the record, and come back'
   assert.deepEqual(texts(m), ['Did they win?', 'Yes 48 to 10.', 'Mine', 'And you?', 'That is right.']);
   assert.equal(m.silences, undefined);
   assert.ok(m.turns.some((t) => t.cluster === 1 && t.start === 9), JSON.stringify(m.turns));
-  assert.throws(() => assign(m, [{ seq: m.segments.find((s) => s.track === 'mic').id, start: 5, who: [1] }]), /have changed/, 'your own words are always yours');
+});
+
+test('words from the microphone go to somebody else, and words from the computer to the owner; the track stays', () => {
+  const m = meeting();
+  m.segments[1] = { ...line(1, 'Mine and hers', 5, 0.3, null), track: 'mic' };
+  m.whisper = { model: 'medium', task: 'translate' };
+  m.startedAt = '2026-12-20T10:00:00.000Z';
+  const turns = JSON.stringify(m.turns);
+  const done = assign(m, [{ seq: 1, start: 5, who: who(3, [1, 3, 1]) }]);
+  const mic = () => m.segments.filter((s) => s.track === 'mic').map((s) => [s.cluster, s.text, Boolean(s.moved)]);
+  assert.deepEqual(mic(), [[null, 'Mine', false], [1, 'and hers', true]]);
+  assert.deepEqual([done.moved, done.spans, done.quiet], [1, [], []], 'no voice is learned from another microphone');
+  assert.equal(JSON.stringify(m.turns), turns);
+  const shown = v2view.lines(m, { myName: 'Ann' });
+  assert.deepEqual(shown.filter((l) => l.track === 'mic').map((l) => [l.speaker, l.mine]), [['Ann', true], ['Speaker 2', false]]);
+  // Somebody who is heard at the microphone only.
+  const hers = m.segments.find((s) => s.text === 'and hers');
+  assert.deepEqual(assign(m, [{ seq: hers.id, start: hers.start, who: who(2, [0, 2, 'new:1']) }]).created, [2]);
+  assert.deepEqual([m.clusters[2].seconds, mic()[1][0]], [0, 2]);
+  // Silent and back, it is still hers; given back, it is the owner's as before.
+  const silent = (w) => { const s = m.segments.find((x) => x.text === 'and hers'); return assign(m, [{ seq: s.id, start: s.start, who: [w, w] }]); };
+  silent('silent');
+  silent('said');
+  assert.deepEqual([mic()[1], m.silences], [[2, 'and hers', true], undefined]);
+  silent('self');
+  assert.deepEqual(mic()[1], [null, 'and hers', false]);
+
+  const taken = assign(m, [{ seq: m.segments.find((s) => s.cluster === 1).id, start: 9, who: who(3, [0, 3, 'self']) }]);
+  const own = m.segments.find((s) => s.text === 'That is right.');
+  assert.deepEqual([own.track, own.mine, own.cluster, own.moved], ['system', true, null, true]);
+  assert.deepEqual([taken.spans, taken.quiet.length], [[], 1], 'it leaves the voice samples of whoever had it');
+  assert.ok(!m.turns.some((t) => t.cluster === 1));
+  assert.equal(v2view.lines(m, { myName: 'Ann' }).find((l) => l.text === 'That is right.').speakerKey, 'self');
+  assign(m, [{ seq: own.id, start: 9, who: who(3, [0, 3, 1]) }]);
+  const back = m.segments.find((s) => s.text === 'That is right.');
+  assert.deepEqual([back.cluster, back.mine, m.turns.some((t) => t.cluster === 1)], [1, undefined, true]);
+});
+
+test('words can be added to the microphone\'s track', () => {
+  const m = meeting();
+  const turns = JSON.stringify(m.turns);
+  const done = assign(m, [], [{ who: 'self', track: 'mic', words: [['Yes', 8, 8.4]] }, { who: 1, track: 'mic', words: [['Hi', 8.5, 8.7]] }]);
+  assert.deepEqual([done.added, done.spans], [2, []]);
+  assert.deepEqual(m.segments.filter((s) => s.added).map((s) => [s.track, s.cluster, s.text]), [['mic', null, 'Yes'], ['mic', 1, 'Hi']]);
+  assert.equal(JSON.stringify(m.turns), turns);
+  assert.throws(() => assign(m, [], [{ who: 'self', track: 'both', words: [['Yes', 8, 8.4]] }]), /no track/);
 });
 
 test('a new text is silent where the old one was', () => {

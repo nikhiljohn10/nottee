@@ -419,6 +419,7 @@ class Engine:
                 raise ValueError("Not a model name")
             spec = {k: body.get(k) for k in ("model", "computeType", "task", "language", "hints")}
             spec |= {
+                "track": "mic" if body.get("track") == "mic" else "system",
                 "dir": str(self.inside_data(body["dir"])),
                 "start": float(body["start"]),
                 "end": float(body["end"]),

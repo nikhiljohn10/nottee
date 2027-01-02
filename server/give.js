@@ -2,7 +2,9 @@
 // Who says which words. In the window the owner moves words from one speaker
 // to another (server/public/words.js) and saves all of it at once; here the
 // lines of the transcript are cut and given away accordingly. The words of the
-// transcript never change, and neither do the owner's own lines. Where Whisper
+// transcript never change, and a line stays on the track it was recorded on: words
+// from the microphone can be somebody else's, and words from the computer's sound
+// the owner's own (`mine`; see isMine() in v2view.js). Where Whisper
 // wrote nothing the owner can add words; such a line is marked `added`. Words can
 // also be given to nobody: such a line is `silent`, and nobody reads it any more
 // (server/v2view.js leaves it out), but it stays in the record and can be given
@@ -10,6 +12,8 @@
 //
 // Works on a meeting's record only; server/v2.js calls it, and lets the engine
 // follow with the voice samples (engine/nottee_engine/teach.py).
+
+const { isMine } = require('./v2view');
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
@@ -30,7 +34,7 @@ function words(meeting) {
   return (meeting.segments || []).map((seg) => {
     const pieces = piecesOf(seg);
     return {
-      seq: seg.id, start: seg.start, end: seg.end, origin: seg.added ? 'added' : seg.second ? 'second' : '', silent: Boolean(seg.silent), own: seg.track === 'mic', cluster: seg.track === 'mic' || seg.cluster == null ? null : seg.cluster,
+      seq: seg.id, start: seg.start, end: seg.end, origin: seg.added ? 'added' : seg.second ? 'second' : '', silent: Boolean(seg.silent), own: seg.track === 'mic', mine: isMine(seg), cluster: seg.cluster == null ? null : seg.cluster,
       words: pieces ? pieces.map((w) => [String(w.word).trim(), w.start, w.end]) : [[String((seg.review && seg.review.text) || seg.text || '').trim(), seg.start, seg.end]],
     };
   }).filter((line) => line.words[0][0]);
@@ -112,17 +116,27 @@ const nextGroup = (meeting) => Math.max(-1, ...Object.keys(meeting.clusters || {
 
 const CHANGED = 'The lines of this meeting have changed in the meantime. Close the editor and open it again.';
 
-// A line the owner added: { who, words: [[text, start, end], ...] }.
+// A line the owner added: { who, track, words: [[text, start, end], ...] }.
 function cleanAdded(one, total) {
   const said = Array.isArray(one && one.words) ? one.words : [];
   const list = said.map(([text, start, end]) => ({ word: ` ${String(text).replace(/\s+/g, ' ').trim()}`, start: round2(Number(start)), end: round2(Number(end)) }));
   const fine = list.length > 0 && list.length <= 400 && list.every((w, i) => w.word.length > 1 && w.word.length <= 200 && w.start >= 0 && w.end >= w.start && w.end <= total + 1 && (!i || w.start >= list[i - 1].start));
   if (!fine) throw fail(400, 'The words you added cannot be stored: their text or their times are not right.');
-  return { track: 'system', start: list[0].start, end: Math.max(...list.map((w) => w.end)), text: textOf(list), words: list, moved: true, added: true };
+  const track = one.track === undefined ? 'system' : one.track;
+  if (track !== 'mic' && track !== 'system') throw fail(400, 'The words you added name no track.');
+  return { track, start: list[0].start, end: Math.max(...list.map((w) => w.end)), text: textOf(list), words: list, moved: true, added: true };
+}
+
+// Who says a line, as `who` names them.
+const sayer = (seg) => (isMine(seg) ? 'self' : seg.cluster);
+function giveLine(seg, who) {
+  seg.cluster = who === 'self' ? null : who;
+  delete seg.mine;
+  if (who === 'self' && seg.track !== 'mic') seg.mine = true;
 }
 
 // `changes`: [{ seq, start, who }], one entry of `who` for each piece of the
-// line: a speaker group, 'new:<n>' for somebody new, 'silent' for nobody, 'said'
+// line: a speaker group, 'self' for the owner, 'new:<n>' for somebody new, 'silent' for nobody, 'said'
 // to give a silent word back to whoever had it, or null for "as it is".
 // `added`: lines the owner added, see cleanAdded().
 function assign(meeting, changes, added = []) {
@@ -130,6 +144,7 @@ function assign(meeting, changes, added = []) {
   const wanted = new Map();
   const fresh = new Set();
   const check = (who) => {
+    if (who === 'self') return;
     if (typeof who === 'string' && /^new:\d{1,2}$/.test(who)) fresh.add(who);
     else if (!Number.isInteger(who) || !(meeting.clusters || {})[String(who)]) throw fail(404, 'No such speaker in this meeting');
   };
@@ -140,14 +155,13 @@ function assign(meeting, changes, added = []) {
     if (!Array.isArray(change.who) || change.who.length !== (pieces ? pieces.length : 1)) throw fail(409, CHANGED);
     for (const who of change.who) {
       if (who === null || who === 'silent' || who === 'said') continue;
-      if (seg.track !== 'system') throw fail(409, CHANGED); // your own words are always yours
       check(who);
     }
     wanted.set(seg.id, { pieces, who: change.who });
   }
   const total = meeting.audio && meeting.audio.durationMs ? meeting.audio.durationMs / 1000 : 1e6;
-  const more = added.map((one) => { check(one && one.who); return { ...cleanAdded(one, total), cluster: one.who }; });
-  const stays = changes.every((c) => { const seg = meeting.segments.find((s) => s.id === c.seq); return c.who.every((w) => w === null || (w === 'silent' ? Boolean(seg.silent) : !seg.silent && (w === 'said' || w === seg.cluster))); });
+  const more = added.map((one) => { check(one && one.who); return { line: cleanAdded(one, total), who: one.who }; });
+  const stays = changes.every((c) => { const seg = meeting.segments.find((s) => s.id === c.seq); return c.who.every((w) => w === null || (w === 'silent' ? Boolean(seg.silent) : !seg.silent && (w === 'said' || w === sayer(seg)))); });
   if (stays && !more.length) throw fail(400, 'Nothing was changed.');
 
   // Nothing was changed up to here: from now on nothing can fail.
@@ -161,21 +175,30 @@ function assign(meeting, changes, added = []) {
   const quiet = [];
   const loud = [];
   let moved = 0;
-  for (const line of more) {
-    if (groups.has(line.cluster)) line.cluster = groups.get(line.cluster);
+  const taken = [];   // from the computer's sound to the owner: nobody else's voice
+  // The turns and the voice samples are those of the computer's sound. Words from
+  // the microphone change neither: another microphone makes another voice.
+  const follow = (part, who) => {
+    if (part.track !== 'system' || !(part.end > part.start)) return;
+    spans.push({ start: part.start, end: part.end, cluster: who === 'self' ? null : who });
+    if (who === 'self') taken.push({ start: part.start, end: part.end });
+  };
+  for (const { line, who } of more) {
+    giveLine(line, groups.has(who) ? groups.get(who) : who);
     line.id = Infinity;
-    if (line.end > line.start) spans.push({ start: line.start, end: line.end, cluster: line.cluster });
+    follow(line, sayer(line));
   }
-  meeting.segments = [...meeting.segments, ...more].flatMap((seg) => {
+  meeting.segments = [...meeting.segments, ...more.map((m) => m.line)].flatMap((seg) => {
     const own = wanted.get(seg.id);
     if (!own) return [seg];
     const was = Boolean(seg.silent);
-    const to = own.who.map((who) => ({ cluster: who === null || who === 'silent' || who === 'said' ? seg.cluster : groups.has(who) ? groups.get(who) : who, silent: who === null ? was : who === 'silent' }));
-    if (to.every((t) => t.cluster === seg.cluster && t.silent === was)) return [seg];
+    const before = sayer(seg);
+    const to = own.who.map((who) => ({ cluster: who === null || who === 'silent' || who === 'said' ? before : groups.has(who) ? groups.get(who) : who, silent: who === null ? was : who === 'silent' }));
+    if (to.every((t) => t.cluster === before && t.silent === was)) return [seg];
     const runs = [];
     to.forEach(({ cluster, silent }, i) => { const last = runs[runs.length - 1]; if (last && last.cluster === cluster && last.silent === silent) last.to = i + 1; else runs.push({ cluster, silent, from: i, to: i + 1 }); });
     return runs.map(({ cluster, silent, from, to: end }) => {
-      const part = { ...seg, cluster };
+      const part = { ...seg };
       if (own.pieces && runs.length > 1) {
         const mine = own.pieces.slice(from, end);
         Object.assign(part, { text: textOf(mine), words: mine, start: from === 0 ? seg.start : mine[0].start, end: end === own.pieces.length ? seg.end : mine[mine.length - 1].end });
@@ -186,31 +209,34 @@ function assign(meeting, changes, added = []) {
         (silent ? quiet : loud).push({ start: part.start, end: Math.max(part.end, part.start + 0.05), track: seg.track });
         if (silent) part.silent = true;
         else delete part.silent;
-        moved += 1;
-        if (seg.track === 'system' && part.end > part.start) spans.push({ start: part.start, end: part.end, cluster: silent ? null : cluster });
-        if (cluster === seg.cluster) return part;
-        moved -= 1;
-        spans.pop();
+        if (cluster === before) {
+          moved += 1;
+          if (!silent) follow(part, cluster);
+          else if (seg.track === 'system' && part.end > part.start) spans.push({ start: part.start, end: part.end, cluster: null });
+          return part;
+        }
       }
-      if (cluster === seg.cluster) return part;
+      if (cluster === before) return part;
+      giveLine(part, cluster);
       part.moved = true; // the owner's word, kept when the voices are sorted again
+      if (part.track === 'mic' && cluster === 'self' && !part.added) delete part.moved; // back where it was
       delete part.unsure;
       moved += 1;
-      if (part.end > part.start) spans.push({ start: part.start, end: part.end, cluster });
+      follow(part, cluster);
       return part;
     });
   }).sort((a, b) => a.start - b.start || (a.track < b.track ? -1 : a.track > b.track ? 1 : (a.id === b.id ? 0 : a.id - b.id))).map((s, i) => ({ ...s, id: i }));
   for (const span of [...quiet, ...loud]) meeting.silences = without(meeting.silences, span);
   meeting.silences = [...(meeting.silences || []), ...quiet].sort((a, b) => a.start - b.start);
   if (!meeting.silences.length) delete meeting.silences;
-  const before = meeting.turns || [];
-  meeting.turns = giveTurns(before, spans);
+  const turns = meeting.turns || [];
+  meeting.turns = giveTurns(turns, spans);
   for (const key of Object.keys(meeting.clusters)) {
     const group = meeting.clusters[key];
-    const change = seconds(meeting.turns, Number(key)) - seconds(before, Number(key));
+    const change = seconds(meeting.turns, Number(key)) - seconds(turns, Number(key));
     if (Math.abs(change) > 0.001) group.seconds = Math.max(0, Math.round(((group.seconds || 0) + change) * 10) / 10);
   }
-  return { moved, added: more.length, created: [...groups.values()], quiet: quiet.filter((s) => s.track === 'system').map(({ start, end }) => ({ start, end })), spans: spans.filter((s) => s.cluster != null).map((s) => ({ start: round2(s.start), end: round2(s.end), cluster: s.cluster })) };
+  return { moved, added: more.length, created: [...groups.values()], quiet: [...quiet.filter((s) => s.track === 'system'), ...taken].map(({ start, end }) => ({ start, end })), spans: spans.filter((s) => s.cluster != null).map((s) => ({ start: round2(s.start), end: round2(s.end), cluster: s.cluster })) };
 }
 
 // The changes that make a text silent exactly where `spans` say, for assign(). Of a
@@ -295,4 +321,4 @@ function keepSilent(meeting, parts) {
   if (meeting.segments) applySilences(meeting);
 }
 
-module.exports = { words, gaps, assign, applySilences, keepSilent, mute, unmute, newGroup, nextGroup };
+module.exports = { words, gaps, assign, giveLine, applySilences, keepSilent, mute, unmute, newGroup, nextGroup };

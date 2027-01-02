@@ -3,7 +3,8 @@
 // down to whoever said them; a word never moves sideways. Where somebody speaks
 // and Whisper wrote nothing, words can be added: from what a second listen heard,
 // or typed. Words can also be given to nobody: they are silent, stay in their
-// place, faint, and nobody else reads them. Nothing is stored before Save, which sends all of it at once
+// place, faint, and nobody else reads them. A word stays on the track it was recorded
+// on (`own`: the microphone), whoever said it. Nothing is stored before Save, which sends all of it at once
 // (server/give.js).
 //
 // It takes the place of the waveform in the reader. The words on the screen
@@ -14,6 +15,7 @@ import * as colors from './colors.js';
 
 const RULER = 22;
 const WAVE = 84;
+const BOTH = 112;            // ... with the microphone above the computer's sound
 const GAP = 8;
 const LABELS = 120;          // pixels for a second from which the words can be read
 const NARROW = 12;           // ... and the least and the most that is offered
@@ -87,7 +89,7 @@ function leave() {
   r.clearSelection();
 }
 
-const signature = (view) => view.lines.map((l) => `${l.seq}:${l.start}:${l.cluster}`).join();
+const signature = (view) => view.lines.map((l) => `${l.seq}:${l.start}:${l.mine ? 'own' : l.cluster}`).join();
 
 const changes = (s) => [[movedWords(s).length, 'moved'], [addedWords(s).length, 'added'], [hushedWords(s).length, 'silenced'], [backWords(s).length, 'given back']].filter(([n]) => n).map(([n, what], i) => `${i ? n : ctx.plural(n, 'word')} ${what}`).join(', ');
 
@@ -95,7 +97,7 @@ function take(lines, gaps) {
   const view = r.view();
   S.sign = signature(view);
   S.words = lines.flatMap((line) => line.words.map(([text, a, b], i) => {
-    const lane = line.own ? 'own' : line.cluster == null ? 'none' : `c:${line.cluster}`;
+    const lane = line.mine ? 'own' : line.cluster == null ? 'none' : `c:${line.cluster}`;
     return { seq: line.seq, first: line.start, last: line.end, i, text, a, b: Math.max(a, b), own: line.own, origin: line.origin, was: lane, lane, silent: line.silent, wasSilent: line.silent };
   })).sort((x, y) => x.a - y.a || x.b - y.b);
   S.gaps = gaps;
@@ -110,7 +112,7 @@ function forget() {
   S.sel.clear();
   S.span = null;
   S.anchor = -1;
-  S.spoken = -1;
+  S.spoken = [-1, -1];
   for (const nodes of [S.nodes, S.gapNodes]) {
     for (const node of nodes.values()) node.remove();
     nodes.clear();
@@ -127,7 +129,7 @@ function forget() {
 function lanesNow() {
   const view = r.view();
   const lanes = [];
-  if (S.words.some((w) => w.own)) lanes.push({ key: 'own', name: view.selfName || 'You', color: colors.self(), own: true });
+  if (hasMic() || S.words.some((w) => w.lane === 'own' || w.was === 'own')) lanes.push({ key: 'own', name: view.selfName || 'You', color: colors.self(), own: true });
   for (const c of view.clusters) lanes.push({ key: `c:${c.id}`, name: c.name, color: r.clusterColor(view, c), cluster: c.id });
   if (S.words.some((w) => w.was === 'none')) lanes.push({ key: 'none', name: 'Nobody yet', color: '#888888' });
   const used = new Set(S.words.map((w) => w.lane));
@@ -138,12 +140,20 @@ function lanesNow() {
     const key = `new:${i}`;
     lanes.push({ key, name: used.has(key) ? `New speaker${most > 1 && i > 1 ? ` ${i}` : ''}` : 'New speaker', color: colors.speaker(view.clusters.length + i - 1), fresh: true, empty: !used.has(key) });
   }
+  // `digit`: the key that gives words to this track; '' when the keys have run out.
   let key = 0;
-  for (const lane of lanes) if (!lane.own && lane.key !== 'none') { key += 1; lane.digit = key <= 9 ? key : 0; }
+  for (const lane of lanes) {
+    if (lane.own) lane.digit = '0';
+    else if (lane.key !== 'none') { key += 1; lane.digit = key <= 9 ? String(key) : ''; }
+  }
   return lanes;
 }
 
-const laneTop = (index) => RULER + WAVE + GAP + index * S.high;
+// The microphone has a sound of its own in the picture, above that of the computer.
+const hasMic = () => Boolean((r.view().audio || {}).mic);
+const hasBoth = () => { const { peaks } = r.reader; return Boolean(hasMic() && peaks && peaks.mic && peaks.mic.length && peaks.system && peaks.system.length); };
+const waveHigh = () => (hasBoth() ? BOTH : WAVE);
+const laneTop = (index) => RULER + waveHigh() + GAP + index * S.high;
 const laneOf = (word) => S.lanes.findIndex((l) => l.key === word.lane);
 // The text on a colour, light or dark, whichever can be read.
 function onColor(hex) {
@@ -166,10 +176,13 @@ function paintLanes() {
     return el('div', { class: `we-name${lane.fresh && lane.empty ? ' empty' : ''}${on ? ' on' : ''}`, 'data-lane': lane.key, style: { top: `${laneTop(i)}px`, height: `${S.high}px`, '--c': lane.color } },
       el('button', { class: 'we-hear', type: 'button', disabled: !S.words.some((w) => w.lane === lane.key && !w.silent), 'aria-pressed': String(on), title: on ? 'Hear everybody again' : `Hear only ${name}: playing skips everything else`, onclick: () => hearOnly(lane.key) },
         el('span', { class: 'we-swatch' }), el('span', { class: 'we-label', text: lane.name })),
-      lane.digit !== undefined ? el('button', { class: 'we-give', type: 'button', title: `Give the selected words to ${lane.fresh && lane.empty ? 'a new speaker' : name}${lane.digit ? ` (${lane.digit})` : ''}`, 'aria-label': `Give the selected words to ${name}`, text: lane.digit ? String(lane.digit) : '•', onclick: () => { moveTo(lane.key); S.stage.focus({ preventScroll: true }); } })
-        : lane.own && el('span', { class: 'we-lock', 'aria-hidden': 'true', text: 'yours' }));
+      lane.digit !== undefined && el('button', { class: 'we-give', type: 'button', title: `Give the selected words to ${lane.fresh && lane.empty ? 'a new speaker' : name}${lane.digit ? ` (${lane.digit})` : ''}`, 'aria-label': `Give the selected words to ${name}`, text: lane.digit || '•', onclick: () => { moveTo(lane.key); S.stage.focus({ preventScroll: true }); } }));
   }));
-  S.rows.replaceChildren(...S.lanes.map((lane, i) => el('div', { class: `we-row${lane.own ? ' own' : ''}${lane.fresh && lane.empty ? ' empty' : ''}`, 'data-lane': lane.key, style: { top: `${laneTop(i)}px`, height: `${S.high}px`, '--c': lane.color } })));
+  if (hasBoth()) {
+    const half = waveHigh() / 2;
+    S.names.append(...[['Microphone', 'What your microphone heard. Drag here to select its words only.'], ['Computer', 'What the computer played: the others. Drag here to select its words only.']].map(([text, title], i) => el('span', { class: 'we-source', title, style: { top: `${RULER + i * half}px`, height: `${half}px` }, text })));
+  }
+  S.rows.replaceChildren(...S.lanes.map((lane, i) => el('div', { class: `we-row${lane.fresh && lane.empty ? ' empty' : ''}`, 'data-lane': lane.key, style: { top: `${laneTop(i)}px`, height: `${S.high}px`, '--c': lane.color } })));
   S.stage.classList.toggle('alone', Boolean(S.solo));
   const tall = laneTop(S.lanes.length) + 6;
   S.stage.style.height = `${tall}px`;
@@ -193,6 +206,7 @@ function hearOnly(key) {
 // words of one line belong together: Whisper gives many of them no time.
 function soloSpans() {
   if (S.spans) return S.spans;
+  // Of every line, and so of one track only.
   const out = [];
   const lines = new Map();
   for (const w of S.words) if (!w.silent) { const key = `${w.seq}:${w.added || ''}`; if (!lines.has(key)) lines.set(key, []); lines.get(key).push(w); }
@@ -203,14 +217,14 @@ function soloSpans() {
     let run = null;
     for (const w of list) {
       if (w.lane !== S.solo) { run = null; continue; }
-      if (!run) { run = { a: w.i === 0 && !w.added ? Math.min(w.first, w.a) : w.a, b: w.b }; out.push(run); }
+      if (!run) { run = { a: w.i === 0 && !w.added ? Math.min(w.first, w.a) : w.a, b: w.b, track: w.own ? 'mic' : 'system' }; out.push(run); }
       run.b = Math.max(run.b, w.b, w.last && w.i === whole.get(w.seq) ? w.last : 0);
     }
   }
   out.sort((a, b) => a.a - b.a);
   S.spans = [];
   for (const one of out) {
-    const last = S.spans[S.spans.length - 1];
+    const last = S.spans.findLast((s) => s.track === one.track);
     if (last && one.a <= last.b + 0.4) last.b = Math.max(last.b, one.b);
     else S.spans.push({ ...one });
   }
@@ -220,7 +234,12 @@ function soloSpans() {
 const alone = (id) => (S && S.id === id && S.solo ? S : null);
 // For the reader while it plays: which track is heard, and where to jump to when
 // that speaker is silent now (null: play on).
-export const soloTrack = (id) => (alone(id) ? (S.solo === 'own' ? 'mic' : 'system') : '');
+export function soloTrack(id, now) {
+  if (!alone(id)) return '';
+  const spans = soloSpans();
+  const here = new Set(spans.filter((s) => now >= s.a - 0.12 && now < s.b + 0.15).map((s) => s.track));
+  return here.size === 2 ? 'both' : [...here][0] || (spans[0] || {}).track || 'both';
+}
 export function skipTo(id, now) {
   if (!alone(id)) return null;
   const spans = soloSpans();
@@ -324,7 +343,14 @@ function measure() {
     S.fontMeasured = S.font;
   }
   const { pps } = S;
-  const mine = labels ? S.words.filter((w) => !w.own) : [];
+  // What was said at the same time on the other track takes no room from a word.
+  if (labels) for (const own of [false, true]) lay(S.words.filter((w) => w.own === own), pps);
+  else for (const w of S.words) Object.assign(w, { x: w.a * pps, w: Math.max(2, (w.b - w.a) * pps - 1), fit: 1 });
+  S.measured = pps;
+  S.stage.classList.toggle('far', !labels);
+}
+
+function lay(mine, pps) {
   let limit = Infinity;
   for (let i = mine.length - 1; i >= 0; i -= 1) {
     const w = mine[i];
@@ -341,14 +367,6 @@ function measure() {
     w.fit = Math.min(1, (w.w - 4) / w.text$);
     end = w.x + w.w;
   });
-  for (const w of S.words) {
-    if (labels && !w.own) continue;
-    w.x = w.a * pps;
-    w.w = Math.max(2, (w.b - w.a) * pps - 1);
-    w.fit = 1;
-  }
-  S.measured = pps;
-  S.stage.classList.toggle('far', !labels);
 }
 
 function layout() {
@@ -363,7 +381,7 @@ function layout() {
     S.wanted = null;
     // Nobody speaks at the playhead: begin where somebody does.
     const half = S.wide / S.pps / 2;
-    const mine = S.words.filter((w) => !w.own);
+    const mine = S.words.some((w) => !w.own) ? S.words.filter((w) => !w.own) : S.words;
     if (!span && mine.length && !mine.some((w) => w.b > at - half && w.a < at + half)) at = (mine.find((w) => w.a > at) || mine[mine.length - 1]).a + half * 0.8;
     if (span) S.pps = clamp((S.wide * 0.7) / Math.max(0.5, span.b - span.a), LABELS, START * 1.4);
     S.left = clamp(at - S.wide / S.pps / 2, 0, lastLeft());
@@ -397,7 +415,7 @@ function place(all) {
     let node = S.nodes.get(i);
     const made = !node;
     if (made) {
-      node = el('span', { class: `we-word${w.own ? ' own' : ''}`, 'data-word': String(i) }, el('span', { text: w.text }));
+      node = el('span', { class: `we-word${w.own ? ' mic' : ''}`, 'data-word': String(i) }, el('span', { text: w.text }));
       S.nodes.set(i, node);
       S.layer.append(node);
       dress(i, node);
@@ -455,14 +473,19 @@ function dress(i, node = S.nodes.get(i)) {
   node.classList.toggle('aside', Boolean(S.solo) && w.lane !== S.solo);
   node.classList.toggle('found', w.origin === 'second');
   node.classList.toggle('typed', Boolean(w.added) || w.origin === 'added');
+  // Said at a microphone that is not theirs.
+  const other = w.lane !== 'none' && w.own !== (w.lane === 'own');
+  node.classList.toggle('other', other);
   node.title = w.silent ? 'Silent: not in the transcript. Give it to a speaker, or press Silence again, to bring it back.' : '';
   if (!w.silent && (w.added || w.origin)) node.title = w.added || w.origin === 'added' ? 'You added this.' : 'Heard in the second pass.';
+  if (!node.title && other) node.title = w.own ? 'From your microphone.' : 'From the computer\'s sound.';
 }
 
 /* ---------- drawing the sound ---------- */
 
 function paint() {
-  const high = RULER + WAVE;
+  const wave = waveHigh();
+  const high = RULER + wave;
   const g = r.sizeCanvas(S.canvas, S.wide, high);
   const style = getComputedStyle(document.documentElement);
   const color = (name) => style.getPropertyValue(name).trim();
@@ -476,7 +499,8 @@ function paint() {
     g.fillStyle = action;
     g.globalAlpha = 0.16;
     g.beginPath();
-    g.roundRect(x0 - 2, RULER + 2, Math.max(3, x1 - x0) + 4, WAVE - 2, 6);
+    const half = hasBoth() && sel.track ? wave / 2 : wave;
+    g.roundRect(x0 - 2, RULER + 2 + (sel.track === 'system' ? wave - half : 0), Math.max(3, x1 - x0) + 4, half - 2, 6);
     g.fill();
     g.globalAlpha = 1;
   }
@@ -493,8 +517,20 @@ function paint() {
   }
 
   const { peaks } = r.reader;
-  const data = peaks && (peaks.system && peaks.system.length ? peaks.system : peaks.mic);
-  if (!data || !data.length) return;
+  const has = ['mic', 'system'].filter((t) => peaks && peaks[t] && peaks[t].length);
+  // Without the microphone's sound, or with it alone, there is one picture.
+  const rows = hasBoth() ? has : has.slice(-1);
+  rows.forEach((track, i) => bars(g, track, rows.length > 1, RULER + (wave / rows.length) * (i + 0.5) + 1, wave / rows.length, faint));
+  paintOver();
+  headline();
+}
+
+// The sound of one track, in the colours of who speaks on it.
+function bars(g, track, one, middle, tall$, faint) {
+  const { peaks } = r.reader;
+  const data = peaks[track];
+  const span = S.wide / S.pps;
+  const words = one ? S.words.filter((w) => w.own === (track === 'mic')) : S.words;
   // A bar belongs to a moment, not to a place on the screen: so it moves with
   // the sound and does not flicker.
   const each = BAR / S.pps;
@@ -505,15 +541,14 @@ function paint() {
     const part = (1 - Math.cos((at - i) * Math.PI)) / 2;
     return (data[i] || 0) * (1 - part) + (data[i + 1] || 0) * part;
   };
-  const middle = RULER + WAVE / 2 + 1;
-  let w = firstAt(S.left - 1);
+  let w = firstAt(S.left - 1, words);
   for (let k = Math.floor(S.left / each); k * each < S.left + span; k += 1) {
     const t = k * each;
-    while (w < S.words.length - 1 && (S.words[w].own || S.words[w].b < t) && S.words[w + 1].a <= t) w += 1;
-    const word = S.words[w];
-    const said = word && !word.own && !word.silent && t + each > word.a && t < word.b + 0.04;
+    while (w < words.length - 1 && words[w].b < t && words[w + 1].a <= t) w += 1;
+    const word = words[w];
+    const said = word && !word.silent && t + each > word.a && t < word.b + 0.04;
     const lane = said && (!S.solo || word.lane === S.solo) && S.lanes[laneOf(word)];
-    const tall = Math.max(2, Math.sqrt(level(t) / 255) * (WAVE - 14));
+    const tall = Math.max(2, Math.sqrt(level(t) / 255) * (tall$ - (one ? 8 : 14)));
     g.fillStyle = lane ? lane.color : faint;
     g.globalAlpha = lane ? 1 : 0.35;
     g.beginPath();
@@ -521,14 +556,12 @@ function paint() {
     g.fill();
   }
   g.globalAlpha = 1;
-  paintOver();
-  headline();
 }
 
-function firstAt(t) {
+function firstAt(t, words) {
   let low = 0;
-  let high = S.words.length;
-  while (low < high) { const mid = (low + high) >> 1; if (S.words[mid].a < t) low = mid + 1; else high = mid; }
+  let high = words.length;
+  while (low < high) { const mid = (low + high) >> 1; if (words[mid].a < t) low = mid + 1; else high = mid; }
   return Math.max(0, low - 1);
 }
 
@@ -545,17 +578,17 @@ function paintOver() {
   if (!S.overBars || S.overBars.key !== key) {
     const bars = document.createElement('canvas');
     const b = r.sizeCanvas(bars, wide, high);
-    const data = peaks && (peaks.system && peaks.system.length ? peaks.system : peaks.mic);
+    const all = ['system', 'mic'].map((k) => peaks && peaks[k]).filter((d) => d && d.length);
     const count = Math.floor(wide / 3);
     const color = new Array(count).fill('');
-    for (const w of S.words) {
-      if (w.own) continue;
+    // Where two talk at once, the colour is that of the computer's sound.
+    for (const w of [...S.words.filter((x) => !x.own), ...S.words.filter((x) => x.own)]) {
       const lane = S.lanes[laneOf(w)];
-      for (let i = Math.floor((w.a / total) * count); i <= (w.b / total) * count && i < count; i += 1) color[i] = lane ? lane.color : '';
+      for (let i = Math.floor((w.a / total) * count); i <= (w.b / total) * count && i < count; i += 1) if (!w.own || !color[i]) color[i] = lane ? lane.color : '';
     }
     for (let i = 0; i < count; i += 1) {
       let most = 0;
-      if (data) for (let k = Math.floor((i / count) * total * peaks.perSecond); k < ((i + 1) / count) * total * peaks.perSecond && k < data.length; k += 1) most = Math.max(most, data[k]);
+      for (const data of all) for (let k = Math.floor((i / count) * total * peaks.perSecond); k < ((i + 1) / count) * total * peaks.perSecond && k < data.length; k += 1) most = Math.max(most, data[k]);
       const tall = Math.max(2, Math.sqrt(most / 255) * (high - 10));
       b.fillStyle = color[i] || style.getPropertyValue('--muted').trim();
       b.globalAlpha = color[i] ? 0.8 : 0.3;
@@ -650,14 +683,15 @@ export function playhead(t) {
   if (!shown()) return;
   S.play = t;
   headline();
-  const at = S.words.findIndex((w) => t >= w.a - 0.02 && t < w.b && !w.own);
-  if (at !== S.spoken) {
-    const was = S.nodes.get(S.spoken);
-    if (was) was.classList.remove('now');
-    S.spoken = at;
-  }
-  const node = S.nodes.get(at);
-  if (node) node.classList.toggle('now', r.reader.playing);
+  // Two can talk at once: one of each track.
+  S.spoken = [false, true].map((own, k) => {
+    const at = S.words.findIndex((w) => t >= w.a - 0.02 && t < w.b && w.own === own);
+    const was = S.nodes.get(S.spoken[k]);
+    if (was && at !== S.spoken[k]) was.classList.remove('now');
+    const node = S.nodes.get(at);
+    if (node) node.classList.toggle('now', r.reader.playing);
+    return at;
+  });
   if (!r.reader.playing || S.drag) return;
   const x = xOf(t);
   if ((x > S.wide * 0.82 || x < 0) && !S.aim) go({ left: t - (S.wide / S.pps) * 0.18 });
@@ -682,11 +716,13 @@ function overDown(event) {
 const inTime = (w, a, b) => { const middle = (w.a + w.b) / 2; return middle >= a && middle <= b; };
 function selected() {
   let [a, b] = [Infinity, -Infinity];
-  for (const i of S.sel) { a = Math.min(a, S.words[i].a); b = Math.max(b, S.words[i].b); }
-  return b > -Infinity ? { a, b: Math.max(b, a + 0.12) } : S.span;
+  const tracks = new Set();
+  for (const i of S.sel) { a = Math.min(a, S.words[i].a); b = Math.max(b, S.words[i].b); tracks.add(S.words[i].own ? 'mic' : 'system'); }
+  return b > -Infinity ? { a, b: Math.max(b, a + 0.12), track: tracks.size === 1 ? [...tracks][0] : '' } : S.span;
 }
 
-// `span`: the part of the recording that was dragged over, also without words in it.
+// `span`: the part of the recording that was dragged over, also without words in it,
+// and on which track's sound ('' for both).
 function select(list, span = null) {
   const next = new Set(list);
   const touched = [...S.sel, ...next].filter((i) => S.sel.has(i) !== next.has(i));
@@ -739,12 +775,9 @@ function tell() {
 
 function moveTo(key) {
   const lane = S.lanes.find((l) => l.key === key);
-  if (!lane || lane.own || lane.key === 'none' || S.busy) return;
+  if (!lane || lane.key === 'none' || S.busy) return;
   if (!S.sel.size) { ctx.toast('Select the words first: drag across them.'); return; }
-  // Your own words are always yours.
-  const theirs = [...S.sel].map((i) => S.words[i]).filter((w) => !w.own);
-  if (!theirs.length) { ctx.toast('These are your own words, from your microphone. They can be silenced, but not given to somebody else.'); return; }
-  const moves = theirs.filter((w) => w.lane !== key || w.silent).map((w) => [w, { lane: w.lane, silent: w.silent }, { lane: key, silent: false }]);
+  const moves = [...S.sel].map((i) => S.words[i]).filter((w) => w.lane !== key || w.silent).map((w) => [w, { lane: w.lane, silent: w.silent }, { lane: key, silent: false }]);
   if (!moves.length) return;
   S.undo.push({ moves });
   S.redo = [];
@@ -810,7 +843,7 @@ function down(event) {
   const word = i >= 0;
   if (word && event.shiftKey && S.anchor >= 0) { select(between(S.anchor, i)); paint(); return; }
   if (word && (event.ctrlKey || event.metaKey)) { const next = new Set(S.sel); if (!next.delete(i)) next.add(i); S.anchor = i; select(next); paint(); return; }
-  S.drag = { kind: '', i: word ? i : -1, x0: event.clientX, y0: event.clientY, x: event.clientX, t: timeAt(event.clientX), gap: gapAt(event.target), dy: 0, edge: 0 };
+  S.drag = { kind: '', i: word ? i : -1, x0: event.clientX, y0: event.clientY, x: event.clientX, t: timeAt(event.clientX), track: soundAt(event.clientY), gap: gapAt(event.target), dy: 0, edge: 0 };
   S.stage.setPointerCapture(event.pointerId);
   S.stage.addEventListener('pointermove', drag);
   S.stage.addEventListener('pointerup', up);
@@ -852,8 +885,14 @@ function drag(event) {
   if (d.edge && !S.frame) { S.then = window.performance.now(); S.frame = requestAnimationFrame(run); }
 }
 
+// Which sound is at this height of the picture: a drag there takes its words only.
+function soundAt(clientY) {
+  const y = clientY - S.stage.getBoundingClientRect().top - RULER;
+  return !hasBoth() || y < 0 || y >= BOTH ? '' : y < BOTH / 2 ? 'mic' : 'system';
+}
+
 // From where the drag began to here: the words of that track, or from the
-// waveform everybody's.
+// waveform everybody's whose sound it is.
 function range(clientX) {
   const d = S.drag;
   const box = S.canvas.getBoundingClientRect();
@@ -866,7 +905,7 @@ function range(clientX) {
   } else {
     const t = timeAt(clientX);
     const [a, b] = [Math.min(d.t, t), Math.max(d.t, t)];
-    select(S.words.map((w, i) => i).filter((i) => inTime(S.words[i], a, b)), b - a > 0.05 ? { a, b } : null);
+    select(S.words.map((w, i) => i).filter((i) => inTime(S.words[i], a, b) && (!d.track || S.words[i].own === (d.track === 'mic'))), b - a > 0.05 ? { a, b, track: d.track } : null);
     S.anchor = Math.min(...S.sel);
     if (!S.sel.size) S.anchor = -1;
   }
@@ -875,7 +914,7 @@ function range(clientX) {
 const laneAt = (clientY) => {
   const y = clientY - S.stage.getBoundingClientRect().top;
   const lane = S.lanes[Math.floor((y - laneTop(0)) / S.high)];
-  return lane && !lane.own && lane.key !== 'none' ? lane.key : '';
+  return lane && lane.key !== 'none' ? lane.key : '';
 };
 
 function up(event) {
@@ -927,7 +966,7 @@ const gapAt = (target) => { const node = target.closest('.we-gap'); return node 
 
 function openGap(gap) {
   S.anchor = -1;
-  select([], { a: gap.start, b: gap.end });
+  select([], { a: gap.start, b: gap.end, track: 'system' });
   r.seek(gap.start, false);
   compose(gap);
 }
@@ -948,11 +987,12 @@ function compose(gap = null) {
   const sel = selected();
   if (!sel || S.busy) { if (!sel) ctx.toast('Drag over the part of the waveform where something is missing.'); return; }
   if (!gap && S.add && S.add.a === sel.a && S.add.b === sel.b) { S.compose.querySelector('input').focus({ preventScroll: true }); return; }
-  const known = gap || openGaps().find((g) => Math.min(g.end, sel.b) - Math.max(g.start, sel.a) > (g.end - g.start) / 2) || null;
+  const mic = sel.track === 'mic';
+  const known = gap || (mic ? null : openGaps().find((g) => Math.min(g.end, sel.b) - Math.max(g.start, sel.a) > (g.end - g.start) / 2)) || null;
   // Who speaks: by the voice where that is known, else whoever spoke last.
-  const before = S.words.filter((w) => !w.own && w.lane !== 'none' && w.a <= sel.a).at(-1);
-  const lane = known && S.lanes.some((l) => l.key === `c:${known.cluster}`) ? `c:${known.cluster}` : before ? before.lane : (S.lanes.find((l) => l.digit) || {}).key;
-  S.add = { gap: known, a: sel.a, b: sel.b, lane, text: '', busy: '', note: '', options: (known ? known.options : []).map((o) => ({ ...o, by: ['second pass'] })) };
+  const before = S.words.filter((w) => w.lane !== 'own' && w.lane !== 'none' && w.a <= sel.a).at(-1);
+  const lane = known && S.lanes.some((l) => l.key === `c:${known.cluster}`) ? `c:${known.cluster}` : mic ? 'own' : before ? before.lane : (S.lanes.find((l) => l.digit && !l.own) || S.lanes[0]).key;
+  S.add = { gap: known, a: sel.a, b: sel.b, track: known ? 'system' : sel.track, lane, text: '', busy: '', note: '', options: (known ? known.options : []).map((o) => ({ ...o, by: ['second pass'] })) };
   if (S.add.options.length) S.add.note = S.add.options.length > 1 ? 'Two listens heard different things here. Play it before you choose.' : 'Heard once only. Play it before you add it.';
   drawCompose();
   paint();
@@ -984,7 +1024,7 @@ function drawCompose() {
   });
   S.compose.replaceChildren(...[
     el('div', { class: 'we-add-head' },
-      el('strong', { text: `Words from ${r.fine(add.a)} to ${r.fine(add.b)}` }),
+      el('strong', { text: `Words from ${r.fine(add.a)} to ${r.fine(add.b)}${hasBoth() ? soundOf(add) === 'mic' ? ', your microphone' : ', computer\'s sound' : ''}` }),
       el('button', { class: 'btn small', type: 'button', text: 'Play it', title: 'Plays this part', onclick: () => { r.reader.sel = { a: add.a, b: add.b }; r.stopPlayback(); r.seek(add.a, true); } }),
       el('button', { class: 'btn small', type: 'button', id: 'we-listen', text: add.busy ? 'Listening…' : 'Listen again', title: 'Whisper hears only this part once more', disabled: Boolean(add.busy), onclick: listenAgain }),
       el('button', { class: 'linkish small we-shut', type: 'button', text: 'Close', onclick: shut })),
@@ -996,6 +1036,9 @@ function drawCompose() {
   ].filter(Boolean));
   if (focused) input.focus({ preventScroll: true });
 }
+
+// Whose sound the added words are in: what was dragged over, else by who says them.
+const soundOf = (add) => add.track || (add.lane === 'own' || !(r.view().audio || {}).system ? 'mic' : 'system');
 
 // Every model on this computer hears the part, the one that wrote this text first.
 async function listenAgain() {
@@ -1011,7 +1054,7 @@ async function listenAgain() {
     add.busy = `Whisper ${model} is listening to this part${models.length > 1 ? ` (${i + 1} of ${models.length})` : ''}. Loading it takes a few seconds.`;
     if (here()) drawCompose();
     try {
-      const answer = await ctx.api(`/api/v2/meetings/${state.id}/listen`, { method: 'POST', body: { start: add.a, end: add.b, model } });
+      const answer = await ctx.api(`/api/v2/meetings/${state.id}/listen`, { method: 'POST', body: { start: add.a, end: add.b, model, track: soundOf(add) } });
       for (const option of answer.options) {
         heard += 1;
         const known = add.options.find((o) => same(o.text, option.text));
@@ -1048,7 +1091,7 @@ function addWords() {
   const option = add.options.find((o) => o.text === text);
   const words = option ? option.words.map((w) => [w.word.trim(), w.start, w.end]) : spread(text, add.a, add.b);
   S.groups += 1;
-  const list = words.map(([word, a, b], i) => ({ seq: null, first: 0, i, text: word, a, b: Math.max(a, b), own: false, added: S.groups, was: null, lane: add.lane }));
+  const list = words.map(([word, a, b], i) => ({ seq: null, first: 0, i, text: word, a, b: Math.max(a, b), own: soundOf(add) === 'mic', added: S.groups, was: null, lane: add.lane }));
   S.undo.push({ add: list });
   S.redo = [];
   S.add = null;
@@ -1060,9 +1103,11 @@ function addWords() {
 /* ---------- keys and the menu ---------- */
 
 function choose(by, more) {
-  const mine = S.words.map((w, i) => i).filter((i) => !S.words[i].own);
-  if (!mine.length) return;
   const list = [...S.sel].sort((a, b) => a - b);
+  // Along the words of one sound: the one of the word that is selected.
+  const own = list.length ? S.words[S.anchor >= 0 ? S.anchor : list[0]].own : !S.words.some((w) => !w.own);
+  const mine = S.words.map((w, i) => i).filter((i) => S.words[i].own === own);
+  if (!mine.length) return;
   if (!list.length) { const at = mine.find((i) => S.words[i].b >= S.play) ?? mine[mine.length - 1]; S.anchor = at; S.tip = at; select([at]); show(at); return; }
   if (S.anchor < 0) S.anchor = list[0];
   // With Shift the end that is not the anchor moves.
@@ -1113,7 +1158,7 @@ export function key(event) {
   if (k === 'g') return done(nextGap);
   if (k === '+' || k === '=') return done(() => zoom(1.6));
   if (k === '-') return done(() => zoom(1 / 1.6));
-  if (/^[1-9]$/.test(k)) { const lane = S.lanes.find((l) => l.digit === Number(k)); return done(lane && (() => { if (S.add && !S.sel.size) { S.add.lane = lane.key; drawCompose(); } else moveTo(lane.key); })); }
+  if (/^[0-9]$/.test(k)) { const lane = S.lanes.find((l) => l.digit === k); return done(lane && (() => { if (S.add && !S.sel.size) { S.add.lane = lane.key; drawCompose(); } else moveTo(lane.key); })); }
   if (k === 'ArrowLeft' || k === 'ArrowRight') return done(() => choose(k === 'ArrowRight' ? 1 : -1, event.shiftKey));
   if (k === 'ArrowUp' || k === 'ArrowDown') return done(() => up1(k === 'ArrowDown' ? 1 : -1));
   // Keys that belong to the trim, which is not on the screen now.
@@ -1131,7 +1176,7 @@ export function menuAt(target) {
     { text: 'Play it', key: 'Space', off: some, run: () => { if (!r.reader.playing) playSelected(); } },
     { text: 'Play it in a loop', key: 'Shift+Space', off: some, run: r.loopSelection },
     '-',
-    ...S.lanes.filter((l) => l.digit !== undefined).map((l) => ({ text: l.fresh && l.empty ? 'Said by somebody new' : `Said by ${l.name}`, key: l.digit ? String(l.digit) : '', off: some, checked: Boolean(all.length) && all.every((k) => k === l.key), run: () => moveTo(l.key) })),
+    ...S.lanes.filter((l) => l.digit !== undefined).map((l) => ({ text: l.own ? 'Said by you' : l.fresh && l.empty ? 'Said by somebody new' : `Said by ${l.name}`, key: l.digit, off: some, checked: Boolean(all.length) && all.every((k) => k === l.key), run: () => moveTo(l.key) })),
     { text: S.sel.size && [...S.sel].every((i) => S.words[i].silent) ? 'Not silent' : 'Silence: said by nobody', key: 'Delete', off: some, run: silence },
     '-',
     { text: 'Add words here…', key: 'A', off: selected() ? '' : 'Drag over a part of the waveform first.', run: () => compose() },
@@ -1150,7 +1195,7 @@ export function menuAt(target) {
 async function save() {
   const state = S;
   if (state.busy || !dirty(state)) return;
-  const whoOf = (lane) => (lane.startsWith('c:') ? Number(lane.slice(2)) : lane);
+  const whoOf = (lane) => (lane.startsWith('c:') ? Number(lane.slice(2)) : lane === 'own' ? 'self' : lane);
   const lines = new Map();
   for (const w of state.words) if (!w.added && changed(w)) lines.set(w.seq, null);
   for (const seq of lines.keys()) {
@@ -1162,14 +1207,14 @@ async function save() {
   for (const w of addedWords(state).sort((a, b) => a.added - b.added || a.i - b.i)) {
     const last = added.at(-1);
     if (last && last.group === w.added && last.who === whoOf(w.lane)) last.words.push([w.text, w.a, w.b]);
-    else added.push({ group: w.added, who: whoOf(w.lane), words: [[w.text, w.a, w.b]] });
+    else added.push({ group: w.added, who: whoOf(w.lane), track: w.own ? 'mic' : 'system', words: [[w.text, w.a, w.b]] });
   }
   const said = changes(state);
   r.stopPlayback();
   state.busy = true;
   tell();
   try {
-    const answer = await ctx.api(`/api/v2/meetings/${state.id}/words`, { method: 'POST', body: { lines: [...lines.values()], added: added.map(({ who, words }) => ({ who, words })) } });
+    const answer = await ctx.api(`/api/v2/meetings/${state.id}/words`, { method: 'POST', body: { lines: [...lines.values()], added: added.map(({ who, track, words }) => ({ who, track, words })) } });
     state.busy = false;
     const here = S === state && r.reader.id === state.id;
     if (S === state) leave(); else { state.sizes.disconnect(); open.delete(state.id); }

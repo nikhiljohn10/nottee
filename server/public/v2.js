@@ -504,7 +504,7 @@ export async function renderReader(id, focusSeq, keepPosition = false) {
 }
 
 function colorOf(view, line) {
-  if (line.track === 'mic') return colors.self();
+  if (line.mine) return colors.self();
   if (line.personId) {
     const person = view.people.find((p) => p.id === line.personId);
     if (person) return colors.person(person.color);
@@ -537,7 +537,7 @@ async function silenceSpeaker(cluster) {
   const who = view.clusters.find((c) => c.id === cluster);
   try {
     const { lines } = await ctx.api(`/api/v2/meetings/${id}/words`);
-    const mine = lines.filter((l) => l.cluster === cluster && !l.silent && !l.own);
+    const mine = lines.filter((l) => l.cluster === cluster && !l.silent);
     if (!mine.length) { ctx.toast('No line is left of this speaker.'); return; }
     await ctx.api(`/api/v2/meetings/${id}/words`, { method: 'POST', body: { lines: mine.map((l) => ({ seq: l.seq, start: l.start, who: l.words.map(() => 'silent') })), added: [] } });
     if (reader.id !== id) return;
@@ -634,7 +634,7 @@ function buildReader(view) {
   if (hasAudio) below.push(el('div', { class: 'wave-now', id: 'wave-now', 'aria-live': 'off' }));
   if (hasAudio && split.isOpen(id)) below.push(split.draw());
   if (hasAudio && mute.isOpen(id)) below.push(mute.draw());
-  if (view.clusters.length || lines.some((l) => l.track === 'mic')) below.push(speakerPanel(view));
+  if (view.clusters.length || lines.some((l) => l.mine)) below.push(speakerPanel(view));
   if (lines.length) below.push(analysisPanel(view));
   // The highlighted lines; filled by fillHighlights(), and hidden while there are none.
   if (view.whisper) below.push(el('section', { class: 'hlpanel', id: 'hl-panel', 'aria-label': 'Highlights', hidden: true }));
@@ -1056,7 +1056,7 @@ function textForm(view, line) {
       el('button', { class: 'btn small', type: 'button', text: 'Cancel', onclick: () => editLine(line.seq) })));
 }
 
-// A line that belongs to another speaker of the meeting, or to a new one ('new').
+// A line that belongs to another speaker of the meeting, to a new one ('new') or to the owner ('self').
 // `same`: it is right where it is, so nottee need not ask about it any more.
 async function moveLine(seq, cluster, same = false) {
   const { id } = reader;
@@ -1080,7 +1080,7 @@ function lineRow(view, line, hasAudio) {
     line.origin && el('span', { class: 'tag', title: line.origin === 'second' ? 'Whisper missed this at first. In the second pass it heard nearly the same words twice.' : 'You added this line in “Edit transcript”.', text: line.origin === 'second' ? 'second pass' : 'added' }),
     line.unsure && el('span', { class: 'tag two unsure', title: 'This line is short, and two people here sound nearly the same in it. Listen, then press “right” or “not them”.', text: 'speaker not sure' }),
     line.unsure && el('button', { class: 'linkish small answer', type: 'button', title: `${line.speaker} did say this`, text: 'right', onclick: () => moveLine(line.seq, line.cluster, true) }),
-    line.track === 'system' && el('button', { class: `linkish small${line.unsure ? ' answer' : ''}`, type: 'button', title: 'This line belongs to someone else', text: 'not them', onclick: () => { reader.editing = editing ? null : { kind: 'move', seq: line.seq }; renderReader(view.id, null, true); } }),
+    el('button', { class: `linkish small${line.unsure ? ' answer' : ''}`, type: 'button', title: 'This line belongs to someone else', text: line.mine ? 'not me' : 'not them', onclick: () => { reader.editing = editing ? null : { kind: 'move', seq: line.seq }; renderReader(view.id, null, true); } }),
     // Shown only on a line that is trimmed away.
     hasAudio && el('button', { class: 'linkish small restore-line', type: 'button', title: 'Take this line out of the cuts. Nothing is saved until you press Save trim.', text: 'bring back', onclick: () => restoreSpan(line.start, line.end) }),
   );
@@ -1096,10 +1096,11 @@ function lineRow(view, line, hasAudio) {
     const select = el('select', { class: 'btn', 'aria-label': 'Move this line to' },
       el('option', { value: '', text: 'Move this line to…' }),
       view.clusters.filter((c) => c.id !== line.cluster).map((c) => el('option', { value: String(c.id), text: c.name })),
+      !line.mine && el('option', { value: 'self', text: `${view.selfName} (you)` }),
       el('option', { value: 'new', text: 'Someone not in the list (new speaker)' }));
     select.addEventListener('change', async () => {
       if (!select.value) return;
-      await moveLine(line.seq, select.value === 'new' ? 'new' : Number(select.value));
+      await moveLine(line.seq, Number.isNaN(Number(select.value)) ? select.value : Number(select.value));
     });
     body.append(el('div', { class: 'inline-form' }, select, el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { reader.editing = null; renderReader(view.id, null, true); } })));
   }
@@ -1867,10 +1868,11 @@ function speakersOf(view) {
     const key = line.speakerKey || (line.track === 'mic' ? 'self' : `c:${line.cluster}`);
     let who = found.get(key);
     if (!who) {
-      who = { key, name: line.speaker, color: colorOf(view, line), track: line.track, seconds: 0, spans: [] };
+      who = { key, name: line.speaker, color: colorOf(view, line), seconds: 0, spans: [], sounds: [] };
       found.set(key, who);
     }
     who.seconds += line.end - line.start;
+    who.sounds.push({ a: line.start, b: line.end, track: line.track });
     const last = who.spans[who.spans.length - 1];
     if (last && line.start <= last.b + 0.3) last.b = Math.max(last.b, line.end);
     else who.spans.push({ a: line.start, b: line.end });
@@ -1963,7 +1965,7 @@ function skipTarget(now) {
   // "Edit transcript" has a choice of its own, by its tracks.
   if (editor.isOpen(reader.id)) {
     const to = editor.skipTo(reader.id, now);
-    if (to != null || editor.soloTrack(reader.id)) return to;
+    if (to != null || editor.soloTrack(reader.id, now)) return to;
   }
   const total = totalSeconds();
   const speakers = reader.speakers;
@@ -2272,13 +2274,19 @@ const masterTrack = () => (reader.audio.system ? 'system' : 'mic');
 const master = () => reader.audio[masterTrack()];
 const currentTime = () => (master() ? master().currentTime : 0);
 
+// The track this person is on now; 'both' when they are on both.
+function soundsAt(who, now) {
+  const here = new Set(who.sounds.filter((s) => now >= s.a - 0.25 && now < s.b + 0.3).map((s) => s.track));
+  return here.size === 2 ? 'both' : [...here][0] || who.sounds[0].track;
+}
+
 // Which track sounds: the one chosen, or, while one person is heard alone,
 // the track that person is on.
 function applyHear() {
   const editing = editor.isOpen(reader.id);
   const alone = !editing && reader.solo && reader.speakers.find((s) => s.key === reader.solo);
-  const hear = (editing && editor.soloTrack(reader.id)) || (alone ? alone.track : reader.hear);
   const now = currentTime();
+  const hear = (editing && editor.soloTrack(reader.id, now)) || (alone ? soundsAt(alone, now) : reader.hear);
   for (const [track, audio] of Object.entries(reader.audio)) {
     const quiet = (hear !== 'both' && hear !== track) || mute.isMuted(track, now);
     if (audio.muted !== quiet) audio.muted = quiet;
@@ -2974,7 +2982,7 @@ function onKey(event) {
     jumpToLine(lines[index].seq);
   } else if (event.key.toLowerCase() === 'n') {
     const line = lines[reader.line >= 0 ? reader.line : -1];
-    if (line && line.track === 'system' && line.cluster != null) {
+    if (line && line.cluster != null) {
       event.preventDefault();
       nameSpeaker(line.cluster);
     }
@@ -3089,13 +3097,13 @@ function speakerPanel(view) {
   const all = view.lines.reduce((sum, l) => sum + (l.end - l.start), 0);
   // How much of the talking was theirs.
   const share = (sec, color) => (all ? el('span', { class: 'sp-share', title: `${percent(sec / all)} of the talking`, style: { '--c': color } }, el('span', { style: { width: percent(sec / all) } })) : null);
-  const micSeconds = view.lines.filter((l) => l.track === 'mic').reduce((sum, l) => sum + (l.end - l.start), 0);
-  if (view.lines.some((l) => l.track === 'mic')) {
-    list.append(el('li', { 'data-self': '1' }, el('span', { class: 'swatch', style: { '--c': colors.self() } }), el('span', { class: 'sp-name', text: view.selfName }), el('span', { class: 'sp-meta', text: `your microphone, ${duration(micSeconds)}` }), share(micSeconds, colors.self())));
+  const ownSeconds = view.lines.filter((l) => l.mine).reduce((sum, l) => sum + (l.end - l.start), 0);
+  if (view.lines.some((l) => l.mine)) {
+    list.append(el('li', { 'data-self': '1' }, el('span', { class: 'swatch', style: { '--c': colors.self() } }), el('span', { class: 'sp-name', text: view.selfName }), el('span', { class: 'sp-meta', text: `you, ${duration(ownSeconds)}` }), share(ownSeconds, colors.self())));
   }
   for (const cluster of view.clusters) {
-    const first = view.lines.find((l) => l.cluster === cluster.id && l.track === 'system');
-    const spoken = view.lines.filter((l) => l.cluster === cluster.id && l.track === 'system').reduce((sum, l) => sum + (l.end - l.start), 0);
+    const first = view.lines.find((l) => l.cluster === cluster.id);
+    const spoken = view.lines.filter((l) => l.cluster === cluster.id).reduce((sum, l) => sum + (l.end - l.start), 0);
     if (!first && cluster.silent) continue; // "Edit transcript" still has them
     const editing = reader.editing && reader.editing.kind === 'name' && reader.editing.cluster === cluster.id;
     const row = el('li', { class: editing ? 'editing' : '', 'data-cluster': String(cluster.id) },
@@ -3185,7 +3193,7 @@ function nextDoubt() {
 const MOST_PEOPLE = 20;
 function howMany(view) {
   if (!view.audio || !view.audio.system || view.audio.deletedAt || !view.whisper || !view.v2 || view.v2.state !== 'done') return null;
-  const own = view.lines.some((l) => l.track === 'mic');
+  const own = view.lines.some((l) => l.mine);
   const chosen = view.speakerCount || 0;
   const field = el('select', { id: 'how-many' },
     el('option', { value: '0', text: 'Let nottee find out', selected: chosen === 0 }),

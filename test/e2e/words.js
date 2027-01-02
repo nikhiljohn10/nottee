@@ -32,12 +32,24 @@ const meeting = {
   missed: [{ start: 31, end: 34, options: [{ text: 'We ship on Friday.', words: words('We ship on Friday.', 31.2, 0.6) }, { text: 'Wish on Friday.', words: words('Wish on Friday.', 31.2, 0.6) }] }], original: [],
 };
 
+// The same people with the microphone recorded: a guest speaks into it too, and the
+// owner is heard once in the computer's sound.
+const MIC = '20261220-1900-abc-defg-hij-mics';
+const own = (id, text, start, each) => ({ ...line(id, text, start, each, null), track: 'mic' });
+const withMic = {
+  ...meeting, id: MIC, title: 'Two at one microphone', missed: [], audio: { ...meeting.audio, mic: 'mic.flac' },
+  segments: [own(0, 'Good morning all. Hello from Gus.', 3, 0.7), line(1, 'Did they win? Yes, twelve to ten.', 10, 1, 0), own(2, 'Really, twelve?', 13, 1), line(3, 'In the old hall.', 25, 1, 1)],
+};
+
 (async () => {
   fs.mkdirSync(path.join(tmp, 'data', 'meetings'), { recursive: true });
   fs.writeFileSync(path.join(tmp, 'data', 'meetings', `${ID}.json`), JSON.stringify(meeting));
   fs.mkdirSync(path.join(tmp, 'data', 'audio', ID), { recursive: true });
   const loud = (from, to) => Array.from({ length: 1000 }, (_, i) => (i / 25 >= from && i / 25 < to ? Math.round(60 + 150 * Math.abs(Math.sin(i * 0.9) * Math.cos(i * 0.37))) : 2));
   fs.writeFileSync(path.join(tmp, 'data', 'audio', ID, 'peaks.json'), JSON.stringify({ perSecond: 25, mic: loud(21, 24), system: loud(10, 20).map((v, i) => Math.max(v, loud(25, 29)[i])) }));
+  fs.writeFileSync(path.join(tmp, 'data', 'meetings', `${MIC}.json`), JSON.stringify(withMic));
+  fs.mkdirSync(path.join(tmp, 'data', 'audio', MIC), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'data', 'audio', MIC, 'peaks.json'), JSON.stringify({ perSecond: 25, mic: loud(3, 7).map((v, i) => Math.max(v, loud(13, 15)[i], loud(20, 22)[i])), system: loud(10, 17).map((v, i) => Math.max(v, loud(25, 29)[i])) }));
   const { createHub } = require('../../server/index.js');
   const hub = createHub();
   await new Promise((done) => hub.server.listen(PORT, '127.0.0.1', done));
@@ -315,6 +327,79 @@ const meeting = {
       await page.keyboard.press('Escape');
     }
     step('the lists open at their fields');
+    // The microphone's track: its words go to somebody else, and the others' to the owner.
+    await page.goto(`${HUB}/#/m/${MIC}`);
+    await page.waitForFunction(() => /Good morning/.test((document.querySelector('#meet-text') || {}).textContent));
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(400);
+    const kept = () => JSON.parse(fs.readFileSync(path.join(tmp, 'data', 'meetings', `${MIC}.json`), 'utf8')).segments.map((g) => [g.track, g.mine ? 'self' : g.cluster, g.text]);
+    await page.click('#words-open');
+    await page.waitForSelector('.we-word');
+    await see('5 s');
+    assert.equal(await page.locator('.we-source').count(), 2, 'both sounds are in the picture');
+    // A drag over the microphone's sound takes its words only.
+    const sound = await page.locator('.we-sound').boundingBox();
+    const over = async (from, to, y) => { const [x0] = await middle(word(from)); const [x1] = await middle(word(to)); await drag([x0 - 12, sound.y + y], [x1 + 12, sound.y + y]); };
+    await over('Hello', 'Gus.', 50);
+    assert.deepEqual(await marked(), ['Hello', 'from', 'Gus.']);
+    const [gx, gy] = await middle(word('from'));
+    await drag([gx, gy], [gx, (await middle(lane('new:1')))[1]]);
+    await page.waitForTimeout(450);
+    assert.equal(await page.locator('.we-count').textContent(), '3 words moved, not saved');
+    assert.equal(await page.locator('.we-word.other').count(), 3, 'they are marked as from the microphone');
+    await shot('mic-given');
+    await see('13 s');
+    await over('win?', 'twelve', 100);
+    assert.deepEqual(await marked(), ['win?', 'Yes,', 'twelve'], 'and over the computer\'s sound only the others');
+    await over('Really,', 'twelve?', 50);
+    assert.deepEqual(await marked(), ['Really,', 'twelve?']);
+    // Somebody heard on both tracks: the sound follows.
+    await page.keyboard.press('2');
+    await page.waitForTimeout(400);
+    const both = (t) => page.evaluate(async ([id, now]) => { const m = await import('/words.js'); return [m.soloTrack(id, now), m.skipTo(id, now)]; }, [MIC, t]);
+    await page.locator('.we-name[data-lane="c:1"] .we-hear').click();
+    assert.deepEqual([await both(14), await both(26)], [['mic', null], ['system', null]]);
+    await page.locator('.we-name[data-lane="c:1"] .we-hear').click();
+    // The owner was heard in the computer's sound.
+    await see('27 s');
+    await word('old').dblclick();
+    await page.keyboard.press('0');
+    await page.waitForTimeout(400);
+    await shot('mic-taken');
+    // Words that are missing on the microphone's track.
+    await see('21 s');
+    const px = (await page.locator('.we-sound').boundingBox());
+    await drag([px.x + px.width / 2 - 60, px.y + 50], [px.x + px.width / 2 + 60, px.y + 50]);
+    await page.keyboard.press('a');
+    assert.match(await page.locator('.we-add-head strong').textContent(), /your microphone$/);
+    assert.equal(await page.locator('.we-pick[aria-pressed="true"]').textContent(), 'Me');
+    const asked = page.waitForRequest('**/listen');
+    await page.click('#we-listen');
+    assert.equal((await asked).postDataJSON().track, 'mic');
+    await page.waitForSelector('.we-option');
+    await page.locator('#we-text').fill('I see.');
+    await shot('mic-add');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(400);
+    await page.click('#we-save');
+    await page.waitForSelector('#word-editor', { state: 'detached' });
+    assert.deepEqual(kept(), [['mic', null, 'Good morning all.'], ['mic', 2, 'Hello from Gus.'], ['system', 0, 'Did they win? Yes, twelve to ten.'], ['mic', 1, 'Really, twelve?'], ['mic', null, 'I see.'], ['system', 'self', 'In the old hall.']]);
+    await page.waitForFunction(() => document.querySelectorAll('.line .who').length === 6);
+    assert.deepEqual(await page.locator('.line .who > span:first-child').allTextContents(), ['Me', 'Speaker 1', 'Speaker 2', 'Speaker 3', 'Me', 'Me']);
+    await shot('mic-saved');
+    // One line, from its menu and back.
+    await page.locator('#l1').click({ button: 'right' });
+    await page.locator('.menu:visible > [role^="menuitem"]', { hasText: /^Said by/ }).hover();
+    await page.locator('.menu:visible [role^="menuitem"]', { hasText: /^You$/ }).click();
+    await page.waitForFunction(() => /^Me/.test(document.querySelector('#l1 .who').textContent));
+    assert.deepEqual(kept()[1], ['mic', null, 'Hello from Gus.']);
+    await page.click('#trim-undo');
+    await page.waitForFunction(() => !/^Me/.test(document.querySelector('#l1 .who').textContent));
+    await page.click('#trim-undo');
+    await page.waitForFunction(() => document.querySelectorAll('.line .who').length === 4);
+    assert.deepEqual(kept(), withMic.segments.map((g) => [g.track, g.cluster, g.text]));
+    step('words from the microphone go to others, and others\' to the owner; added, saved and undone');
+
     // The setting: off without a graphics card, and the owner's choice is kept.
     await page.goto(`${HUB}/#/settings/recording`);
     const second = page.locator('#v2-second');

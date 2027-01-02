@@ -9,7 +9,7 @@ with what was measured and verified, are under "As built" in
 
 ## Unreleased
 
-## 2.2.0 - 2027-01-01
+## 2.2.0 - 2027-01-02
 
 ### Added
 - **Connect an AI app with one click.** Settings, Connections, **AI apps** shows
@@ -17,6 +17,13 @@ with what was measured and verified, are under "As built" in
   computer, each with a button that connects it to your transcripts. nottee asks
   first, and most of these apps ask once more themselves. For any other app the
   block to copy is under **Another app**.
+- **Your microphone's track can be edited like the others.** In **Edit transcript**
+  the sound of your microphone is shown above that of the computer. Give words from
+  it to somebody who sat next to you, take words the others' track holds as your own
+  (key 0), and add what is missing there, also with **Listen again**. A single line
+  can be given away with **not me**. Your changes stay when you sort the voices or
+  transcribe again. Words from your microphone are never used as a sample of
+  somebody else's voice.
 - A draft of minutes names the app that wrote it. It always said Claude before.
 - **Every build has its own number.** Settings, Engine and updates shows it next to
   the version, so that two copies of the same version can be told apart. The log

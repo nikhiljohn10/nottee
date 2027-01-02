@@ -24,7 +24,7 @@ function createUndo({ store, mutate, call, libraryRev, changed }) {
   // Everything naming and joining may change on the meeting.
   const labelsOf = (m) => ({
     clusters: copy(m.clusters),
-    lines: (m.segments || []).map((s) => [s.id, s.cluster, s.moved, s.unsure]),
+    lines: (m.segments || []).map((s) => [s.id, s.cluster, s.moved, s.unsure, s.mine]),
     turns: (m.turns || []).map((t) => t.cluster),
     labelledAt: m.v2 && m.v2.labelledAt,
   });
@@ -98,11 +98,13 @@ function createUndo({ store, mutate, call, libraryRev, changed }) {
       m.clusters = copy(before.clusters);
       // What was not there before the change must not stay.
       for (const [key, value] of Object.entries(before.whole || {})) { if (value === undefined) delete m[key]; else m[key] = copy(value); }
-      const was = new Map(before.lines.map(([key, cluster, moved, unsure]) => [key, { cluster, moved, unsure }]));
+      const was = new Map(before.lines.map(([key, cluster, moved, unsure, mine]) => [key, { cluster, moved, unsure, mine }]));
       for (const seg of m.segments || []) {
         const old = was.get(seg.id);
         if (!old) continue;
         seg.cluster = old.cluster;
+        if (old.mine) seg.mine = true;
+        else delete seg.mine;
         if (old.moved) seg.moved = old.moved;
         else delete seg.moved;
         if (old.unsure) seg.unsure = true;

@@ -337,7 +337,13 @@ v2test('rename, move one line, merge people, and delete a person with all voice 
   assert.equal((await call('POST', `/api/v2/meetings/${second.id}/segments/${line.seq}/move`, { cluster: cluster.id })).status, 200);
   assert.equal((await view(second.id)).lines.find((l) => l.seq === line.seq).speaker, 'Robert Example');
   const mic = withNew.lines.find((l) => l.track === 'mic');
-  assert.equal((await call('POST', `/api/v2/meetings/${second.id}/segments/${mic.seq}/move`, { cluster: 'new' })).status, 404, 'the owner\'s own lines cannot be moved');
+  const moveMic = (to, seq = mic.seq) => call('POST', `/api/v2/meetings/${second.id}/segments/${seq}/move`, { cluster: to });
+  assert.equal((await moveMic('new')).status, 200);
+  assert.match((await view(second.id)).lines.find((l) => l.seq === mic.seq).speaker, /^Speaker \d+$/, 'somebody else spoke into the microphone');
+  assert.equal((await moveMic('self')).status, 200);
+  assert.ok((await view(second.id)).lines.find((l) => l.seq === mic.seq).mine);
+  assert.equal((await moveMic('new', 9999)).status, 404);
+  assert.equal((await moveMic('../x')).status, 400);
 
   const merged = await call('POST', '/api/v2/people/merge', { from: bob.id, to: alice.id });
   assert.equal(merged.status, 200, JSON.stringify(merged.json));
@@ -1397,6 +1403,62 @@ v2test('moved words go to another speaker, the voices follow, and it can be undo
   assert.equal((await post(id, 'words', { lines: [{ seq: mine.seq, start: 1234, who: [two.id] }] })).status, 409);
   assert.equal((await post(id, 'words', { lines: [{ seq: mine.seq, start: mine.start, who: mine.words.map(() => '../x') }] })).status, 404);
   assert.equal((await call('DELETE', `/api/v2/people/${(await gita()).id}`)).status, 200);
+});
+
+v2test('the microphone\'s words can be somebody else\'s and the computer\'s the owner\'s, also after sorting and transcribing again', async () => {
+  const id = '20260308-0915-mic-aaaa';
+  const done = await runMeeting(id);
+  const before = stored(id);
+  const samples = () => fs.readFileSync(path.join(tmp, 'data', 'audio', id, 'clusters.json'), 'utf8');
+  const heard = samples();
+  const mic = done.lines.filter((l) => l.track === 'mic');
+  const taken = done.lines.filter((l) => l.track === 'system').at(-1);
+  const [one] = done.clusters;
+  assert.ok(mic.length >= 2 && mic.every((l) => l.mine && l.speakerKey === 'self'), JSON.stringify(mic));
+  const { lines } = (await call('GET', `/api/v2/meetings/${id}/words`)).json;
+  const all = (line, who) => { const l = lines.find((x) => x.seq === line.seq); return { seq: l.seq, start: l.start, who: l.words.map(() => who) }; };
+
+  // To somebody in the meeting, and to somebody who is heard at the microphone only.
+  assert.equal((await post(id, 'words', { lines: [all(mic[0], one.id), all(mic[1], 'new:1')] })).status, 200);
+  assert.equal(samples(), heard, 'the microphone teaches no voice');
+  assert.deepEqual(stored(id).turns, before.turns);
+  const guest = stored(id).segments.find((s) => s.start === mic[1].start && s.track === 'mic').cluster;
+  const named = await post(id, `clusters/${guest}/name`, { name: 'Gus Guest' });
+  assert.equal(named.status, 200, JSON.stringify(named.json));
+  // And one of the others' lines is the owner's.
+  assert.equal((await post(id, `segments/${taken.seq}/move`, { cluster: 'self' })).status, 200);
+  const at = (line) => stored(id).segments.find((s) => s.track === line.track && Math.abs(s.start - line.start) < 0.3);
+  const holds = async (what) => {
+    const now = await view(id);
+    const shown = (line) => now.lines.find((l) => l.seq === at(line).id);
+    assert.equal(shown(mic[1]).speaker, 'Gus Guest', what);
+    assert.equal(shown(mic[0]).cluster, shown(done.lines.find((l) => l.track === 'system' && l.cluster === one.id && l.seq !== taken.seq)).cluster, what);
+    assert.deepEqual([shown(taken).speakerKey, at(taken).mine, at(taken).cluster], ['self', true, null], what);
+    assert.equal(now.clusters.filter((c) => c.name === 'Gus Guest').length, 1, what);
+    assert.ok(!now.v2.notes.some((n) => /could not be found/.test(n)), what);
+  };
+  await holds('moved');
+  const ended = () => waitFor(async () => (await view(id)).v2.state === 'done', 'the work to end');
+  assert.equal((await post(id, 'speakers', { count: 2 })).status, 200);
+  await ended();
+  await holds('sorted again');
+  assert.equal((await post(id, 'transcribe', {})).status, 200);
+  await ended();
+  await holds('transcribed again');
+
+  // Undone: the line is somebody else's again.
+  assert.equal((await post(id, `segments/${at(mic[1]).id}/move`, { cluster: 'self' })).status, 200);
+  assert.equal(at(mic[1]).cluster, null);
+  assert.equal((await post(id, 'undo')).status, 200);
+  await holds('undone');
+  const again = await post(id, 'listen', { start: mic[0].start, end: mic[0].end, track: 'mic' });
+  assert.equal(again.status, 200, JSON.stringify(again.json));
+  assert.ok(again.json.options.length >= 1);
+  assert.equal((await post(id, 'listen', { start: 1, end: 3, track: '../x' })).status, 400);
+  // Joined with somebody else, the guest's words go along.
+  const other = (await view(id)).clusters.find((c) => c.name !== 'Gus Guest');
+  assert.equal((await post(id, `clusters/${at(mic[1]).cluster}/merge`, { into: other.id })).status, 200);
+  assert.equal(at(mic[1]).cluster, other.id);
 });
 
 v2test('added lines stay through sorting and transcribing again, and a part can be heard again', async () => {

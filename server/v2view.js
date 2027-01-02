@@ -47,11 +47,16 @@ function selfName(meeting, myName) {
   return myName || meeting.selfName || 'Me';
 }
 
+// `track` says where the sound of a line was recorded, and not who spoke: the owner
+// can give words from their microphone to somebody else (then the line has a speaker
+// group) and take words from the computer's sound as their own (then it is `mine`).
+const isMine = (seg) => Boolean(seg.mine) || (seg.track === 'mic' && seg.cluster == null);
+
 // "Speaker 1", "Speaker 2" in the order they first speak.
 function clusterNumbers(meeting) {
   const order = new Map();
   for (const seg of meeting.segments || []) {
-    if (seg.track !== 'system' || seg.cluster == null) continue;
+    if (seg.cluster == null) continue;
     if (!order.has(seg.cluster)) order.set(seg.cluster, order.size + 1);
   }
   for (const key of Object.keys(meeting.clusters || {})) {
@@ -68,7 +73,7 @@ function clusterInfo(meeting, cluster) {
 // Who a line belongs to: its speaker group decides. (The copies of personId,
 // confidence and labelSource on the line itself are written from the group.)
 function speakerOf(meeting, seg, people, myName, numbers) {
-  if (seg.track === 'mic') return { key: 'self', name: selfName(meeting, myName), personId: null, labelSource: 'self', confidence: 1 };
+  if (isMine(seg)) return { key: 'self', name: selfName(meeting, myName), personId: null, labelSource: 'self', confidence: 1 };
   if (seg.cluster == null) return { key: 'unknown', name: 'Unknown speaker', personId: null, labelSource: null, confidence: 0 };
   const info = clusterInfo(meeting, seg.cluster);
   if (info.personId && people.has(info.personId)) {
@@ -122,7 +127,8 @@ function alignCaptions(meeting, myName = '') {
     let best = null;
     let bestScore = 0;
     for (const seg of segments) {
-      // Your own captions belong to your track, everyone else's to the other.
+      // Your own captions belong to your track, everyone else's to the other: Meet
+      // names a caption after the microphone it came from, whoever spoke into it.
       if ((seg.track === 'mic') !== self) continue;
       const overlap = Math.min(seg.end + 0.5, to) - Math.max(seg.start - 0.5, from);
       if (overlap > bestScore) { bestScore = overlap; best = seg; }
@@ -338,7 +344,7 @@ function lines(meeting, { myName = '', dataDir = '', captions = false, raw = fal
     // text stays on the segment.
     const review = !raw && seg.review && typeof seg.review.text === 'string' ? seg.review : null;
     const line = {
-      seq: seg.id, track: seg.track, start: seg.start, end: seg.end, at: at(seg.start), endAt: at(seg.end),
+      seq: seg.id, track: seg.track, mine: isMine(seg), start: seg.start, end: seg.end, at: at(seg.start), endAt: at(seg.end),
       text: review ? review.text : seg.text, cluster: seg.cluster == null ? null : seg.cluster,
       speaker: who.name, speakerKey: who.key, personId: who.personId, labelSource: who.labelSource, confidence: who.confidence,
       cut: isCut(cuts, seg.start, seg.end),
@@ -346,7 +352,7 @@ function lines(meeting, { myName = '', dataDir = '', captions = false, raw = fal
     };
     if (captions) {
       line.whisperText = seg.text;
-      line.group = seg.track === 'mic' || seg.cluster == null ? who.name : `Speaker ${numbers.get(seg.cluster) || '?'}`;
+      line.group = seg.cluster == null ? who.name : `Speaker ${numbers.get(seg.cluster) || '?'}`;
       line.caption = shown.get(seg.id) || '';
       line.unsure = Boolean(seg.unsure);
       // Where the words come from, when not from the first pass of Whisper.
@@ -460,4 +466,4 @@ function captionHints(meeting) {
   return out;
 }
 
-module.exports = { silentCaptions, spokenOriginal, withoutSilent, spokenCaptions, TEXTS, TEXT_LABELS, textsOf, textVersion, whyNoText, textsView, loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, captionSpans, clusterNumbers, selfName, cleanCuts, cutsOf, cutSeconds, isCut, HIGHLIGHT_KINDS, HIGHLIGHT_LABELS, highlightsOf, highlightLine, highlightList, highlightKey, allHighlights, canBeDone };
+module.exports = { silentCaptions, spokenOriginal, withoutSilent, spokenCaptions, TEXTS, TEXT_LABELS, textsOf, textVersion, whyNoText, textsView, loadPeople, hasTranscript, lines, asCaptionShape, captionHints, alignCaptions, captionSpans, clusterNumbers, selfName, isMine, cleanCuts, cutsOf, cutSeconds, isCut, HIGHLIGHT_KINDS, HIGHLIGHT_LABELS, highlightsOf, highlightLine, highlightList, highlightKey, allHighlights, canBeDone };

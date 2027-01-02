@@ -150,7 +150,7 @@ function overviewMenu(canvas, event) {
 function speakerItems(who, line) {
   const view = r.view();
   const theirs = line || view.lines.find((l) => keyOf(l) === who.key);
-  const cluster = theirs && theirs.track === 'system' ? view.clusters.find((c) => c.id === theirs.cluster) : null;
+  const cluster = theirs && theirs.cluster != null ? view.clusters.find((c) => c.id === theirs.cluster) : null;
   const alone = r.reader.speakers.length < 2 ? 'Nobody else speaks in this meeting.' : '';
   const silent = r.master() ? '' : 'This meeting has no recording.';
   const name = who.key === 'self' ? 'you' : short(who.name);
@@ -196,7 +196,7 @@ function chipMenu(chip) {
 function speakerRowMenu(row) {
   if (!r.view()) return null;
   if (row.dataset.self) return speakerItems(speakerByKey('self'), null);
-  const line = r.view().lines.find((l) => l.track === 'system' && String(l.cluster) === row.dataset.cluster);
+  const line = r.view().lines.find((l) => String(l.cluster) === row.dataset.cluster);
   return line ? speakerItems(speakerByKey(keyOf(line)), line) : null;
 }
 
@@ -241,12 +241,13 @@ function finalLine(view, line) {
     { text: 'Mark as', off: view.whisper ? '' : 'This meeting has no transcript yet.', items: markItems(line.highlight ? line.highlight.kind : null, (kind) => r.markLine(line.seq, kind, line.highlight ? line.highlight.note : ''), Boolean(line.highlight)) },
     line.highlight && { text: line.highlight.note ? 'Change the note' : 'Add a note', run: () => r.noteLine(line.seq) },
     line.unsure && { text: `Yes, ${short(line.speaker)} said this`, run: () => r.moveLine(line.seq, line.cluster, true) },
-    { text: 'Said by', off: line.track === 'system' ? '' : 'This line is on your own track.', items: [
+    { text: 'Said by', items: [
+      !line.mine && { text: 'You', run: () => r.moveLine(line.seq, 'self') },
       ...others.map((c) => ({ text: short(c.name, 40), run: () => r.moveLine(line.seq, c.id) })),
       '-',
       { text: 'Someone not in the list', run: () => r.moveLine(line.seq, 'new') },
     ] },
-    { text: 'More than one person speaks…', off: silent || (line.track === 'system' ? '' : 'This line is on your own track.'), run: () => words.start({ a: line.start, b: Math.max(line.end, line.start + 0.05) }) },
+    { text: 'More than one person speaks…', off: silent, run: () => words.start({ a: line.start, b: Math.max(line.end, line.start + 0.05) }) },
     '-',
     { text: 'Select on the waveform', off: silent, run: () => r.pickLine(line.seq) },
     { text: 'Export its audio', off: silent, items: [['mp3', 'MP3'], ['flac', 'FLAC, lossless']].map(([kind, text]) => ({ text, run: () => r.exportAudio({ what: 'selection', kind, spans: [{ start: body.a, end: body.b }] }) })) },
